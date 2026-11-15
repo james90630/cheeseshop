@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.2 (2026-11-15)
+
+- A circular pocket within half a tool radius of the bit's size (e.g. the M6 counterbore's 6.6 mm
+  hole with a 1/4" bit) plunges instead of a helix dozens of turns deep (only if the bit can plunge).
+- Dome / dish: "Bit end: ball" with a non-ball tool is computed as flat, with a warning (a ball
+  path cut with a flat bit gouges).
+- Inch jobs warn that the defaults are millimetre values; the Units field says so too.
+- An op's stock-thickness field now says "(Stock)" (it said "(Setup)").
+
 ## 0.3.1 (2026-11-15)
 
 - **Stock is the first step of the flow**: the Job pane runs 1 Stock → 2 Tools → 3 Operations,

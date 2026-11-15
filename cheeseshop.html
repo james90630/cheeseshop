@@ -219,7 +219,7 @@ pre.g .w{color:var(--gold)}
 
 params -> Operation -> Toolpath IR -> Post-processor -> G-code
 """
-__version__ = "0.3.1"
+__version__ = "0.3.2"
 </script>
 <script type="text/x-python" data-path="cheeseshop/__main__.py">
 import sys
@@ -286,6 +286,8 @@ def run_job(job: dict, post_name: str = "grbl"):
                     warnings.append(f"{ax} travel {a['bounds']['min'][i]:g} to "
                                     f"{a['bounds']['max'][i]:g} exceeds machine limits {lim}")
         warnings += stock_warnings(job, a.get("cut_bounds"))
+        if job.get("units") == "in":
+            warnings.insert(0, "inch job: the defaults are millimetre values; check every depth and size")
         return {"ok": True, "gcode": gcode, "lines": gcode.count("\n"),
                 "warnings": warnings, "notes": getattr(tp, "notes", []), **a}
     except (JobError, KeyError, ValueError) as e:
@@ -1307,6 +1309,13 @@ def generate(p, ctx):
         if entry != "plunge":
             ctx.warn("hole equals tool size; plunging straight down")
         entry, r0 = "plunge", 0.0
+    elif p.get("entry", "auto") == "auto" and entry == "helix" and R < 0.25 * r:
+        # a hole within half a radius of the tool size: a helix this tight takes dozens of turns
+        # per level (the M6 counterbore's 6.6 mm hole with a 1/4" bit: ~37), so plunge instead
+        if ctx.tool.center_cut:
+            entry = "plunge"
+        else:
+            ctx.warn("hole is close to tool size: slow helix (the tool can't plunge)")
     if entry == "plunge" and r0 > 0:
         r0 = min(R, s / 2)
 
@@ -2243,6 +2252,10 @@ def generate(p, ctx):
     r = ctx.tool.radius
     if p["diameter"] / 2 <= r:
         raise ParamError(f"area is smaller than the {ctx.tool.diameter:g} tool")
+    if p["tip"] == "ball" and getattr(ctx.tool, "kind", "flat") != "ball":
+        # computed for a ball, cut with a flat end mill, the bit's corners would dig in: plan for a flat
+        ctx.warn(f"Bit end is ball but T{ctx.tool.number} is a {getattr(ctx.tool, 'kind', 'flat')} bit: computed as flat")
+        p = {**p, "tip": "flat"}
     tip, R = surface(p, r)
     if R <= 1e-6:
         raise ParamError("no room to move the tool inside the area")
@@ -16914,7 +16927,7 @@ function field(spec, key, value, path) {
     case "longtext": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="5" spellcheck="false">${esc(val)}</textarea></label>`;
     case "file": case "image": {
       const has = val && typeof val === "object" && (val.text || val.data);
-      const info = !has ? "none loaded" : spec.type === "image" ? `${esc(val.name || "picture")} · ${val.w} × ${val.h} px` : `${esc(val.name || "file")} · ${(val.text.length / 1024).toFixed(1)} KB`;
+      const info = !has ? "none loaded" : spec.type === "image" ? `${esc(val.name || "picture")} Â· ${val.w} Ã— ${val.h} px` : `${esc(val.name || "file")} Â· ${(val.text.length / 1024).toFixed(1)} KB`;
       return `<div class="f wide" ${tip}>${lab}<span class="filebox"><button type="button" class="ib" data-act="loadfile" data-path="${path}" data-type="${spec.type}" data-accept="${esc(spec.accept || (spec.type === "image" ? "image/*" : ""))}">${SVG('<path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/>')}Load</button><span class="fname">${info}</span>${has ? `<button type="button" class="ib del" data-act="clearfile" data-path="${path}" title="Remove" aria-label="Remove">${SVG(IC.del)}</button>` : ""}</span></div>`;
     }
     case "points": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="2" placeholder="x,y; x,y">${esc(Array.isArray(val) ? val.map(p => p.join(",")).join("; ") : val)}</textarea></label>`;
@@ -16989,7 +17002,7 @@ function renderJob() {
     if (!op) return `<div class="step"><div class="step-h"><span class="n">${i + 1}</span><span class="name" style="color:var(--stop)">Unknown ${esc(s.op)}</span>${ib("del", i, "del", "Delete step", "del")}</div></div>`;
     const fields = Object.entries(op.params).filter(([, spec]) => shown(spec, s.params, op.params))
       .map(([k, spec]) => spec.stock && +job.stock_t > 0
-        ? field(Object.assign({}, spec, { label: spec.label + " (Setup)", help: "the job's stock thickness, shared with Setup and every operation that uses one" }), k, job.stock_t, "stock_t")
+        ? field(Object.assign({}, spec, { label: spec.label + " (Stock)", help: "the job's stock thickness, shared with the Stock step and every operation that uses one" }), k, job.stock_t, "stock_t")
         : field(spec, k, s.params[k], `steps.${i}.params.${k}`)).join("");
     return `<div class="step ${isOpen ? "open" : ""} ${s.enabled ? "" : "off"}" data-id="${s.id}">
       <div class="step-h" data-act="toggle" data-i="${i}" title="${esc(op.description || "")}">
@@ -17040,7 +17053,7 @@ function renderJob() {
       ${next("tools", "Next: tools")}`,
     setup: `
       <div class="f wide">Machine${seg("post", "text", POSTS.map(p => [p.name, POSTSHORT[p.name] || p.label]), job.post)}</div>
-      <div class="f wide">Units${seg("units", "text", [["mm", "Millimeters"], ["in", "Inches"]], job.units === "in" ? "in" : "mm")}</div>
+      <div class="f wide" title="inches: every number, including the defaults, is read as inches; check each field">Units${seg("units", "text", [["mm", "Millimeters"], ["in", "Inches"]], job.units === "in" ? "in" : "mm")}</div>
       <div class="f wide" title="Default for every operation set to auto. Climb: better finish, needs a rigid machine with no backlash. Conventional: safer on belt-driven or loose machines.">Cut direction${seg("direction", "text", [["climb", "Climb"], ["conventional", "Conventional"]], job.direction || "climb")}</div>
       <div class="grid" style="margin-top:6px">
         ${field({ type: "length", label: "Safe Z" }, "", job.safe_z, "safe_z")}

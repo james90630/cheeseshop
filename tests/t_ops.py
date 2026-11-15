@@ -552,5 +552,21 @@ check(r["ok"] and any("spoilboard" in w for w in off_stock(r)), "stock: a hole 6
 r = stocked("pocket.rect", {"x": 150, "y": 10, "width": 60, "length": 40, "depth": 3})
 check(r["ok"] and not off_stock(r), "stock: no stock size set - no stock warnings")
 
+# ---- 0.3.2: near-tool-size holes plunge, inch jobs warn, dome ball vs tool ----
+r = api.run_job(job("pocket.counterbore", {}))
+g = r["gcode"] if r["ok"] else ""
+check(r["ok"] and g.count("G2 ") + g.count("G3 ") < 400,
+      f"counterbore defaults: the 6.6 mm hole with a 6.35 bit plunges instead of a tight helix ({g.count('G2 ') + g.count('G3 ')} arcs)")
+ji = job("pocket.rect", {})
+ji["units"] = "in"
+r = api.run_job(ji)
+check(r["ok"] and any("inch job" in w for w in r["warnings"]), "inch job: warned that the defaults are mm values")
+r = api.run_job(job("surface.dome", {"tip": "ball"}))
+check(r["ok"] and any("computed as flat" in w for w in r["warnings"]), "dome: ball tip with a flat tool is computed as flat, with a warning")
+jb = job("surface.dome", {"tip": "ball"})
+jb["tools"]["1"]["type"] = "ball"
+r = api.run_job(jb)
+check(r["ok"] and not any("computed as flat" in w for w in r["warnings"]), "dome: ball tip with a ball tool is left alone")
+
 print("\n" + (f"{fails} FAILED" if fails else "all passed"))
 sys.exit(1 if fails else 0)

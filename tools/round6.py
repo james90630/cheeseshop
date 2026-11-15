@@ -55,6 +55,12 @@ rep('''    job = normalize(blankJob(job.post || "grbl"));
 # an imported job opens where it makes sense too
 rep('''  try { job = normalize(JSON.parse(await f.text())); open.clear(); renderJob(); schedule(); }''',
     '''  try { job = normalize(JSON.parse(await f.text())); open.clear(); section = job.steps.length ? "ops" : "stock"; renderJob(); schedule(); }''')
+# an op's own stock-thickness field, when Stock sets it, says where the value comes from
+rep('''field(Object.assign({}, spec, { label: spec.label + " (Setup)", help: "the job's stock thickness, shared with Setup and every operation that uses one" })''',
+    '''field(Object.assign({}, spec, { label: spec.label + " (Stock)", help: "the job's stock thickness, shared with the Stock step and every operation that uses one" })''')
+# units: inch jobs read every number, defaults included, as inches
+rep('''<div class="f wide">Units${seg("units",''', '''<div class="f wide" title="inches: every number, including the defaults, is read as inches; check each field">Units${seg("units",''')
+
 # four tabs: the gear (machine settings) is a small icon button after the three steps
 rep('''.menu{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-bottom:10px}''',
     '''.menu{display:grid;grid-template-columns:repeat(3,1fr) 40px;gap:4px;margin-bottom:10px}''')

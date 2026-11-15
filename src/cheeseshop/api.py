@@ -57,6 +57,8 @@ def run_job(job: dict, post_name: str = "grbl"):
                     warnings.append(f"{ax} travel {a['bounds']['min'][i]:g} to "
                                     f"{a['bounds']['max'][i]:g} exceeds machine limits {lim}")
         warnings += stock_warnings(job, a.get("cut_bounds"))
+        if job.get("units") == "in":
+            warnings.insert(0, "inch job: the defaults are millimetre values; check every depth and size")
         return {"ok": True, "gcode": gcode, "lines": gcode.count("\n"),
                 "warnings": warnings, "notes": getattr(tp, "notes", []), **a}
     except (JobError, KeyError, ValueError) as e:

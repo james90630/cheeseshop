@@ -48,6 +48,13 @@ def generate(p, ctx):
         if entry != "plunge":
             ctx.warn("hole equals tool size; plunging straight down")
         entry, r0 = "plunge", 0.0
+    elif p.get("entry", "auto") == "auto" and entry == "helix" and R < 0.25 * r:
+        # a hole within half a radius of the tool size: a helix this tight takes dozens of turns
+        # per level (the M6 counterbore's 6.6 mm hole with a 1/4" bit: ~37), so plunge instead
+        if ctx.tool.center_cut:
+            entry = "plunge"
+        else:
+            ctx.warn("hole is close to tool size: slow helix (the tool can't plunge)")
     if entry == "plunge" and r0 > 0:
         r0 = min(R, s / 2)
 
