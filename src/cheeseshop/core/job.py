@@ -1,0 +1,235 @@
+"""A job = machine settings + tool table + ordered op steps."""
+from __future__ import annotations
+import json
+from dataclasses import replace
+from .ir import Toolpath
+from .context import Ctx, Tool
+from .schema import validate, ParamError
+from .. import ops
+
+
+class JobError(ValueError):
+    pass
+
+
+BIT_TYPES = ("flat", "ball", "vbit", "drill")
+# bits each op is meant for; anything else gets a warning (ops not listed: flat end mills)
+BITS = {"vcarve.design": {"vbit"}, "frame.scroll": {"vbit"}, "box.vmitre": {"vbit"},
+        "relief.image": {"flat", "ball", "vbit"}, "surface.dome": {"flat", "ball"}, "stand.landscape": {"flat", "ball"},
+        "engrave.bezel": set(BIT_TYPES), "engrave.ruler": set(BIT_TYPES), "test.grid": set(BIT_TYPES),
+        "path.arc": {"flat", "ball", "vbit"}, "slot.line": {"flat", "ball", "vbit"},
+        "drill.points": {"flat", "drill"}, "drill.grid": {"flat", "drill"}, "drill.boltcircle": {"flat", "drill"},
+        "drill.grill": {"flat", "drill"}}
+BIT_NAME = {"flat": "flat end mill", "ball": "ball nose", "vbit": "V-bit", "drill": "drill"}
+
+
+def tools_from(job):
+    tools = {}
+    for k, t in (job.get("tools") or {}).items():
+        n = int(k)
+        kind = str(t.get("type", "flat"))
+        if kind not in BIT_TYPES:
+            raise JobError(f"tool T{n}: type '{kind}' must be one of {', '.join(BIT_TYPES)}")
+        tools[n] = Tool(number=n, name=str(t.get("name", f"T{n}")),
+                        diameter=float(t.get("diameter", 6)), rpm=float(t.get("rpm", 18000)),
+                        center_cut=t.get("center_cut", True) not in (False, "false", 0, "0"),
+                        kind=kind, angle=float(t.get("angle") or 0), feed=float(t.get("feed") or 1000),
+                        plunge=float(t.get("plunge") or 300))
+        if tools[n].diameter <= 0:
+            raise JobError(f"tool T{n}: diameter must be greater than 0")
+        if kind == "vbit" and not 0 < tools[n].angle < 180:
+            raise JobError(f"tool T{n}: a V-bit needs its included angle (e.g. 60 or 90)")
+    if not tools:
+        raise JobError("the job has no tools")
+    return tools
+
+
+def anchor(box, where):
+    """The point of box (x0, y0, x1, y1) named by an Origin choice."""
+    x0, y0, x1, y1 = box
+    fx = {"left": 0, "right": 1}.get(next((w for w in ("left", "right") if w in where), ""), 0.5)
+    fy = {"bottom": 0, "top": 1}.get(next((w for w in ("bottom", "top") if w in where), ""), 0.5)
+    return x0 + (x1 - x0) * fx, y0 + (y1 - y0) * fy
+
+
+def shift(tp, dx, dy):
+    """Move every XY in place (arcs keep their relative centres)."""
+    if abs(dx) < 1e-12 and abs(dy) < 1e-12:
+        return
+    # new move objects: generated ops share theirs with a cache that must not move
+    tp.moves = [replace(m, x=None if m.x is None else m.x + dx, y=None if m.y is None else m.y + dy)
+                if m.kind in ("rapid", "feed", "arc") else m for m in tp.moves]
+    if tp.x is not None:
+        tp.x += dx
+        tp.y += dy
+
+
+CELL = 2.0   # mm, grid for the overlap check
+_STEPS = {}  # generated steps, by everything that shapes them (see build)
+
+
+def cut_cells(tp, top):
+    """Grid cells the toolpath's cutting moves pass over (below the stock top)."""
+    cells, x, y, z = set(), None, None, None
+    for m in tp.moves:
+        if m.kind not in ("rapid", "feed", "arc"):
+            continue
+        nx = x if m.x is None else m.x
+        ny = y if m.y is None else m.y
+        nz = z if m.z is None else m.z
+        if m.kind != "rapid" and None not in (x, y, nx, ny, nz) and min(z if z is not None else nz, nz) < top - 0.05:
+            n = max(1, int(max(abs(nx - x), abs(ny - y)) / CELL))
+            for k in range(n + 1):
+                cells.add((int((x + (nx - x) * k / n) // CELL), int((y + (ny - y) * k / n) // CELL)))
+        x, y, z = nx, ny, nz
+    return cells
+
+
+def cut_box(tp, r):
+    """XY extent of a toolpath's cutting moves, widened by the tool radius r (None if it cuts nothing)."""
+    x0 = y0 = float("inf")
+    x1 = y1 = float("-inf")
+    x = y = None
+    for m in tp.moves:
+        k = m.kind
+        if k not in ("rapid", "feed", "arc"):
+            continue
+        nx = x if m.x is None else m.x
+        ny = y if m.y is None else m.y
+        if k != "rapid" and None not in (x, y, nx, ny):
+            if k == "arc":  # the whole circle: a safe bound for any arc
+                cx, cy = x + m.i, y + m.j
+                rr = (m.i * m.i + m.j * m.j) ** 0.5
+                x0, x1, y0, y1 = min(x0, cx - rr), max(x1, cx + rr), min(y0, cy - rr), max(y1, cy + rr)
+            for px, py in ((x, y), (nx, ny)):
+                x0, x1, y0, y1 = min(x0, px), max(x1, px), min(y0, py), max(y1, py)
+        x, y = nx, ny
+    return None if x0 == float("inf") else (x0 - r, y0 - r, x1 + r, y1 + r)
+
+
+def build(job: dict):
+    """Returns (Toolpath, warnings). Raises JobError with the failing step."""
+    units = job.get("units", "mm")
+    safe_z = float(job.get("safe_z", 5))
+    clearance = float(job.get("clearance", 1))
+    spinup = float(job.get("spinup", 2))
+    direction = job.get("direction", "climb")
+    if direction not in ("climb", "conventional"):
+        raise JobError(f"cut direction '{direction}' must be climb or conventional")
+    tools = tools_from(job)
+
+    tp = Toolpath()
+    warnings = []
+    tp.rapid(z=safe_z)
+    cur = None
+    areas = []
+    notes = []
+    occupied = []
+    spans = []
+    stock_t = float(job.get("stock_t") or 0)
+    steps = [s for s in job.get("steps", []) if s.get("enabled", True)]
+    if not steps:
+        raise JobError("add an operation to generate G-code")
+
+    for idx, step in enumerate(job.get("steps", []), 1):
+        if not step.get("enabled", True):
+            continue
+        try:
+            mod = ops.get(step["op"])
+        except KeyError as e:
+            raise JobError(f"step {idx}: {e.args[0]}")
+        label = f"step {idx} ({mod.META['name']})"
+        tn = int(step.get("tool", 1))
+        if tn not in tools:
+            raise JobError(f"{label}: tool T{tn} is not in the tool table")
+        tool = tools[tn]
+        try:
+            params = validate(mod.PARAMS, step.get("params"))
+            # feeds left at 0 come from the tool; a job-wide stock thickness fills the op's own
+            for k, spec in mod.PARAMS.items():
+                if spec["type"] == "feed" and spec.get("tool_feed") and params[k] == 0:
+                    params[k] = tool.plunge if "plunge" in spec.get("label", "").lower() else tool.feed
+            if stock_t > 0 and getattr(mod, "THICKNESS", None):
+                params[mod.THICKNESS] = stock_t
+            if params.get("through"):   # cut right through: the depth follows the stock
+                if stock_t <= 0:
+                    raise ParamError("Through stock needs Setup's stock thickness")
+                params["depth"] = stock_t + params["breakthrough"]
+        except ParamError as e:
+            raise JobError(f"{label}: {e}")
+
+        if tn != cur:
+            if cur is not None:
+                tp.spindle(0)
+            tp.rapid(z=safe_z)
+            tp.tool_change(tool.number, tool.name, tool.diameter, first=cur is None, shape=tool.kind, angle=tool.angle)
+            tp.spindle(tool.rpm)
+            tp.dwell(spinup)
+            cur = tn
+
+        ctx = Ctx(tool=tool, units=units, safe_z=safe_z, clearance=clearance, direction=direction, prev=list(areas))
+        i0 = len(tp.moves)
+        tp.comment(f"{idx}: {mod.META['name']} with T{tn}")
+        # an unchanged step (same op, settings, tool, heights - and the steps above, for an op that
+        # fits itself round them) is not generated again: editing one step reruns only that step
+        key = hash(json.dumps([mod.META["id"], params, vars(tool), safe_z, clearance, direction,
+                               areas if getattr(mod, "USES_PREV", False) else None], sort_keys=True, default=str))
+        hit = _STEPS.get(key)
+        if hit is None:
+            try:
+                sub = mod.generate(params, ctx)
+            except ParamError as e:
+                raise JobError(f"{label}: {e}")
+            if params.get("place", "as set") != "as set":
+                box = cut_box(sub, tool.radius)
+                if box:
+                    ax, ay = anchor(box, params["place"])
+                    shift(sub, params["place_x"] - ax, params["place_y"] - ay)
+            hit = (list(sub.moves), (sub.x, sub.y, sub.z), list(ctx.warnings), list(ctx.notes),
+                   cut_cells(sub, ctx.top), cut_box(sub, tool.radius))
+            if len(_STEPS) >= 48:
+                _STEPS.pop(next(iter(_STEPS)))
+            _STEPS[key] = hit
+        sub = Toolpath()
+        sub.moves = list(hit[0])
+        sub.x, sub.y, sub.z = hit[1]
+        ctx.warnings[:] = hit[2]
+        ctx.notes[:] = hit[3]
+        cells, box = hit[4], hit[5]
+        ok_bits = BITS.get(mod.META["id"], {"flat"})
+        if tool.kind not in ok_bits:
+            warnings.append(f"{label}: T{tn} is a {BIT_NAME[tool.kind]}; this operation expects a "
+                            + " or ".join(BIT_NAME[b] for b in sorted(ok_bits)))
+        for prev_id, prev_label, prev_cells in occupied:
+            if prev_id != mod.META["id"]:
+                both = len(cells & prev_cells)
+                small = min(len(cells), len(prev_cells))
+                # a real share of both, or most of a small step (a few holes inside a pocket)
+                if (both > 20 and both > 0.02 * small) or (both >= 3 and both >= 0.5 * small):
+                    warnings.append(f"{label} cuts where {prev_label} already cut (about {both * CELL * CELL:.0f} mm²) - "
+                                    "check the positions if that isn't meant")
+        occupied.append((mod.META["id"], label, cells))
+        tp.extend(sub)
+        tp.rapid(z=safe_z)
+        spans.append((key, idx, i0, len(tp.moves)))
+        if box:
+            areas.append({"step": idx, "name": mod.META["name"], "box": box})
+        warnings += [f"{label}: {w}" for w in ctx.warnings]
+        notes += [f"{idx}: {n}" for n in ctx.notes]
+
+    tp.spindle(0)
+    # work zero: with a stock size, the machine can be zeroed on its centre or another corner
+    zero = job.get("zero", "front-left")
+    sw, sd = float(job.get("stock_w") or 0), float(job.get("stock_d") or 0)
+    if zero != "front-left":
+        if not (sw > 0 and sd > 0):
+            raise JobError(f"work zero '{zero}' needs the stock width and depth (Setup)")
+        zx, zy = anchor((0, 0, sw, sd), {"centre": "centre", "back-left": "top-left", "front-right": "bottom-right",
+                                         "back-right": "top-right"}[zero])
+        shift(tp, -zx, -zy)
+    tp.notes = notes
+    # where each step's moves are (for per-step G-code / preview caching); the work-zero shift
+    # is part of the key, as it moves every step
+    z0 = (zero, sw, sd)
+    tp.spans = [((k, idx, z0), i0, i1) for k, idx, i0, i1 in spans]
+    return tp, warnings

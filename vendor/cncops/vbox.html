@@ -1,0 +1,714 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>V-Bit Mitre Box</title>
+<style>
+  :root{
+    --bg:#0c0c0c; --panel:#161616; --border:#2a2a2a;
+    --gold1:#e8c769; --gold2:#a8822f; --text:#e8e6e0; --muted:#8a8a85;
+    --err:#e0524d; --ok:#3FCB7E;
+  }
+  *{box-sizing:border-box;}
+  body{
+    background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,sans-serif;
+    margin:0 auto; padding:14px; max-width:600px; font-size:14px;
+  }
+  h1{
+    font-size:1.1rem; letter-spacing:0.04em;
+    background:linear-gradient(90deg,var(--gold1),var(--gold2));
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+    margin:4px 0 8px;
+  }
+  .coords{
+    font-family:monospace; font-size:0.72rem; color:var(--muted); line-height:1.5;
+    border:1px dashed var(--border); border-radius:6px; padding:6px 10px; margin-bottom:12px;
+  }
+  .coords b{color:var(--gold1); font-weight:700;}
+  fieldset{
+    border:1px solid var(--border); border-radius:8px; padding:8px 12px 10px;
+    margin:0 0 10px; background:var(--panel);
+  }
+  legend{
+    font-size:0.7rem; text-transform:uppercase; letter-spacing:0.08em;
+    color:var(--gold1); padding:0 6px; display:flex; align-items:center; gap:6px;
+  }
+  legend .sub{color:var(--muted); text-transform:none; letter-spacing:0;}
+
+  /* compact field: [axis] name / [input | unit] / hint */
+  .grid{display:grid; grid-template-columns:repeat(3,1fr); gap:8px 10px;}
+  .grid.two{grid-template-columns:repeat(2,1fr);}
+  .f{min-width:0;}
+  .f.hidden{display:none;}
+  .f > label{display:flex; align-items:center; gap:5px; font-size:0.72rem; color:var(--text); margin-bottom:3px; white-space:nowrap;}
+  .ax{
+    display:inline-block; min-width:1.5em; padding:0 3px; border-radius:3px;
+    background:#2a2310; color:var(--gold1); font-family:monospace; font-weight:700;
+    font-size:0.68rem; text-align:center; line-height:1.4;
+  }
+  .in{
+    display:flex; align-items:center; background:#0a0a0a;
+    border:1px solid var(--border); border-radius:5px; overflow:hidden;
+  }
+  .in:focus-within{border-color:var(--gold1);}
+  .in input, .in select{
+    flex:1; min-width:0; width:100%; background:transparent; border:0; color:var(--text);
+    font-family:monospace; font-size:0.85rem; padding:4px 6px; outline:none;
+    -moz-appearance:textfield; appearance:textfield;
+  }
+  .in select{appearance:auto; -moz-appearance:auto; padding:3px 4px;}
+  .in select option{background:#0a0a0a;}
+  .in input::-webkit-outer-spin-button, .in input::-webkit-inner-spin-button{-webkit-appearance:none; margin:0;}
+  .in input[readonly]{color:var(--muted); cursor:default;}
+  .in .u{padding:0 6px; font-size:0.65rem; color:var(--muted); border-left:1px solid var(--border); line-height:24px; white-space:nowrap;}
+  .hint{display:block; font-size:0.64rem; color:#6d6d68; margin-top:2px; line-height:1.3; font-family:monospace;}
+  .hint b{color:#a9a9a3; font-weight:600;}
+  .chk{display:flex; align-items:center; gap:6px; font-size:0.72rem; color:var(--text); margin-top:8px; cursor:pointer;}
+  .chk input{width:14px; height:14px; margin:0; accent-color:var(--gold1);}
+  .chk .hint{display:inline; margin:0;}
+
+  .panel-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:6px;}
+  .panel-check{
+    display:flex; align-items:center; gap:6px; background:#0a0a0a; cursor:pointer;
+    border:1px solid var(--border); border-radius:5px; padding:5px 7px; font-size:0.78rem;
+  }
+  .panel-check:has(input:checked){border-color:#5a4a1f;}
+  .panel-check input{width:14px; height:14px; margin:0; accent-color:var(--gold1);}
+  .panel-check .dims{font-family:monospace; font-size:0.66rem; color:var(--muted); margin-left:auto; text-align:right; line-height:1.25;}
+  .const-list{font-family:monospace; font-size:0.72rem; color:var(--muted); line-height:1.55; margin-top:8px;}
+  .const-list b{color:var(--text); font-weight:600;}
+
+  .profile{display:flex; gap:12px; align-items:center; margin-top:8px;}
+  .profile svg{flex:0 0 150px; height:auto;}
+
+  #preview{width:100%; height:auto; display:block; background:#0a0a0a; border-radius:5px;}
+  #previewNote{font-family:monospace; font-size:0.68rem; color:var(--muted); margin-top:6px; white-space:pre-wrap;}
+  #previewNote.bad{color:#ff9d99;}
+
+  @media (max-width:460px){
+    .grid, .panel-grid{grid-template-columns:repeat(2,1fr);}
+    .profile{flex-direction:column; align-items:flex-start;}
+  }
+  button{
+    width:100%; padding:11px; border:none; border-radius:8px; font-size:0.9rem; font-weight:700;
+    background:linear-gradient(90deg,var(--gold1),var(--gold2)); color:#0c0c0c; cursor:pointer;
+    letter-spacing:0.04em;
+  }
+  button:active{filter:brightness(0.92);}
+  #status{
+    margin-top:10px; padding:10px; border-radius:8px; font-size:0.78rem; line-height:1.5;
+    display:none; white-space:pre-wrap; font-family:monospace;
+  }
+  #status.err{display:block; background:#2a1212; border:1px solid var(--err); color:#ff9d99;}
+  #status.ok{display:block; background:#10211a; border:1px solid var(--ok); color:#a9f0cd;}
+</style>
+</head>
+<body>
+
+<h1>V-BIT MITRE BOX</h1>
+
+<div class="coords">
+  Origin <b>X0 Y0 Z0</b> = front-left corner of sheet, top face &nbsp;·&nbsp;
+  <b>+X</b> right &nbsp;<b>+Y</b> away from you &nbsp;<b>−Z</b> into material<br>
+  90° V-bit cuts a <b>45° mitre on every edge</b> · sheet <b>bottom face = outside</b> of box, top face = inside
+</div>
+
+<fieldset>
+  <legend>Stock Sheet</legend>
+  <div class="grid">
+    <div class="f"><label><span class="ax">X</span>Sheet width</label>
+      <div class="in"><input type="number" id="stockW" value="600"><span class="u">mm</span></div>
+      <span class="hint">X0 → X<b data-live="stockW"></b></span></div>
+    <div class="f"><label><span class="ax">Y</span>Sheet depth</label>
+      <div class="in"><input type="number" id="stockH" value="400"><span class="u">mm</span></div>
+      <span class="hint">Y0 → Y<b data-live="stockH"></b></span></div>
+    <div class="f"><label><span class="ax">Z</span>Thickness</label>
+      <div class="in"><input type="number" id="stockT" value="6" step="0.1"><span class="u">mm</span></div>
+      <span class="hint">Z0 top → Z<b data-live="zBottom"></b> · measure it!</span></div>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>Finished Box <span class="sub">— outside size</span></legend>
+  <div class="grid">
+    <div class="f"><label><span class="ax">L</span>Length</label>
+      <div class="in"><input type="number" id="boxL" value="120"><span class="u">mm</span></div>
+      <span class="hint">front/back, top/bottom</span></div>
+    <div class="f"><label><span class="ax">W</span>Width</label>
+      <div class="in"><input type="number" id="boxW" value="120"><span class="u">mm</span></div>
+      <span class="hint">sides, top/bottom</span></div>
+    <div class="f"><label><span class="ax">H</span>Height</label>
+      <div class="in"><input type="number" id="boxH" value="120"><span class="u">mm</span></div>
+      <span class="hint">front/back, sides</span></div>
+  </div>
+  <label class="chk"><input type="checkbox" id="cubeOn" checked>Cube <span class="hint">— W and H follow L</span></label>
+</fieldset>
+
+<fieldset>
+  <legend>Panels to Cut <span class="sub">— outside face X × Y · inside face</span></legend>
+  <div class="panel-grid" id="panelGrid"></div>
+</fieldset>
+
+<fieldset>
+  <legend>Sheet Layout</legend>
+  <div class="grid two">
+    <div class="f"><label><span class="ax">XY</span>Edge margin</label>
+      <div class="in"><input type="number" id="margin" value="5"><span class="u">mm</span></div>
+      <span class="hint">sheet edge → V-groove edge · first path <b data-live="firstXY"></b></span></div>
+    <div class="f"><label><span class="ax">XY</span>Part spacing</label>
+      <div class="in"><input type="number" id="gap" value="4"><span class="u">mm</span></div>
+      <span class="hint">solid web between grooves (top face) · min <b data-live="minWeb"></b></span></div>
+  </div>
+  <label class="chk"><input type="checkbox" id="rotateOn" checked>Allow 90° rotation <span class="hint">— off to keep grain direction</span></label>
+</fieldset>
+
+<fieldset>
+  <legend>Part Holding</legend>
+  <div class="grid">
+    <div class="f"><label><span class="ax">Z</span>Method</label>
+      <div class="in"><select id="holdMode">
+        <option value="skin">Onion skin</option>
+        <option value="tabs">Tabs</option>
+        <option value="none">None</option>
+      </select></div>
+      <span class="hint" data-live="holdHint"></span></div>
+    <div class="f" data-mode="skin"><label><span class="ax">Z</span>Skin</label>
+      <div class="in"><input type="number" id="skin" value="0.3" step="0.05"><span class="u">mm</span></div>
+      <span class="hint">left uncut, Z<b data-live="tipDepth"></b> → Z<b data-live="zBottom"></b></span></div>
+    <div class="f" data-mode="tabs"><label><span class="ax">XY</span>Tab length</label>
+      <div class="in"><input type="number" id="tabWidth" value="5" step="0.5"><span class="u">mm</span></div>
+      <span class="hint">at tab top; none on edges &lt; <b data-live="tabMinEdge"></b></span></div>
+    <div class="f" data-mode="tabs"><label><span class="ax">Z</span>Tab height</label>
+      <div class="in"><input type="number" id="tabHeight" value="1" step="0.1"><span class="u">mm</span></div>
+      <span class="hint">web Z<b data-live="tabTop"></b> → Z<b data-live="zBottom"></b></span></div>
+    <div class="f" data-mode="tabs none"><label><span class="ax">Z</span>Cut-through</label>
+      <div class="in"><input type="number" id="cutThrough" value="0.2" step="0.1"><span class="u">mm</span></div>
+      <span class="hint">tip to Z<b data-live="tipDepth"></b></span></div>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>V-Bit &amp; Machine</legend>
+  <div class="grid">
+    <div class="f"><label><span class="ax">Ø</span>V-bit diameter</label>
+      <div class="in"><input type="number" id="vbitDia" value="25.4" step="0.1"><span class="u">mm</span></div>
+      <span class="hint">90° included · one pass if ≥ <b data-live="needDia"></b>, else stepped</span></div>
+    <div class="f"><label><span class="ax">Ø</span>Tip flat</label>
+      <div class="in"><input type="number" id="tipFlat" value="0" step="0.1"><span class="u">mm</span></div>
+      <span class="hint">0 = sharp point</span></div>
+    <div class="f"><label><span class="ax">Z</span>Step-down</label>
+      <div class="in"><input type="number" id="stepDown" value="1" step="0.1"><span class="u">mm</span></div>
+      <span class="hint"><b data-live="passCount"></b> passes to Z<b data-live="tipDepth"></b></span></div>
+    <div class="f"><label><span class="ax">F</span>Cut feed</label>
+      <div class="in"><input type="number" id="feed" value="800"><span class="u">mm/min</span></div>
+      <span class="hint">XY moves</span></div>
+    <div class="f"><label><span class="ax">F</span>Plunge feed</label>
+      <div class="in"><input type="number" id="plungeFeed" value="200"><span class="u">mm/min</span></div>
+      <span class="hint">Z moves only</span></div>
+    <div class="f"><label><span class="ax">S</span>Spindle</label>
+      <div class="in"><input type="number" id="spindle" value="16000"><span class="u">RPM</span></div>
+      <span class="hint">3 s spin-up dwell</span></div>
+  </div>
+  <label class="chk"><input type="checkbox" id="springOn" checked>Spring pass <span class="hint">— repeat final depth for a clean mitre face</span></label>
+  <div class="profile">
+    <svg id="profileSvg" viewBox="0 0 150 80" aria-label="Edge cross-section"></svg>
+    <div class="const-list">
+      Edge cross-section (live).<br>
+      Groove reaches <b data-live="reach"></b> past the outside edge at the top face.<br>
+      Centreline offset <b data-live="offset"></b> from the outside edge.
+    </div>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>Sheet Preview <span class="sub">— top view</span></legend>
+  <svg id="preview" viewBox="0 0 600 400"></svg>
+  <div id="previewNote"></div>
+</fieldset>
+
+<button id="genBtn">GENERATE &amp; DOWNLOAD .NC</button>
+<div id="status"></div>
+
+<script>
+// Every panel is the full outside size of its box face; all four edges get a 45° mitre so
+// the inside face (sheet top) is smaller by the stock thickness on each edge.
+const PANELS = [
+  {id:'top',    label:'Top',    dim:(L,W,H)=>[L, W]},
+  {id:'bottom', label:'Bottom', dim:(L,W,H)=>[L, W]},
+  {id:'front',  label:'Front',  dim:(L,W,H)=>[L, H]},
+  {id:'back',   label:'Back',   dim:(L,W,H)=>[L, H]},
+  {id:'left',   label:'Left',   dim:(L,W,H)=>[W, H]},
+  {id:'right',  label:'Right',  dim:(L,W,H)=>[W, H]},
+];
+
+const STORAGE_KEY = 'vbox_inputs_v1';
+const INPUT_IDS = ['stockW','stockH','stockT','boxL','boxW','boxH','margin','gap','holdMode','skin','tabWidth','tabHeight',
+  'cutThrough','vbitDia','tipFlat','stepDown','feed','plungeFeed','spindle'];
+const TOGGLE_IDS = ['cubeOn','rotateOn','springOn'];
+
+const SAFE_Z = 5;
+const SPINUP_S = 3;
+const MIN_WEB = 2;          // solid material left between neighbouring grooves at the top face
+const TAB_SPACING = 150;    // target tab pitch along long edges
+const MAX_CUT_THROUGH = 2;
+
+function $(id){ return document.getElementById(id); }
+function loadSaved(){
+  try{ const raw = localStorage.getItem(STORAGE_KEY); return raw ? JSON.parse(raw) : {}; }
+  catch(e){ return {}; }
+}
+function saveInputs(){
+  const data = {};
+  INPUT_IDS.forEach(id=>{ data[id] = $(id).value; });
+  TOGGLE_IDS.forEach(id=>{ data[id] = $(id).checked; });
+  PANELS.forEach(p=>{ const el = $('chk_'+p.id); if (el) data['chk_'+p.id] = el.checked; });
+  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); }catch(e){}
+}
+const savedData = loadSaved();
+INPUT_IDS.forEach(id=>{ if (savedData[id] !== undefined) $(id).value = savedData[id]; });
+TOGGLE_IDS.forEach(id=>{ if (savedData[id] !== undefined) $(id).checked = savedData[id]; });
+
+function num(id){ return parseFloat(String($(id).value).replace(',', '.')); }
+// G-code number: 3 decimals max, no float noise, never "-0"
+function f3(v){ return String(+(+v).toFixed(3)); }
+function fmt(v){ return isFinite(v) ? String(+v.toFixed(2)) : '?'; }
+function negZ(v){ return isFinite(v) ? (v > 0 ? '−' : '') + fmt(v) : '?'; }
+
+function readInputs(){
+  const I = {};
+  INPUT_IDS.forEach(id=>{ I[id] = id === 'holdMode' ? $(id).value : num(id); });
+  TOGGLE_IDS.forEach(id=>{ I[id] = $(id).checked; });
+  if (I.holdMode !== 'skin') I.skin = 0;
+  if (I.holdMode === 'skin') I.cutThrough = 0;
+  return I;
+}
+
+// V-groove geometry for a 90° bit (45° flanks), relative to the panel's outside (bottom-face) edge.
+//   D     final tip depth below Z0
+//   off   tool centreline offset outward from the outside edge, chosen so the 45° flank passes
+//         exactly through the outside edge at the sheet bottom: off = D - T + flat/2
+//   reach how far the groove extends past the outside edge at the top face (layout footprint)
+//   zone  tab length on the cutter path that leaves tabWidth of solid material at the tab top
+function vGeom(I){
+  const T = I.stockT, fl = I.tipFlat || 0;
+  const D = I.holdMode === 'skin' ? T - I.skin : T + (I.cutThrough || 0);
+  const off = D - T + fl/2;
+  const reach = off + fl/2 + D;
+  const zone = I.tabWidth + fl + 2*(I.tabHeight - T + D);
+  return {T, D, off, reach, zone, fl};
+}
+
+// Depths for successive passes down to `total`, plus an optional spring pass at full depth.
+function buildPasses(total, step, spring){
+  const depths = [];
+  let z = 0;
+  while (z < total - 1e-6){
+    z = Math.min(z + step, total);
+    depths.push(Math.round(z*1000)/1000);
+  }
+  if (spring && depths.length) depths.push(depths[depths.length-1]);
+  return depths;
+}
+
+// Number of holding tabs on an edge whose cut path is `len` long; each needs ~2 zones of
+// full-depth cut beside it and they are spread ~TAB_SPACING apart on long edges.
+function tabsForEdge(len, zone){
+  const maxFit = Math.floor(len / (zone*3));
+  if (maxFit < 1) return 0;
+  return Math.min(maxFit, Math.max(1, Math.round(len / TAB_SPACING)));
+}
+
+// Ordered, closed list of vertices around rectangle (x1,y1)-(x2,y2). Each vertex's
+// .inTab says whether the segment FROM it TO the next vertex is a holding-tab zone.
+function buildPerimeterVertices(x1,y1,x2,y2, tabsOn, zone){
+  const corners = [[x1,y1],[x2,y1],[x2,y2],[x1,y2],[x1,y1]];
+  const verts = [];
+  let tabbedEdges = 0;
+  for (let e=0; e<4; e++){
+    const [ax,ay]=corners[e], [bx,by]=corners[e+1];
+    const Ledge = Math.hypot(bx-ax, by-ay);
+    const n = tabsOn ? tabsForEdge(Ledge, zone) : 0;
+    if (n) tabbedEdges++;
+    verts.push({x:ax, y:ay, inTab:false});
+    const h = (zone/2)/Ledge;
+    for (let i=0; i<n; i++){
+      const c = (i+0.5)/n;
+      verts.push({x:ax+(bx-ax)*(c-h), y:ay+(by-ay)*(c-h), inTab:true});
+      verts.push({x:ax+(bx-ax)*(c+h), y:ay+(by-ay)*(c+h), inTab:false});
+    }
+  }
+  verts.push({x:corners[0][0], y:corners[0][1], inTab:false});
+  return {verts, tabbedEdges};
+}
+
+// ---------- nesting ----------
+// Panels are plain rectangles (identical mitre on every edge), so rotating or mirroring one
+// is just a size swap.
+const turned = p => ({...p, finW:p.finH, finH:p.finW, rot:!p.rot});
+
+function shelfPack(parts, stockW, stockH, margin, gap, allowRotate, orient, key, foot){
+  const maxX = stockW - margin, maxY = stockH - margin;
+  const oriented = parts.map(p=>{
+    if (!allowRotate || orient === 'asis') return p;
+    const [w,h] = foot(p);
+    return (orient === 'landscape' ? h > w : w > h) ? turned(p) : p;
+  });
+  oriented.sort((a,b)=> key(b) - key(a));
+  const shelves = [], placed = [], unplaced = [];
+  const intoShelf = p=>{
+    const [w,h] = foot(p);
+    for (const s of shelves){
+      if (h <= s.h + 1e-6 && s.x + w <= maxX + 1e-6){
+        placed.push({...p, fx:s.x, fy:s.y}); s.x += w + gap; return true;
+      }
+    }
+    return false;
+  };
+  const newShelf = p=>{
+    const [w,h] = foot(p);
+    const last = shelves[shelves.length-1];
+    const y = last ? last.y + last.h + gap : margin;
+    if (margin + w > maxX + 1e-6 || y + h > maxY + 1e-6) return false;
+    shelves.push({y, h, x: margin + w + gap});
+    placed.push({...p, fx:margin, fy:y});
+    return true;
+  };
+  for (const p of oriented){
+    const r = allowRotate ? turned(p) : null;
+    if (intoShelf(p) || (r && intoShelf(r)) || newShelf(p) || (r && newShelf(r))) continue;
+    unplaced.push(p);
+  }
+  return {placed, unplaced};
+}
+
+// Tries row and column shelf packing with several orientations and sort orders; keeps the
+// first layout that places everything, else the one that places the most.
+function nest(parts, stockW, stockH, margin, gap, allowRotate, reach){
+  const foot = p => [p.finW + 2*reach, p.finH + 2*reach];
+  const keys = [
+    p=>{ const [w,h]=foot(p); return h*1e6 + w; },
+    p=>{ const [w,h]=foot(p); return w*h; },
+    p=>{ const [w,h]=foot(p); return w*1e6 + h; },
+  ];
+  const orients = allowRotate ? ['landscape','portrait','asis'] : ['asis'];
+  let best = null;
+  outer:
+  for (const byColumns of (allowRotate ? [false, true] : [false])){
+    for (const orient of orients) for (const key of keys){
+      let res;
+      if (byColumns){
+        res = shelfPack(parts.map(turned), stockH, stockW, margin, gap, allowRotate, orient, key, foot);
+        res.placed = res.placed.map(p=>({...turned(p), fx:p.fy, fy:p.fx}));
+        res.unplaced = res.unplaced.map(turned);
+      } else {
+        res = shelfPack(parts, stockW, stockH, margin, gap, allowRotate, orient, key, foot);
+      }
+      if (!best || res.unplaced.length < best.unplaced.length) best = res;
+      if (!best.unplaced.length) break outer;
+    }
+  }
+  best.placed.sort((a,b)=> a.fy - b.fy || a.fx - b.fx);
+  return best;
+}
+
+// ---------- job: validate + lay out (shared by preview and generator) ----------
+function computeJob(){
+  const I = readInputs();
+  const errs = [];
+  const pos = {
+    'Stock width':I.stockW, 'Stock depth':I.stockH, 'Stock thickness':I.stockT,
+    'Box length':I.boxL, 'Box width':I.boxW, 'Box height':I.boxH, 'Part spacing':I.gap,
+    'V-bit diameter':I.vbitDia, 'Step-down':I.stepDown, 'Cut feed':I.feed,
+    'Plunge feed':I.plungeFeed, 'Spindle':I.spindle,
+  };
+  if (I.holdMode === 'skin') pos['Skin'] = I.skin;
+  if (I.holdMode === 'tabs'){ pos['Tab length'] = I.tabWidth; pos['Tab height'] = I.tabHeight; }
+  const bad = Object.entries(pos).filter(([k,v])=>!isFinite(v) || v<=0).map(([k])=>k);
+  if (bad.length) return {errs:['Enter a positive number in: ' + bad.join(', ')]};
+
+  if (!isFinite(I.margin) || I.margin < 0) errs.push('Edge margin must be 0 or more.');
+  if (!isFinite(I.tipFlat) || I.tipFlat < 0) errs.push('Tip flat must be 0 or more.');
+  if (I.holdMode !== 'skin' && (!isFinite(I.cutThrough) || I.cutThrough < 0 || I.cutThrough > MAX_CUT_THROUGH))
+    errs.push(`Cut-through must be between 0 and ${MAX_CUT_THROUGH} mm.`);
+  if (I.holdMode === 'skin' && I.skin > Math.min(1.5, I.stockT/3))
+    errs.push(`Skin ${fmt(I.skin)} mm is too thick to trim cleanly - keep it under ${fmt(Math.min(1.5, I.stockT/3))} mm.`);
+  if (I.holdMode === 'tabs' && I.tabHeight > I.stockT - 1)
+    errs.push(`Tab height must be at most ${fmt(I.stockT - 1)} mm.`);
+  if (I.gap < MIN_WEB) errs.push(`Part spacing must be at least ${MIN_WEB} mm so the waste web holds together.`);
+  if (errs.length) return {errs};
+
+  const g = vGeom(I);
+  // A bit too small for one centred groove still cuts it: each depth gets several loops stepped
+  // outward to clear the waste, the last one riding the mitre line (see generate()).
+  g.h = (I.vbitDia - g.fl) / 2;
+  if (g.h <= 0) errs.push('V-bit diameter must be larger than the tip flat.');
+  g.stepped = g.D > g.h + 1e-6;
+
+  const selected = PANELS.filter(p=>$('chk_'+p.id) && $('chk_'+p.id).checked);
+  if (!selected.length) errs.push('Select at least one panel to cut.');
+  const parts = selected.map(p=>{ const [w,h] = p.dim(I.boxL, I.boxW, I.boxH); return {label:p.label, finW:w, finH:h, rot:false}; });
+  const minSide = 2*I.stockT + 2;
+  parts.forEach(p=>{
+    if (Math.min(p.finW, p.finH) < minSide)
+      errs.push(`${p.label} ${fmt(p.finW)} x ${fmt(p.finH)}: each side must be at least ${fmt(minSide)} mm (2 × thickness + 2) or the mitres meet.`);
+  });
+  if (errs.length) return {errs};
+
+  const {placed, unplaced} = nest(parts, I.stockW, I.stockH, I.margin, I.gap, I.rotateOn, g.reach);
+  const tabsOn = I.holdMode === 'tabs';
+  const loose = [], tabNotes = [];
+  placed.forEach(p=>{
+    p.ox = p.fx + g.reach; p.oy = p.fy + g.reach;          // outside-face corner on sheet
+    p.x1 = p.ox - g.off;   p.y1 = p.oy - g.off;            // tool centreline rectangle
+    p.x2 = p.ox + p.finW + g.off; p.y2 = p.oy + p.finH + g.off;
+    const pv = buildPerimeterVertices(p.x1, p.y1, p.x2, p.y2, tabsOn, g.zone);
+    p.verts = pv.verts;
+    p.tabCount = pv.verts.filter(v=>v.inTab).length;
+    if (tabsOn && pv.tabbedEdges === 0) loose.push(p.label);
+    else if (tabsOn && pv.tabbedEdges < 4) tabNotes.push(`${p.label}: ${4-pv.tabbedEdges} edge(s) without tab`);
+  });
+  const job = {I, g, placed, unplaced, tabNotes};
+  if (unplaced.length){
+    job.errs = [`DOES NOT FIT: ${unplaced.map(p=>`${p.label} ${fmt(p.finW)}x${fmt(p.finH)}`).join(', ')}\n` +
+      `Each part needs its size + ${fmt(2*g.reach)} mm for the V-groove, plus ${fmt(I.gap)} mm spacing. ` +
+      `Use larger stock${I.rotateOn ? '' : ', allow rotation'}, or untick panels and cut them on a second sheet.`];
+  } else if (loose.length){
+    job.errs = [`No edge long enough for a tab on: ${loose.join(', ')} - reduce tab length or tab height, or use onion skin.`];
+  }
+  return job;
+}
+
+// ---------- UI: panel list, hints, profile, preview ----------
+function syncCube(){
+  const on = $('cubeOn').checked;
+  ['boxW','boxH'].forEach(id=>{ $(id).readOnly = on; if (on) $(id).value = $('boxL').value; });
+}
+
+function renderPanelGrid(){
+  const L = num('boxL'), W = num('boxW'), H = num('boxH'), T = num('stockT');
+  const grid = $('panelGrid');
+  const state = {};
+  PANELS.forEach(p=>{
+    const el = $('chk_'+p.id);
+    state[p.id] = el ? el.checked : (savedData['chk_'+p.id] !== undefined ? savedData['chk_'+p.id] : true);
+  });
+  grid.innerHTML = '';
+  PANELS.forEach(p=>{
+    const [w,h] = p.dim(L,W,H);
+    const ok = v => isFinite(v) && v > 0 ? fmt(v) : '--';
+    const wrap = document.createElement('label');
+    wrap.className = 'panel-check';
+    wrap.innerHTML = `<input type="checkbox" id="chk_${p.id}" ${state[p.id] ? 'checked' : ''}>
+      <span>${p.label}</span>
+      <span class="dims">${ok(w)} × ${ok(h)}<br>in ${ok(w-2*T)} × ${ok(h-2*T)}</span>`;
+    grid.appendChild(wrap);
+  });
+}
+
+function updateHints(){
+  const I = readInputs(), g = vGeom(I);
+  const h = (I.vbitDia - g.fl) / 2, sd = I.stepDown > 0 ? I.stepDown : 1;
+  const passes = buildPasses(g.D, g.D > h && h > 0 ? Math.min(sd, h) : sd, I.springOn);
+  const vals = {
+    stockW: fmt(I.stockW), stockH: fmt(I.stockH), zBottom: negZ(I.stockT),
+    firstXY: `X${fmt(I.margin + g.reach - g.off)} Y${fmt(I.margin + g.reach - g.off)}`,
+    minWeb: MIN_WEB + ' mm',
+    tipDepth: negZ(g.D),
+    tabTop: negZ(I.stockT - I.tabHeight),
+    tabMinEdge: fmt(3*g.zone - 2*g.off) + ' mm',
+    needDia: fmt(2*g.D + g.fl) + ' mm',
+    passCount: passes.length,
+    reach: fmt(g.reach) + ' mm',
+    offset: (g.off >= 0 ? '+' : '−') + fmt(Math.abs(g.off)) + ' mm',
+    holdHint: {skin:'thin floor holds parts; knife + sand', tabs:'web under the mitre; sand edge', none:'screws / tape / vacuum'}[I.holdMode],
+  };
+  document.querySelectorAll('[data-live]').forEach(el=>{ el.textContent = vals[el.dataset.live]; });
+  document.querySelectorAll('[data-mode]').forEach(el=>{
+    el.classList.toggle('hidden', !el.dataset.mode.split(' ').includes(I.holdMode));
+  });
+  drawProfile(I, g);
+}
+
+// Cross-section through one edge: part on the left, waste on the right.
+function drawProfile(I, g){
+  const svg = $('profileSvg');
+  const T = I.stockT;
+  if (!(T > 0) || !isFinite(g.D)){ svg.innerHTML = ''; return; }
+  const span = Math.max(T*2 + g.reach + 2, 10);
+  const s = 130 / span, top = 14, x0 = 10 + T*2*s;     // x0 = outside edge
+  const Y = z => top + z*s;                              // z = depth below top face
+  const X = u => x0 + u*s;                               // u = mm outward from outside edge
+  const tipX = g.off, tipZ = g.D, hf = g.fl/2;
+  // V-groove polygon (clipped to stock later by drawing order)
+  const vL = [X(tipX - hf - tipZ), Y(0)], vR = [X(tipX + hf + tipZ), Y(0)];
+  const grooveBottomL = [X(tipX - hf), Y(tipZ)], grooveBottomR = [X(tipX + hf), Y(tipZ)];
+  const stockL = X(-T*2), stockR = X(span - T*2);
+  svg.innerHTML = `
+    <rect x="${stockL}" y="${Y(0)}" width="${stockR-stockL}" height="${T*s}" fill="#c9a36a"/>
+    <polygon points="${vL} ${grooveBottomL} ${grooveBottomR} ${vR}" fill="#0a0a0a"/>
+    <line x1="${stockL}" y1="${Y(T)}" x2="${stockR}" y2="${Y(T)}" stroke="#555" stroke-dasharray="2 2"/>
+    <line x1="${X(tipX)}" y1="${Y(-2)}" x2="${X(tipX)}" y2="${Y(tipZ)}" stroke="#e8c769" stroke-width="0.6" stroke-dasharray="2 1.5"/>
+    <line x1="${X(0)}" y1="${Y(T)}" x2="${X(0)}" y2="${Y(T)+8}" stroke="#3FCB7E" stroke-width="0.8"/>
+    <text x="${X(0)}" y="${Y(T)+15}" fill="#3FCB7E" font-size="7" text-anchor="middle" font-family="monospace">outside edge</text>
+    <text x="${X(-T*1.6)}" y="${Y(T/2)+2.5}" fill="#3a2a10" font-size="7" text-anchor="middle" font-family="monospace">part</text>
+    <text x="${X(tipX)}" y="${Y(-2)-2}" fill="#e8c769" font-size="7" text-anchor="middle" font-family="monospace">℄</text>`;
+}
+
+function drawPreview(){
+  const svg = $('preview'), note = $('previewNote');
+  const job = computeJob();
+  const I = job.I || readInputs();
+  const W = I.stockW > 0 ? I.stockW : 600, H = I.stockH > 0 ? I.stockH : 400;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const Y = y => H - y;   // sheet +Y is away from you = up in the drawing
+  let out = `<rect x="0" y="0" width="${W}" height="${H}" fill="#3a3022"/>`;
+  if (job.placed){
+    const g = job.g, T = I.stockT;
+    const fs = Math.max(8, Math.min(W, H) / 40);
+    job.placed.forEach(p=>{
+      const fw = p.finW + 2*g.reach, fh = p.finH + 2*g.reach;
+      out += `<rect x="${p.fx}" y="${Y(p.fy+fh)}" width="${fw}" height="${fh}" fill="#0a0a0a"/>`;
+      out += `<rect x="${p.ox}" y="${Y(p.oy+p.finH)}" width="${p.finW}" height="${p.finH}" fill="#8a6a3a"/>`;
+      out += `<rect x="${p.ox+T}" y="${Y(p.oy+p.finH-T)}" width="${p.finW-2*T}" height="${p.finH-2*T}" fill="#d8b47a"/>`;
+      for (let i=0; i<p.verts.length-1; i++){
+        if (!p.verts[i].inTab) continue;
+        const a = p.verts[i], b = p.verts[i+1];
+        out += `<line x1="${a.x}" y1="${Y(a.y)}" x2="${b.x}" y2="${Y(b.y)}" stroke="#eb7828" stroke-width="${Math.max(2, fs/3)}"/>`;
+      }
+      out += `<text x="${p.ox+p.finW/2}" y="${Y(p.oy+p.finH/2)}" fill="#2a1d0a" font-size="${fs}" text-anchor="middle" font-family="monospace" font-weight="700">${p.label}${p.rot ? ' ↻' : ''}</text>`;
+      out += `<text x="${p.ox+p.finW/2}" y="${Y(p.oy+p.finH/2)+fs*1.15}" fill="#2a1d0a" font-size="${fs*0.8}" text-anchor="middle" font-family="monospace">${fmt(p.finW)}×${fmt(p.finH)}</text>`;
+    });
+  }
+  svg.innerHTML = out;
+  if (job.errs && job.errs.length){ note.className = 'bad'; note.textContent = job.errs.join('\n'); }
+  else {
+    note.className = '';
+    const used = job.placed.reduce((s,p)=>s+p.finW*p.finH, 0);
+    note.textContent = `${job.placed.length} panels · sheet usage ${(used/(I.stockW*I.stockH)*100).toFixed(1)}% · ` +
+      `dark = V-groove, brown = mitre face, light = inside face${I.holdMode==='tabs' ? ', orange = tabs' : ''}`;
+  }
+}
+
+function refresh(){ syncCube(); renderPanelGrid(); updateHints(); drawPreview(); saveInputs(); }
+document.body.addEventListener('input', refresh);
+document.body.addEventListener('change', refresh);
+syncCube(); renderPanelGrid(); updateHints(); drawPreview();
+
+function showStatus(msg, ok){
+  const el = $('status');
+  el.className = ok ? 'ok' : 'err';
+  el.textContent = msg;
+}
+
+// ---------- G-code ----------
+function generate(){
+  const job = computeJob();
+  if (job.errs && job.errs.length){ showStatus(job.errs.join('\n'), false); return; }
+  const {I, g, placed, tabNotes} = job;
+  const tabsOn = I.holdMode === 'tabs';
+  const T = I.stockT;
+  // Stepped mode: step-down capped at the cone height so the shank never rubs the layer above.
+  const step = g.stepped ? Math.min(I.stepDown, g.h) : I.stepDown;
+  const passes = buildPasses(g.D, step, I.springOn);
+  const tabTopDepth = T - I.tabHeight;
+  const stepOver = Math.max(0.2, 0.4 * I.vbitDia);
+  // Tip offsets (outward from the outside edge) for the loops at depth d, waste side first and the
+  // mitre-line finishing loop last. At depth d the target V is (D-d) wider each side than at D.
+  const loopOffsets = d => {
+    if (!g.stepped) return [g.off];
+    const span = 2*(g.D - d), n = Math.ceil(span / stepOver - 1e-6);
+    const out = [];
+    for (let k=n; k>=0; k--) out.push(g.off - (g.D - d) + (n ? span*k/n : 0));
+    return out;
+  };
+  // Grow the tool-path rectangle outward by du, keeping tab zones where they are along each edge.
+  const grow = (p, du) => p.verts.map(v=>({...v,
+    x: v.x + (Math.abs(v.x-p.x1)<1e-6 ? -du : Math.abs(v.x-p.x2)<1e-6 ? du : 0),
+    y: v.y + (Math.abs(v.y-p.y1)<1e-6 ? -du : Math.abs(v.y-p.y2)<1e-6 ? du : 0)}));
+
+  const lines = [];
+  lines.push('(V-bit mitre box - generated)');
+  lines.push(`(Box outside ${f3(I.boxL)} x ${f3(I.boxW)} x ${f3(I.boxH)}mm - 45 deg mitre on every edge)`);
+  lines.push(`(Stock ${f3(I.stockW)} x ${f3(I.stockH)} x ${f3(T)}mm - Z0 top of sheet - X0 Y0 front-left corner)`);
+  lines.push('(Sheet bottom face = outside of box - top face = inside)');
+  lines.push(`(Tool 90 deg V-bit dia ${f3(I.vbitDia)} tip flat ${f3(g.fl)} - Feed ${I.feed} - Plunge ${I.plungeFeed} - Step ${f3(I.stepDown)} - Safe Z ${SAFE_Z})`);
+  lines.push(`(Tip depth Z-${f3(g.D)} - centreline ${f3(g.off)}mm outside the outside edge - ${passes.length} passes)`);
+  if (g.stepped) lines.push(`(Bit smaller than groove - stepped: step-down ${f3(step)} - waste cleared in loops ${f3(stepOver)}mm apart - last loop of each depth rides the mitre line)`);
+  if (I.holdMode === 'skin') lines.push(`(Onion skin ${f3(I.skin)}mm - trim with a knife after cutting)`);
+  if (tabsOn) lines.push(`(Tabs ${f3(I.tabWidth)}mm long x ${f3(I.tabHeight)}mm high - top at Z-${f3(tabTopDepth)})`);
+  lines.push('G21 G90 G17 G94');
+  lines.push(`G0 Z${SAFE_Z}`);
+  lines.push(`M3 S${I.spindle}`);
+  lines.push(`G4 P${SPINUP_S}`);
+
+  let cutLen = 0;
+  for (const p of placed){
+    lines.push(`(PANEL ${p.label.toUpperCase()} - outside ${f3(p.finW)} x ${f3(p.finH)}mm - inside ${f3(p.finW-2*T)} x ${f3(p.finH-2*T)}mm${p.rot ? ' - rotated 90' : ''})`);
+    lines.push(`G0 Z${SAFE_Z}`);
+    let first = true;
+    for (const d of passes){
+      // Over a tab the bit rises by `lift` AND moves inward by the same amount, i.e. it slides
+      // along its own 45° part-side flank: the mitre face stays exact and only a web of
+      // tabHeight is left under the groove. Lifting straight up would instead leave a sliver
+      // over the whole mitre face. Clearing loops further out just lift straight to the tab top.
+      const lift = tabsOn ? Math.max(0, d - tabTopDepth) : 0;
+      const offs = loopOffsets(d);
+      offs.forEach((u, li)=>{
+        const finishing = li === offs.length - 1;
+        const verts = grow(p, u - g.off);
+        if (first) lines.push(`G0 X${f3(verts[0].x)} Y${f3(verts[0].y)}`);
+        else lines.push(`G1 X${f3(verts[0].x)} Y${f3(verts[0].y)} F${I.feed}`);
+        lines.push(`G1 Z${f3(-d)} F${I.plungeFeed}`);
+        first = false;
+        for (let i=0; i<verts.length-1; i++){
+          const a = verts[i], b = verts[i+1];
+          if (a.inTab && lift > 0 && finishing){
+            const len = Math.hypot(b.x-a.x, b.y-a.y);
+            const nx = -(b.y-a.y)/len*lift, ny = (b.x-a.x)/len*lift;   // left of travel = into part
+            lines.push(`G1 X${f3(a.x+nx)} Y${f3(a.y+ny)} Z${f3(-(d-lift))} F${I.plungeFeed}`);
+            lines.push(`G1 X${f3(b.x+nx)} Y${f3(b.y+ny)} F${I.feed}`);
+            lines.push(`G1 X${f3(b.x)} Y${f3(b.y)} Z${f3(-d)} F${I.plungeFeed}`);
+          } else if (a.inTab && lift > 0){
+            lines.push(`G1 Z${f3(-tabTopDepth)} F${I.plungeFeed}`);
+            lines.push(`G1 X${f3(b.x)} Y${f3(b.y)} F${I.feed}`);
+            lines.push(`G1 Z${f3(-d)} F${I.plungeFeed}`);
+          } else {
+            lines.push(`G1 X${f3(b.x)} Y${f3(b.y)} F${I.feed}`);
+          }
+        }
+        const du = u - g.off;
+        cutLen += 2*((p.x2-p.x1) + (p.y2-p.y1) + 4*du);
+      });
+    }
+    lines.push(`G0 Z${SAFE_Z}`);
+  }
+  lines.push(`G0 Z${SAFE_Z}`);
+  lines.push('M5');
+  lines.push('M30');
+
+  const ts = new Date();
+  const stamp = ts.getFullYear()+String(ts.getMonth()+1).padStart(2,'0')+String(ts.getDate()).padStart(2,'0')
+    + '_' + String(ts.getHours()).padStart(2,'0')+String(ts.getMinutes()).padStart(2,'0');
+  const filename = `vbox_${stamp}.nc`;
+  const blob = new Blob([lines.join('\n')], {type:'text/plain'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+
+  let summary = `Saved ${filename}\n` +
+    placed.map(p=>`  ${p.label.padEnd(6)} ${fmt(p.finW)} x ${fmt(p.finH)}  at X${fmt(p.ox)} Y${fmt(p.oy)}` +
+      `${p.rot ? '  (rotated)' : ''}${tabsOn ? `  ${p.tabCount} tabs` : ''}`).join('\n') + '\n' +
+    `${passes.length} passes to Z-${fmt(g.D)}${g.stepped ? ' (stepped - small bit)' : ''} · approx. ${Math.ceil(cutLen / I.feed)} min cutting\n` +
+    'Outside face = sheet bottom. Glue mitres with the top (inside) face inward.';
+  if (tabNotes.length) summary += `\nNote: ${tabNotes.join('; ')}`;
+  if (I.holdMode === 'none') summary += '\nWARNING: no tabs or skin - parts come loose on the final pass. Hold them down.';
+  showStatus(summary, true);
+}
+
+$('genBtn').addEventListener('click', generate);
+</script>
+</body>
+</html>

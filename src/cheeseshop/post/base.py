@@ -1,0 +1,115 @@
+"""Post-processor base: walks the IR and emits G-code with modal suppression."""
+from __future__ import annotations
+
+
+class Post:
+    name = "base"
+    label = "Generic"
+    program_end = "M2"
+    uses_m6 = False
+
+    def __init__(self, units="mm", safe_z=5.0):
+        self.units = units
+        self.safe_z = safe_z
+        self.dec = 3 if units == "mm" else 4
+        self._num = {}
+
+    # -- formatting --
+    def n(self, v):
+        # coordinates repeat a lot (pass after pass over the same path): format each value once
+        s = self._num.get(v)
+        if s is None:
+            s = f"{v:.{self.dec}f}".rstrip("0").rstrip(".")
+            if s in ("-0", ""):
+                s = "0"
+            if len(self._num) < 200000:
+                self._num[v] = s
+        return s
+
+    def comment(self, text):
+        return "(" + str(text).replace("(", "[").replace(")", "]") + ")"
+
+    # -- dialect hooks --
+    def header(self, title):
+        return [self.comment(title),
+                self.comment(f"post: {self.label}, units: {self.units}"),
+                "G90 G94 G17",
+                "G21" if self.units == "mm" else "G20"]
+
+    def footer(self):
+        return ["M5", f"G0 Z{self.n(self.safe_z)}", self.program_end]
+
+    def tool_change(self, m):
+        desc = f"T{m.number} {m.name} D{self.n(m.diameter)}"
+        if m.first:
+            return [self.comment(f"Load tool {desc}")]
+        return ["M5", f"G0 Z{self.n(self.safe_z)}",
+                self.comment(f"Change to {desc}, then resume"), "M0"]
+
+    def spindle(self, m):
+        return ["M5"] if m.rpm <= 0 else [f"M3 S{self.n(m.rpm)}"]
+
+    def dwell(self, m):
+        return [f"G4 P{self.n(m.seconds)}"]
+
+    # -- main --
+    def emit(self, tp, title="cheeseshop", cache=None):
+        """G-code for the whole toolpath. With a cache dict and tp.spans (from the job builder),
+        each step is written from a fresh modal state - so its text doesn't depend on what came
+        before it - and kept for the next run."""
+        out = self.header(title)
+        i = 0
+        for key, i0, i1 in (getattr(tp, "spans", None) or []) if cache is not None else []:
+            self._moves(tp.moves[i:i0], out)
+            ck = (self.name, self.units, key)
+            part = cache.get(ck)
+            if part is None:
+                part = []
+                self._moves(tp.moves[i0:i1], part)
+                if len(cache) >= 64:
+                    cache.pop(next(iter(cache)))
+                cache[ck] = part
+            out += part
+            i = i1
+        self._moves(tp.moves[i:], out)
+        out += self.footer()
+        return "\n".join(out) + "\n"
+
+    def _moves(self, moves, out):
+        pos = [None, None, None]
+        last_f = None
+        for m in moves:
+            k = m.kind
+            if k in ("rapid", "feed"):
+                words = ["G0" if k == "rapid" else "G1"]
+                for ax, i, v in (("X", 0, m.x), ("Y", 1, m.y), ("Z", 2, m.z)):
+                    if v is not None and (pos[i] is None or abs(v - pos[i]) > 1e-9):
+                        words.append(f"{ax}{self.n(v)}")
+                        pos[i] = v
+                if len(words) == 1:
+                    continue
+                if k == "feed" and m.f != last_f:
+                    words.append(f"F{self.n(m.f)}")
+                    last_f = m.f
+                out.append(" ".join(words))
+            elif k == "arc":
+                words = ["G2" if m.cw else "G3", f"X{self.n(m.x)}", f"Y{self.n(m.y)}"]
+                if m.z is not None and (pos[2] is None or abs(m.z - pos[2]) > 1e-9):
+                    words.append(f"Z{self.n(m.z)}")
+                    pos[2] = m.z
+                words += [f"I{self.n(m.i)}", f"J{self.n(m.j)}"]
+                if m.f != last_f:
+                    words.append(f"F{self.n(m.f)}")
+                    last_f = m.f
+                pos[0], pos[1] = m.x, m.y
+                out.append(" ".join(words))
+            elif k == "dwell":
+                out += self.dwell(m)
+            elif k == "tool":
+                out += self.tool_change(m)
+                if not m.first:
+                    pos[2] = None  # operator may have touched off; force Z on next move
+            elif k == "spindle":
+                out += self.spindle(m)
+            elif k == "comment":
+                out.append(self.comment(m.text))

@@ -1,0 +1,1013 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Box Panel G-code (2 bits)</title>
+<style>
+  :root{
+    --bg:#0c0c0c; --panel:#161616; --border:#2a2a2a;
+    --gold1:#e8c769; --gold2:#a8822f; --text:#e8e6e0; --muted:#8a8a85;
+    --err:#e0524d; --ok:#3FCB7E;
+  }
+  *{box-sizing:border-box;}
+  body{
+    background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,sans-serif;
+    margin:0 auto; padding:14px; max-width:600px; font-size:14px;
+  }
+  h1{
+    font-size:1.1rem; letter-spacing:0.04em;
+    background:linear-gradient(90deg,var(--gold1),var(--gold2));
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+    margin:4px 0 8px;
+  }
+  .coords{
+    font-family:monospace; font-size:0.72rem; color:var(--muted); line-height:1.5;
+    border:1px dashed var(--border); border-radius:6px; padding:6px 10px; margin-bottom:12px;
+  }
+  .coords b{color:var(--gold1); font-weight:700;}
+  fieldset{
+    border:1px solid var(--border); border-radius:8px; padding:8px 12px 10px;
+    margin:0 0 10px; background:var(--panel);
+  }
+  legend{
+    font-size:0.7rem; text-transform:uppercase; letter-spacing:0.08em;
+    color:var(--gold1); padding:0 6px; display:flex; align-items:center; gap:6px;
+  }
+  legend input{width:14px; height:14px; margin:0; accent-color:var(--gold1);}
+  fieldset.off .body{opacity:0.35; pointer-events:none;}
+
+  /* compact field: [axis] name / [input | unit] / hint */
+  .grid{display:grid; grid-template-columns:repeat(3,1fr); gap:8px 10px;}
+  .grid.two{grid-template-columns:repeat(2,1fr);}
+  .grid.four{grid-template-columns:repeat(4,1fr);}
+  .dim{opacity:0.35; pointer-events:none;}
+  .f{min-width:0;}
+  .f > label{display:flex; align-items:center; gap:5px; font-size:0.72rem; color:var(--text); margin-bottom:3px; white-space:nowrap;}
+  .ax{
+    display:inline-block; min-width:1.5em; padding:0 3px; border-radius:3px;
+    background:#2a2310; color:var(--gold1); font-family:monospace; font-weight:700;
+    font-size:0.68rem; text-align:center; line-height:1.4;
+  }
+  .in{
+    display:flex; align-items:center; background:#0a0a0a;
+    border:1px solid var(--border); border-radius:5px; overflow:hidden;
+  }
+  .in:focus-within{border-color:var(--gold1);}
+  .in input{
+    flex:1; min-width:0; width:100%; background:transparent; border:0; color:var(--text);
+    font-family:monospace; font-size:0.85rem; padding:4px 6px; outline:none;
+    -moz-appearance:textfield; appearance:textfield;
+  }
+  .in input::-webkit-outer-spin-button, .in input::-webkit-inner-spin-button{-webkit-appearance:none; margin:0;}
+  .in input[readonly]{color:var(--muted); cursor:default;}
+  .in .u{padding:0 6px; font-size:0.65rem; color:var(--muted); border-left:1px solid var(--border); line-height:24px; white-space:nowrap;}
+  .hint{display:block; font-size:0.64rem; color:#6d6d68; margin-top:2px; line-height:1.3; font-family:monospace;}
+  .hint b{color:#a9a9a3; font-weight:600;}
+  .chk{display:flex; align-items:center; gap:6px; font-size:0.72rem; color:var(--text); margin-top:8px; cursor:pointer;}
+  .chk input{width:14px; height:14px; margin:0; accent-color:var(--gold1);}
+  .chk .hint{display:inline; margin:0;}
+
+  .panel-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:6px;}
+  .panel-check{
+    display:flex; align-items:center; gap:6px; background:#0a0a0a; cursor:pointer;
+    border:1px solid var(--border); border-radius:5px; padding:5px 7px; font-size:0.78rem;
+  }
+  .panel-check:has(input:checked){border-color:#5a4a1f;}
+  .panel-check input{width:14px; height:14px; margin:0; accent-color:var(--gold1);}
+  .panel-check .dims{font-family:monospace; font-size:0.66rem; color:var(--muted); margin-left:auto; text-align:right; line-height:1.25;}
+  .const-list{font-family:monospace; font-size:0.72rem; color:var(--muted); line-height:1.55; margin-top:8px;}
+  .const-list b{color:var(--text); font-weight:600;}
+  .sub{color:var(--muted); text-transform:none; letter-spacing:0;}
+  @media (max-width:460px){
+    .grid, .grid.four, .panel-grid{grid-template-columns:repeat(2,1fr);}
+  }
+  button{
+    width:100%; padding:11px; border:none; border-radius:8px; font-size:0.9rem; font-weight:700;
+    background:linear-gradient(90deg,var(--gold1),var(--gold2)); color:#0c0c0c; cursor:pointer;
+    letter-spacing:0.04em;
+  }
+  button:active{filter:brightness(0.92);}
+  #status{
+    margin-top:10px; padding:10px; border-radius:8px; font-size:0.78rem; line-height:1.5;
+    display:none; white-space:pre-wrap; font-family:monospace;
+  }
+  #status.err{display:block; background:#2a1212; border:1px solid var(--err); color:#ff9d99;}
+  #status.ok{display:block; background:#10211a; border:1px solid var(--ok); color:#a9f0cd;}
+</style>
+</head>
+<body>
+
+<h1>BOX PANEL G-CODE GENERATOR · 2 BITS</h1>
+
+<div class="coords">
+  Origin <b>X0 Y0 Z0</b> = front-left corner of sheet, top face &nbsp;·&nbsp;
+  <b>+X</b> right &nbsp;<b>+Y</b> away from you &nbsp;<b>−Z</b> into material
+</div>
+
+<fieldset>
+  <legend>Stock Sheet</legend>
+  <div class="grid">
+    <div class="f"><label><span class="ax">X</span>Sheet width</label>
+      <div class="in"><input type="number" id="stockW" value="600"><span class="u">mm</span></div>
+      <span class="hint">X0 → X<b data-live="stockW"></b></span></div>
+    <div class="f"><label><span class="ax">Y</span>Sheet depth</label>
+      <div class="in"><input type="number" id="stockH" value="400"><span class="u">mm</span></div>
+      <span class="hint">Y0 → Y<b data-live="stockH"></b></span></div>
+    <div class="f"><label><span class="ax">Z</span>Thickness</label>
+      <div class="in"><input type="number" id="stockT" value="12" step="0.1"><span class="u">mm</span></div>
+      <span class="hint">Z0 top → Z<b data-live="zBottom"></b> · measure it!</span></div>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>Finished Box (outside size)</legend>
+  <div class="grid">
+    <div class="f"><label><span class="ax">L</span>Length</label>
+      <div class="in"><input type="number" id="boxL" value="300"><span class="u">mm</span></div>
+      <span class="hint">front/back panel span</span></div>
+    <div class="f"><label><span class="ax">W</span>Width</label>
+      <div class="in"><input type="number" id="boxW" value="200"><span class="u">mm</span></div>
+      <span class="hint">side panel span</span></div>
+    <div class="f"><label><span class="ax">H</span>Height</label>
+      <div class="in"><input type="number" id="boxH" value="150"><span class="u">mm</span></div>
+      <span class="hint">wall height</span></div>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>Panels to Cut <span class="sub">— finished X × Y as laid on sheet</span></legend>
+  <div class="panel-grid" id="panelGrid"></div>
+</fieldset>
+
+<fieldset>
+  <legend>Sheet Layout</legend>
+  <div class="grid two">
+    <div class="f"><label><span class="ax">XY</span>Edge margin</label>
+      <div class="in"><input type="number" id="margin" value="5"><span class="u">mm</span></div>
+      <span class="hint">sheet edge → slot edge · first path <b data-live="firstXY"></b></span></div>
+    <div class="f"><label><span class="ax">XY</span>Part spacing</label>
+      <div class="in"><input type="number" id="gap" value="6"><span class="u">mm</span></div>
+      <span class="hint">solid web left between slots · min <b data-live="minWeb"></b></span></div>
+  </div>
+  <label class="chk"><input type="checkbox" id="rotateOn" checked>Allow 90° rotation <span class="hint">— off to keep grain direction</span></label>
+</fieldset>
+
+<fieldset id="fsRabbet">
+  <legend><input type="checkbox" id="rabbetOn" checked>Rabbet Joints</legend>
+  <div class="body">
+    <div class="grid">
+      <div class="f"><label><span class="ax">XY</span>Rabbet width</label>
+        <div class="in"><input type="number" id="rabbetWidth" value="12" step="0.1"><span class="u">mm</span></div>
+        <span class="hint">≥ thickness <b data-live="stockT"></b>; extra = fit clearance</span></div>
+      <div class="f"><label><span class="ax">Z</span>Rabbet depth <span class="sub">(auto)</span></label>
+        <div class="in"><input type="text" readonly tabindex="-1" data-live-val="rabbetZ"><span class="u">mm</span></div>
+        <span class="hint">½ thickness · Z0 → Z<b data-live="rabbetZ"></b></span></div>
+      <div class="f"><label><span class="ax">XY</span>Stepover</label>
+        <div class="in"><input type="number" id="rbStepover" value="55" step="5"><span class="u">% Ø</span></div>
+        <span class="hint"><b data-live="rbStep"></b> · spiral from centre out</span></div>
+    </div>
+    <div class="const-list">
+      Front/Back: all 4 edges &nbsp;·&nbsp; Left/Right: top &amp; bottom edges &nbsp;·&nbsp; Top/Bottom: none (drop into recess)<br>
+      Off = butt joints: sides and top/bottom fit between front/back.
+    </div>
+    <label class="chk"><input type="checkbox" id="rbToolOn" checked>Separate rabbet bit <span class="hint">— own .nc file: run it first, swap to the profile bit, re-zero <b>Z only</b></span></label>
+    <div class="grid" id="rbTool" style="margin-top:8px">
+      <div class="f"><label><span class="ax">Ø</span>Rabbet bit</label>
+        <div class="in"><input type="number" id="rbToolDia" value="6.35" step="0.01"><span class="u">mm</span></div>
+        <span class="hint">flat end mill · max <b data-live="rbMaxDia"></b></span></div>
+      <div class="f"><label><span class="ax">Z</span>Depth per pass</label>
+        <div class="in"><input type="number" id="rbPassDepth" value="1" step="0.05"><span class="u">mm</span></div>
+        <span class="hint"><b data-live="rbPassCount"></b> passes to Z<b data-live="rabbetZ"></b></span></div>
+      <div class="f"><label><span class="ax">S</span>Spindle</label>
+        <div class="in"><input type="number" id="rbSpindle" value="12000" step="500"><span class="u">RPM</span></div></div>
+      <div class="f"><label><span class="ax">F</span>Cut feed</label>
+        <div class="in"><input type="number" id="rbFeed" value="800" step="50"><span class="u">mm/min</span></div></div>
+      <div class="f"><label><span class="ax">F</span>Plunge feed</label>
+        <div class="in"><input type="number" id="rbPlunge" value="200" step="25"><span class="u">mm/min</span></div></div>
+    </div>
+    <label class="chk"><input type="checkbox" id="finOn" checked>Finish shoulder with profile bit <span class="hint">— rough leaves an allowance, profile bit climb-cuts it off</span></label>
+    <div class="grid two" id="finTool" style="margin-top:8px">
+      <div class="f"><label><span class="ax">XY</span>Finish allowance</label>
+        <div class="in"><input type="number" id="finAllow" value="0.3" step="0.05"><span class="u">mm</span></div>
+        <span class="hint">left on shoulder wall by the rough</span></div>
+      <div class="f"><label><span class="ax">Z</span>Finish depth per pass</label>
+        <div class="in"><input type="number" id="finPass" value="3" step="0.25"><span class="u">mm</span></div>
+        <span class="hint"><b data-live="finPassCount"></b> passes to Z<b data-live="rabbetZ"></b></span></div>
+    </div>
+  </div>
+</fieldset>
+
+<fieldset id="fsTabs">
+  <legend><input type="checkbox" id="tabsOn" checked>Holding Tabs <span class="sub">— ~1 per <span data-live="tabSpacing"></span> of edge</span></legend>
+  <div class="body">
+    <div class="grid two">
+      <div class="f"><label><span class="ax">XY</span>Tab length</label>
+        <div class="in"><input type="number" id="tabWidth" value="6" step="0.5"><span class="u">mm</span></div>
+        <span class="hint">solid bridge after cut; none on edges &lt; <b data-live="tabMinEdge"></b></span></div>
+      <div class="f"><label><span class="ax">Z</span>Tab height</label>
+        <div class="in"><input type="number" id="tabHeight" value="1.5" step="0.1"><span class="u">mm</span></div>
+        <span class="hint">web left from Z<b data-live="tabTop"></b> → Z<b data-live="zBottom"></b></span></div>
+    </div>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>Profile Bit <span class="sub">— flat end mill · cuts parts out · safe Z+5</span></legend>
+  <div class="grid four">
+    <div class="f"><label><span class="ax">Ø</span>Diameter</label>
+      <div class="in"><input type="number" id="toolDia" value="3.175" step="0.001"><span class="u">mm</span></div>
+      <span class="hint">1/8" = 3.175</span></div>
+    <div class="f"><label><span class="ax">S</span>Spindle</label>
+      <div class="in"><input type="number" id="spindle" value="12000" step="500"><span class="u">RPM</span></div>
+      <span class="hint">3 s spin-up dwell</span></div>
+    <div class="f"><label><span class="ax">F</span>Cut feed</label>
+      <div class="in"><input type="number" id="feed" value="600" step="50"><span class="u">mm/min</span></div>
+      <span class="hint">XY moves</span></div>
+    <div class="f"><label><span class="ax">F</span>Plunge feed</label>
+      <div class="in"><input type="number" id="plungeFeed" value="200" step="25"><span class="u">mm/min</span></div>
+      <span class="hint">Z moves</span></div>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>Depth of Cut <span class="sub">— profile bit</span></legend>
+  <div class="grid two">
+    <div class="f"><label><span class="ax">Z</span>Depth per pass</label>
+      <div class="in"><input type="number" id="passDepth" value="0.3" step="0.05"><span class="u">mm</span></div>
+      <span class="hint"><b data-live="passCount"></b> profile passes</span></div>
+    <div class="f"><label><span class="ax">Z</span>Cut-through</label>
+      <div class="in"><input type="number" id="cutThrough" value="0.2" step="0.1"><span class="u">mm</span></div>
+      <span class="hint">final pass Z<b data-live="zFinal"></b></span></div>
+  </div>
+</fieldset>
+
+<button id="genBtn">GENERATE &amp; DOWNLOAD .NC</button>
+<div id="status"></div>
+
+<script>
+// Finished panel sizes. k = how far an inset panel's edge sits inside the outer box face:
+// rabbet joint -> rabbet depth (T/2, panel end rests on the remaining lip),
+// butt joint   -> full thickness T (panel fits between front/back walls).
+const PANELS = [
+  {id:'top',    label:'Top',    dim:(L,W,H,k)=>[L-2*k, W-2*k], rabbets:[]},
+  {id:'bottom', label:'Bottom', dim:(L,W,H,k)=>[L-2*k, W-2*k], rabbets:[]},
+  {id:'front',  label:'Front',  dim:(L,W,H,k)=>[L, H],         rabbets:['left','right','top','bottom']},
+  {id:'back',   label:'Back',   dim:(L,W,H,k)=>[L, H],         rabbets:['left','right','top','bottom']},
+  {id:'left',   label:'Left',   dim:(L,W,H,k)=>[W-2*k, H],     rabbets:['top','bottom']},
+  {id:'right',  label:'Right',  dim:(L,W,H,k)=>[W-2*k, H],     rabbets:['top','bottom']},
+];
+function jointInset(T, rabbetOn){ return rabbetOn ? T/2 : T; }
+
+const STORAGE_KEY = 'boxPanelGcode2bit_inputs_v1';
+const INPUT_IDS = ['stockW','stockH','stockT','boxL','boxW','boxH','margin','gap','toolDia','spindle','feed','plungeFeed','passDepth','rabbetWidth',
+  'rbToolDia','rbPassDepth','rbSpindle','rbFeed','rbPlunge','rbStepover','finAllow','finPass','tabWidth','tabHeight','cutThrough'];
+const TOGGLE_IDS = ['rabbetOn','rbToolOn','finOn','tabsOn','rotateOn'];
+
+function loadSaved(){
+  try{
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  }catch(e){ return {}; }
+}
+function saveInputs(){
+  const data = {};
+  INPUT_IDS.forEach(id=>{ const el=document.getElementById(id); if(el) data[id]=el.value; });
+  PANELS.forEach(p=>{ const el=document.getElementById('chk_'+p.id); if(el) data['chk_'+p.id]=el.checked; });
+  TOGGLE_IDS.forEach(id=>{ data[id] = document.getElementById(id).checked; });
+  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); }catch(e){}
+}
+const savedData = loadSaved();
+INPUT_IDS.forEach(id=>{
+  if (savedData[id] !== undefined){ const el=document.getElementById(id); if(el) el.value = savedData[id]; }
+});
+TOGGLE_IDS.forEach(id=>{
+  if (savedData[id] !== undefined) document.getElementById(id).checked = savedData[id];
+});
+
+// Profile bit (cuts the parts out; its diameter is the slot width). Read from the form by
+// syncTool() before anything uses it.
+let TOOL_DIA = 3.175, TOOL_R = TOOL_DIA / 2;
+function syncTool(){
+  const d = num('toolDia');
+  if (isFinite(d) && d > 0){ TOOL_DIA = d; TOOL_R = d / 2; }
+}
+const SAFE_Z = 5;
+const ENTRY_CLEAR = 1;          // rapid down to this far above stock/cut floor, then feed-plunge
+const MIN_PASS = 0.05;          // below this the file balloons for no benefit
+const SPINUP_S = 3;
+const MIN_STEPOVER = 10, MAX_STEPOVER = 90;   // rabbet clearing stepover, % of rabbet bit Ø
+// Rabbet bit Ø / profile bit Ø above which the rabbet bit's rounded corners leave more than
+// one profile-bit pass can finish (rabbet bit radius <= (2+√2) x profile bit diameter).
+const MAX_RB_RATIO = 2 * (2 + Math.SQRT2);
+const MIN_WEB = 2;              // solid waste left between neighbouring slots; carries the tabs
+const TAB_SPACING = 150;        // target tab pitch along long edges
+const MAX_CUT_THROUGH = 2;
+
+function num(id){
+  const raw = document.getElementById(id).value;
+  return parseFloat(String(raw).replace(',', '.'));
+}
+// G-code number: 3 decimals max, no float noise, never "-0"
+function f3(v){ return String(+(+v).toFixed(3)); }
+
+function renderPanelGrid(){
+  const L = num('boxL'), W = num('boxW'), H = num('boxH'), T = num('stockT');
+  const k = jointInset(T, document.getElementById('rabbetOn').checked);
+  const grid = document.getElementById('panelGrid');
+  // keep what the user ticked this session; fall back to saved state on first render
+  const state = {};
+  PANELS.forEach(p=>{
+    const el = document.getElementById('chk_'+p.id);
+    state[p.id] = el ? el.checked : (savedData['chk_'+p.id] !== undefined ? savedData['chk_'+p.id] : true);
+  });
+  grid.innerHTML = '';
+  PANELS.forEach(p=>{
+    const [w,h] = p.dim(L,W,H,k);
+    const ok = v => isFinite(v) && v > 0 ? v.toFixed(1) : '--';
+    const wrap = document.createElement('label');
+    wrap.className = 'panel-check';
+    wrap.innerHTML = `<input type="checkbox" id="chk_${p.id}" ${state[p.id] ? 'checked' : ''}>
+      <span>${p.label}</span>
+      <span class="dims">X ${ok(w)}<br>Y ${ok(h)}</span>`;
+    grid.appendChild(wrap);
+  });
+}
+['boxL','boxW','boxH','stockT','rabbetOn'].forEach(id=>document.getElementById(id).addEventListener('input', renderPanelGrid));
+renderPanelGrid();
+
+// Live coordinate hints next to the fields (display only - uses − for negative Z)
+function fmt(v){ return isFinite(v) ? String(+v.toFixed(2)) : '?'; }
+function negZ(v){ return isFinite(v) ? (v > 0 ? '−' : '') + fmt(v) : '?'; }
+function updateHints(){
+  syncTool();
+  const T = num('stockT'), m = num('margin'), tw = num('tabWidth'), th = num('tabHeight'), ct = num('cutThrough');
+  const pd = num('passDepth'), total = T + (ct > 0 ? ct : 0), rpd = num('rbPassDepth');
+  const vals = {
+    stockW: fmt(num('stockW')),
+    stockH: fmt(num('stockH')),
+    stockT: fmt(T),
+    zBottom: negZ(T),
+    firstXY: `X${fmt(m + TOOL_R)} Y${fmt(m + TOOL_R)}`,
+    minWeb: MIN_WEB + ' mm',
+    rabbetZ: negZ(T/2),
+    tabTop: negZ(T - th),
+    tabMinEdge: fmt(3*(tw + TOOL_DIA) - TOOL_DIA) + ' mm',
+    tabSpacing: TAB_SPACING + ' mm',
+    zFinal: negZ(total),
+    passCount: (pd >= MIN_PASS && total > 0) ? Math.ceil(total/pd - 1e-6) : '?',
+    rbPassCount: (rpd >= MIN_PASS && T > 0) ? Math.ceil(T/2/rpd - 1e-6) : '?',
+    rbMaxDia: fmt(Math.min(num('rabbetWidth') + TOOL_DIA - finAllowance(), MAX_RB_RATIO * TOOL_DIA)) + ' mm',
+    rbStep: fmt(num('rbStepover')/100 * (document.getElementById('rbToolOn').checked ? num('rbToolDia') : TOOL_DIA)) + ' mm',
+    finPassCount: (num('finPass') >= MIN_PASS && T > 0) ? Math.ceil(T/2/num('finPass') - 1e-6) : '?',
+  };
+  document.querySelectorAll('[data-live]').forEach(el=>{ el.textContent = vals[el.dataset.live]; });
+  const rz = document.querySelector('[data-live-val="rabbetZ"]');
+  if (rz) rz.value = fmt(T/2);
+  document.getElementById('fsRabbet').classList.toggle('off', !document.getElementById('rabbetOn').checked);
+  document.getElementById('fsTabs').classList.toggle('off', !document.getElementById('tabsOn').checked);
+  document.getElementById('rbTool').classList.toggle('dim', !document.getElementById('rbToolOn').checked);
+  document.getElementById('finTool').classList.toggle('dim', !document.getElementById('finOn').checked);
+}
+// Material the rabbet rough leaves on the shoulder wall for the profile bit's finish pass.
+function finAllowance(){
+  const a = num('finAllow');
+  return document.getElementById('finOn').checked && isFinite(a) && a > 0 ? a : 0;
+}
+document.body.addEventListener('input', updateHints);
+document.body.addEventListener('change', updateHints);
+updateHints();
+document.body.addEventListener('input', saveInputs);
+document.body.addEventListener('change', saveInputs);
+
+function showStatus(msg, ok){
+  const el = document.getElementById('status');
+  el.className = ok ? 'ok' : 'err';
+  el.textContent = msg;
+}
+
+// Depths for successive passes down to `total`, e.g. 12.2mm @ 0.3mm -> [0.3, 0.6, ... 12, 12.2]
+function buildPasses(total, step){
+  const depths = [];
+  let z = 0;
+  while (z < total - 1e-6){
+    z = Math.min(z + step, total);
+    depths.push(Math.round(z*1000)/1000);
+  }
+  return depths;
+}
+
+// Number of holding tabs on an edge whose cut path is `len` long. `zone` is the tab's
+// length on the cutter path (solid tab + one tool diameter). Tabs need at least 2 zones
+// of full-depth cut around each one, and are spread ~TAB_SPACING apart on long edges.
+function tabsForEdge(len, zone){
+  const maxFit = Math.floor(len / (zone*3));
+  if (maxFit < 1) return 0;
+  return Math.min(maxFit, Math.max(1, Math.round(len / TAB_SPACING)));
+}
+
+// Ordered, closed list of vertices around rectangle (x1,y1)-(x2,y2). Each vertex describes
+// the segment FROM it TO the next vertex: .inTab = holding-tab zone, .edge = which side of
+// the rectangle (EDGE_ORDER), .nearCorner = within `cornerStub` of a corner.
+const EDGE_ORDER = ['bottom','right','top','left'];
+function buildPerimeterVertices(x1,y1,x2,y2, tabsOn, zone, cornerStub = 0){
+  const corners = [[x1,y1],[x2,y1],[x2,y2],[x1,y2],[x1,y1]];
+  const verts = [];
+  let tabbedEdges = 0, tabCount = 0;
+  for (let e=0; e<4; e++){
+    const [ax,ay]=corners[e], [bx,by]=corners[e+1];
+    const Ledge = Math.hypot(bx-ax, by-ay);
+    const n = tabsOn ? tabsForEdge(Ledge, zone) : 0;
+    if (n) tabbedEdges++;
+    tabCount += n;
+    const edge = EDGE_ORDER[e];
+    const h = (zone/2)/Ledge, cs = Math.min(cornerStub/Ledge, 0.5);
+    const tabs = [];
+    for (let i=0; i<n; i++){ const c = (i+0.5)/n; tabs.push([c-h, c+h]); }
+    // break points along the edge (0..1), each starting a segment of uniform kind
+    const ts = [0, ...tabs.flat(), ...(cs > 1e-9 ? [cs, 1-cs] : [])].sort((a,b)=>a-b)
+      .filter((t,i,a)=> i === 0 || t - a[i-1] > 1e-9);
+    ts.forEach((t,i)=>{
+      const mid = (t + (i+1 < ts.length ? ts[i+1] : 1)) / 2;
+      verts.push({x:ax+(bx-ax)*t, y:ay+(by-ay)*t, edge,
+        inTab: tabs.some(([a,b])=> mid > a && mid < b),
+        nearCorner: mid < cs || mid > 1-cs});
+    });
+  }
+  verts.push({x:corners[0][0], y:corners[0][1], inTab:false, nearCorner:false, edge:null}); // close the loop
+  return {verts, tabbedEdges, tabCount};
+}
+
+// Rectangular rings [a,b,c,d] (x a..b, y c..d) of cutter centres joined into one continuous
+// spiral, in the order given. Each ring runs three sides from its lower-left corner; its
+// fourth side slants across to the next ring's lower-left corner, so the stepover stays even
+// and the tool never stops. The last ring closes on itself. ccw: LL->LR->UR->UL, else
+// LL->UL->UR->LR. With a CW spindle, ccw is conventional on pocket walls around the path
+// and climb on an island inside it.
+function spiralPath(rings, ccw){
+  const pts = [];
+  const add = (x,y)=>{
+    const l = pts[pts.length-1];
+    if (!l || Math.abs(l.x-x) > 1e-9 || Math.abs(l.y-y) > 1e-9) pts.push({x,y});
+  };
+  rings.forEach(([a,b,c,d], j)=>{
+    if (!j) add(a,c);
+    if (ccw){ add(b,c); add(b,d); add(a,d); }
+    else    { add(a,d); add(b,d); add(b,c); }
+    const [na,,nc] = rings[Math.min(j+1, rings.length-1)];
+    add(na, nc);
+  });
+  return pts;
+}
+
+// Centre-out spiral clearing rectangle x0..x1 / y0..y1 of cutter centres. The first ring is
+// the centre line itself (so each slanted side lies one stepover from the one before it); the
+// rest step out evenly, at most `maxStep` apart, the last one running on the rectangle itself
+// (the pocket walls). It is built upright, slants along the long sides, and a wide strip is
+// turned a quarter turn there and back (a rotation, so the cut direction is kept).
+function centreOutRect(x0, x1, y0, y1, maxStep){
+  if (x1-x0 > y1-y0)
+    return centreOutRect(y0, y1, -x1, -x0, maxStep).map(p=>({x:-p.y, y:p.x}));
+  const short = x1-x0;
+  if (short < 1e-6) return [{x:x0, y:y0}, {x:x1, y:y1}];   // bit exactly as wide as the strip
+  const n = Math.ceil(short/2/maxStep - 1e-9), g = short/2/n;
+  const rings = [];
+  for (let i=0; i<=n; i++){
+    const inset = short/2 - i*g;
+    rings.push([x0+inset, x1-inset, y0+inset, y1-inset]);
+  }
+  return spiralPath(rings, true);
+}
+
+// Centre-out clearing of a rectangular band (frame) of cutter centres: outer ring x0..x1 /
+// y0..y1, inner ring `width` in. Starts on the middle ring, spirals out to the outer wall,
+// then crosses back over the cleared band and spirals in to the inner wall. The inward
+// spiral re-runs the middle ring so no strip is missed where the two spirals meet. Both
+// walls are cut conventional.
+function centreOutBand(x0, x1, y0, y1, width, maxStep){
+  const gaps = Math.max(0, Math.ceil(width/maxStep - 1e-9));
+  const ring = j => { const o = gaps ? width*j/gaps : 0; return [x0+o, x1-o, y0+o, y1-o]; };
+  const m = Math.floor(gaps/2);
+  const out = [], inn = [];
+  for (let j=m; j>=0; j--) out.push(ring(j));
+  for (let j=m; j<=gaps; j++) inn.push(ring(j));
+  return gaps ? [...spiralPath(out, true), ...spiralPath(inn, false)] : spiralPath(out, true);
+}
+
+// Mills `path` once per depth, every layer from path[0] in the same direction (centre-out
+// spirals, climb finish passes). A closed path steps straight down where it ends; an open one
+// lifts just above the floor it has cut, rapids back over the cleared area and feeds down.
+function millLayers(lines, path, passDepths, feed, plungeFeed, floorDepth){
+  const p0 = path[0], pe = path[path.length-1];
+  const closed = Math.abs(p0.x-pe.x) < 1e-9 && Math.abs(p0.y-pe.y) < 1e-9;
+  enterAt(lines, p0.x, p0.y, floorDepth, passDepths[0], plungeFeed);
+  passDepths.forEach((d, i)=>{
+    if (i){
+      if (!closed){
+        lines.push(`G0 Z${f3(ENTRY_CLEAR - passDepths[i-1])}`);
+        lines.push(`G0 X${f3(p0.x)} Y${f3(p0.y)}`);
+      }
+      lines.push(`G1 Z${f3(-d)} F${plungeFeed}`);
+    }
+    for (let j=1; j<path.length; j++) lines.push(`G1 X${f3(path[j].x)} Y${f3(path[j].y)} F${feed}`);
+  });
+}
+
+// Retract, rapid over (x,y) and straight back down to ENTRY_CLEAR above `floorDepth` (how
+// deep this spot is already cleared, 0 = untouched stock), then feed only the last stretch
+// to `firstDepth`. If the spot is cleared below firstDepth, the rapid goes all the way.
+function enterAt(lines, x, y, floorDepth, firstDepth, plungeFeed){
+  const rapidTo = Math.min(firstDepth, floorDepth - ENTRY_CLEAR);
+  lines.push(`G0 Z${SAFE_Z}`);
+  lines.push(`G0 X${f3(x)} Y${f3(y)}`);
+  lines.push(`G0 Z${f3(-rapidTo)}`);
+  if (rapidTo < firstDepth - 1e-6) lines.push(`G1 Z${f3(-firstDepth)} F${plungeFeed}`);
+}
+
+// Mills an open path (or a raster) one layer per depth. Odd layers run it in reverse so
+// each layer starts where the last one ended: the tool steps straight down instead of
+// retracting and rapiding back. Returns the point the tool finishes on.
+function millBackAndForth(lines, path, passDepths, feed, plungeFeed, floorDepth){
+  const back = path.slice().reverse();
+  enterAt(lines, path[0].x, path[0].y, floorDepth, passDepths[0], plungeFeed);
+  passDepths.forEach((d, i)=>{
+    const p = i%2 ? back : path;
+    if (i) lines.push(`G1 Z${f3(-d)} F${plungeFeed}`);
+    for (let j=1; j<p.length; j++) lines.push(`G1 X${f3(p[j].x)} Y${f3(p[j].y)} F${feed}`);
+  });
+  return passDepths.length % 2 ? back[0] : path[0];
+}
+
+// Splits a closed vertex loop into runs of consecutive segments for which cut(v) is true
+// (v = the segment's start vertex); each run comes back as its list of points. The loop
+// must contain at least one segment that is not cut.
+function openChains(verts, cut){
+  const n = verts.length - 1;
+  const start = [...Array(n).keys()].find(i => cut(verts[i]) && !cut(verts[(i-1+n)%n]));
+  const chains = [];
+  if (start === undefined) return chains;
+  let cur = null;
+  for (let k=0; k<n; k++){
+    const i = (start+k) % n;
+    if (!cut(verts[i])){ cur = null; continue; }
+    if (!cur){ cur = [verts[i]]; chains.push(cur); }
+    cur.push(verts[i+1]);
+  }
+  return chains;
+}
+
+// Rabbet clearing paths for a bit of radius R1, as cutter-centre polylines in panel-local
+// coords (0,0 = finished-size corner, x right, y up). The cleared area runs from the OUTER
+// edge of the profile slot (one profile-bit diameter outside the finished edge) in to the
+// shoulder, less `allow` left on the shoulder wall for the finish pass: it never touches the
+// web between slots, and it empties the top of the slot so the profile can skip rabbeted
+// edges down to the rabbet floor. Four rabbets form one frame, cleared as a band around the
+// raised centre; otherwise each rabbet is its own strip. Both clear from the centre out.
+function rabbetPaths(finW, finH, rb, edges, R1, step, allow){
+  const s = TOOL_DIA, sh = rb - allow;   // sh = how far in the rough reaches
+  const ox0 = -s+R1, ox1 = finW+s-R1, oy0 = -s+R1, oy1 = finH+s-R1;
+  if (EDGE_ORDER.every(e=>edges.includes(e)))
+    return [centreOutBand(ox0, ox1, oy0, oy1, sh+s-2*R1, step)];
+  const strip = {
+    left:   [ox0, sh-R1, oy0, oy1],
+    right:  [finW-sh+R1, ox1, oy0, oy1],
+    bottom: [ox0, ox1, oy0, sh-R1],
+    top:    [ox0, ox1, finH-sh+R1, oy1],
+  };
+  return edges.map(e=> centreOutRect(...strip[e], step));
+}
+
+// Profile-bit finish passes along the shoulder walls, each a climb cut (wall on the cutter's
+// left with a CW spindle). A frame's shoulder is the raised centre: one loop around it. A
+// strip's shoulder runs edge to edge: one line out to the profile path at each end, which also
+// finishes the shoulder ends the rabbet bit's round corners leave (see shoulderStubs).
+function finishPaths(finW, finH, rb, edges){
+  const r = TOOL_R, P = (x,y)=>({x,y});
+  const lo = rb - r, hx = finW - rb + r, hy = finH - rb + r;
+  if (EDGE_ORDER.every(e=>edges.includes(e)))
+    return [[P(lo,lo), P(hx,lo), P(hx,hy), P(lo,hy), P(lo,lo)]];
+  const line = {
+    bottom: [P(-r, lo), P(finW+r, lo)],
+    top:    [P(finW+r, hy), P(-r, hy)],
+    left:   [P(lo, finH+r), P(lo, -r)],
+    right:  [P(hx, -r), P(hx, finH+r)],
+  };
+  return edges.map(e=> line[e]);
+}
+
+// How far the rabbet bit's round corner, where a strip runs out through an unrabbeted edge,
+// leaves material standing in from the shoulder at the finished edge. The profile bit's
+// shoulder pass (stub or finish line, one profile-bit Ø wide) must reach past it.
+function shoulderEndLeft(R1){
+  const s = TOOL_DIA;
+  return R1 > s ? R1 - Math.sqrt(R1*R1 - (R1-s)*(R1-s)) : 0;
+}
+
+// The rabbet bit's rounded corners leave two kinds of leftovers for the profile bit:
+//  - at each outer slot corner, a sliver reaching R1-r along both edges: the profile cuts
+//    those corner stubs from the top even on rabbeted edges (see buildPerimeterVertices);
+//  - where a strip runs out through an unrabbeted edge, the end of the shoulder, if R1 is
+//    larger than the slot width. That is finished here by a short pass along the shoulder,
+//    from inside the cleared rabbet out to the profile path.
+function shoulderStubs(finW, finH, rb, edges, R1){
+  const s = TOOL_DIA, r = TOOL_R;
+  if (R1 <= s + 1e-9) return [];
+  const c = R1 - s;     // how far the bit's corner arc pulls back inside the finished edge
+  const has = e => edges.includes(e);
+  const out = [];
+  const add = (x0,y0,x1,y1)=> out.push([{x:x0,y:y0},{x:x1,y:y1}]);
+  for (const [e, y] of [['bottom', rb-r], ['top', finH-rb+r]]) if (has(e)){
+    if (!has('left'))  add(c, y, -r, y);
+    if (!has('right')) add(finW-c, y, finW+r, y);
+  }
+  for (const [e, x] of [['left', rb-r], ['right', finW-rb+r]]) if (has(e)){
+    if (!has('bottom')) add(x, c, x, -r);
+    if (!has('top'))    add(x, finH-c, x, finH+r);
+  }
+  return out;
+}
+
+// Panel turned 90° on the sheet: swap sizes and move each rabbet to the matching edge.
+const ROT_EDGE = {left:'bottom', bottom:'right', right:'top', top:'left'};
+function rotated(part){
+  return {...part, finW:part.finH, finH:part.finW, rabbets:part.rabbets.map(e=>ROT_EDGE[e]), rot:!part.rot};
+}
+
+// Mirror across the X=Y diagonal (used to pack in columns with the row packer). Applying it
+// twice is the identity, so parts come back in their true orientation.
+const MIRROR_EDGE = {left:'bottom', bottom:'left', right:'top', top:'right'};
+function mirrored(part){
+  return {...part, finW:part.finH, finH:part.finW, rabbets:part.rabbets.map(e=>MIRROR_EDGE[e]), rot:!part.rot};
+}
+
+// Each part occupies a footprint = finished size plus one tool diameter on every side (the
+// full slot width). `margin` is sheet edge -> slot edge, `gap` is the solid web left between
+// neighbouring slots.
+const foot = p => [p.finW + 2*TOOL_DIA, p.finH + 2*TOOL_DIA];
+
+const SORT_KEYS = {
+  height: p=>{ const [w,h]=foot(p); return h*1e6 + w; },
+  area:   p=>{ const [w,h]=foot(p); return w*h; },
+  width:  p=>{ const [w,h]=foot(p); return w*1e6 + h; },
+};
+
+// First-fit decreasing shelf packing in rows. `orient` picks each part's starting
+// orientation: 'asis', 'landscape' (long side along X) or 'portrait'; `sortBy` the order.
+function shelfPack(parts, stockW, stockH, margin, gap, allowRotate, orient, sortBy){
+  const maxX = stockW - margin, maxY = stockH - margin;
+  const oriented = parts.map(p=>{
+    if (!allowRotate || orient === 'asis') return p;
+    const [w,h] = foot(p);
+    return (orient === 'landscape' ? h > w : w > h) ? rotated(p) : p;
+  });
+  const key = SORT_KEYS[sortBy];
+  oriented.sort((a,b)=> key(b) - key(a));
+
+  const shelves = [];   // {y, h, x}
+  const placed = [], unplaced = [];
+  const intoShelf = p=>{
+    const [w,h] = foot(p);
+    for (const s of shelves){
+      if (h <= s.h + 1e-6 && s.x + w <= maxX + 1e-6){
+        placed.push({...p, fx:s.x, fy:s.y});
+        s.x += w + gap;
+        return true;
+      }
+    }
+    return false;
+  };
+  const newShelf = p=>{
+    const [w,h] = foot(p);
+    const last = shelves[shelves.length-1];
+    const y = last ? last.y + last.h + gap : margin;
+    if (margin + w > maxX + 1e-6 || y + h > maxY + 1e-6) return false;
+    shelves.push({y, h, x: margin + w + gap});
+    placed.push({...p, fx:margin, fy:y});
+    return true;
+  };
+  for (const p of oriented){
+    const r = allowRotate ? rotated(p) : null;
+    if (intoShelf(p) || (r && intoShelf(r)) || newShelf(p) || (r && newShelf(r))) continue;
+    unplaced.push(p);
+  }
+  return {placed, unplaced};
+}
+
+// Tries row and column packing with several starting orientations and sort orders, and
+// keeps the first layout that places everything (or the one that places the most parts).
+function nest(parts, stockW, stockH, margin, gap, allowRotate){
+  const usableW = stockW - 2*margin, usableH = stockH - 2*margin;
+  const orients = allowRotate ? ['landscape','portrait','asis'] : ['asis'];
+  const attempts = [];
+  for (const byColumns of (allowRotate ? [false, true] : [false]))
+    for (const orient of orients)
+      for (const sortBy of Object.keys(SORT_KEYS)) attempts.push({byColumns, orient, sortBy});
+  let best = null;
+  for (const {byColumns, orient, sortBy} of attempts){
+    let res;
+    if (byColumns){
+      res = shelfPack(parts.map(mirrored), stockH, stockW, margin, gap, allowRotate, orient, sortBy);
+      res.placed = res.placed.map(p=>({...mirrored(p), fx:p.fy, fy:p.fx}));
+      res.unplaced = res.unplaced.map(mirrored);
+    } else {
+      res = shelfPack(parts, stockW, stockH, margin, gap, allowRotate, orient, sortBy);
+    }
+    if (!best || res.unplaced.length < best.unplaced.length) best = res;
+    if (!best.unplaced.length) break;
+  }
+  // cut path rectangle = footprint inset by the tool radius; cut in a tidy order
+  best.placed.forEach(p=>{
+    p.x = p.fx + TOOL_R; p.y = p.fy + TOOL_R;
+    p.cutW = p.finW + 2*TOOL_R; p.cutH = p.finH + 2*TOOL_R;
+  });
+  best.placed.sort((a,b)=> a.fy - b.fy || a.fx - b.fx);
+  return {placed:best.placed, unplaced:best.unplaced, usableW, usableH};
+}
+
+// Opening block of a G-code file: notes as comments, modes, spindle on.
+function fileStart(notes, spindle){
+  return ['(Box panel cutting - generated)', ...notes.map(s=>`(${s})`),
+    'G21 G90 G17 G94', `G0 Z${SAFE_Z}`, `M3 S${Math.round(spindle)}`, `G4 P${SPINUP_S}`];
+}
+function fileEnd(lines){
+  return [...lines, `G0 Z${SAFE_Z}`, 'M5', 'M30'].join('\n');
+}
+function download(filename, text){
+  const blob = new Blob([text], {type:'text/plain'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+function generate(){
+  syncTool();
+  const stockW = num('stockW'), stockH = num('stockH'), stockT = num('stockT');
+  const L = num('boxL'), W = num('boxW'), H = num('boxH');
+  const margin = num('margin'), gap = num('gap');
+  const spindle = num('spindle');
+  const rabbetOn = document.getElementById('rabbetOn').checked;
+  const rabbetWidth = num('rabbetWidth');
+  const rb = rabbetOn ? rabbetWidth : 0;
+  const rabbetDepth = stockT / 2;
+  const k = jointInset(stockT, rabbetOn);
+  const tabsOn = document.getElementById('tabsOn').checked;
+  const allowRotate = document.getElementById('rotateOn').checked;
+  const tabWidth = num('tabWidth');
+  const tabHeight = num('tabHeight');
+  const tabZone = tabWidth + TOOL_DIA;   // cutter-path length that leaves tabWidth of solid material
+  const feed = num('feed');
+  const plungeFeed = num('plungeFeed');
+  const passDepth = num('passDepth');
+  const cutThrough = num('cutThrough');
+  // Rabbet bit: its own settings when it's a separate bit, otherwise the profile bit's.
+  const rbToolOn = rabbetOn && document.getElementById('rbToolOn').checked;
+  const rbBit = rbToolOn
+    ? {dia:num('rbToolDia'), pass:num('rbPassDepth'), spindle:num('rbSpindle'), feed:num('rbFeed'), plunge:num('rbPlunge')}
+    : {dia:TOOL_DIA, pass:passDepth, spindle, feed, plunge:plungeFeed};
+  const R1 = rbBit.dia / 2;
+  const stepover = num('rbStepover');
+  const rbStep = stepover/100 * rbBit.dia;
+  const finOn = rabbetOn && document.getElementById('finOn').checked;
+  const finAllow = finOn ? num('finAllow') : 0;
+  const finPass = num('finPass');
+
+  const fields = {
+    'Stock width':stockW, 'Stock depth':stockH, 'Stock thickness':stockT,
+    'Box length':L, 'Box width':W, 'Box height':H,
+    'Part spacing':gap, 'Profile bit diameter':num('toolDia'), 'Spindle speed':spindle, 'Cut feed':feed, 'Plunge feed':plungeFeed,
+    'Depth per pass':passDepth
+  };
+  if (rabbetOn){ fields['Rabbet width'] = rabbetWidth; fields['Stepover'] = stepover; }
+  if (finOn){ fields['Finish allowance'] = finAllow; fields['Finish depth per pass'] = finPass; }
+  if (rbToolOn) Object.assign(fields, {'Rabbet bit diameter':rbBit.dia, 'Rabbet depth per pass':rbBit.pass,
+    'Rabbet spindle':rbBit.spindle, 'Rabbet cut feed':rbBit.feed, 'Rabbet plunge feed':rbBit.plunge});
+  if (tabsOn){ fields['Tab length'] = tabWidth; fields['Tab height'] = tabHeight; }
+  const bad = Object.entries(fields).filter(([k,v])=>!isFinite(v) || v<=0);
+  if (bad.length){
+    showStatus('Invalid value in: ' + bad.map(([k])=>k).join(', ') + '. Enter a positive number (use a period for decimals, e.g. 12.5).', false);
+    return;
+  }
+
+  const errs = [];
+  if (!isFinite(margin) || margin < 0) errs.push('Edge margin must be 0 or more.');
+  if (!isFinite(cutThrough) || cutThrough < 0 || cutThrough > MAX_CUT_THROUGH)
+    errs.push(`Cut-through must be between 0 and ${MAX_CUT_THROUGH} mm.`);
+  if (passDepth < MIN_PASS || passDepth > TOOL_DIA)
+    errs.push(`Depth per pass must be between ${MIN_PASS} and ${fmt(TOOL_DIA)} mm (one profile bit diameter).`);
+  if (gap < MIN_WEB)
+    errs.push(`Part spacing must be at least ${MIN_WEB} mm - without a solid web between slots the tabs have nothing to hold on to.`);
+  if (rabbetOn && rabbetWidth < stockT - 1e-6)
+    errs.push(`Rabbet width (${rabbetWidth}) must be at least the stock thickness (${stockT}) or mating panels won't seat flush.`);
+  if (rbToolOn){
+    if (rbBit.pass < MIN_PASS || rbBit.pass > rbBit.dia)
+      errs.push(`Rabbet depth per pass must be between ${MIN_PASS} and ${fmt(rbBit.dia)} mm (one rabbet bit diameter).`);
+  }
+  if (rabbetOn){
+    if (stepover < MIN_STEPOVER || stepover > MAX_STEPOVER)
+      errs.push(`Stepover must be between ${MIN_STEPOVER} and ${MAX_STEPOVER} % of the rabbet bit diameter.`);
+    if (finOn){
+      if (finAllow < MIN_PASS || finAllow > TOOL_R)
+        errs.push(`Finish allowance must be between ${MIN_PASS} and ${fmt(TOOL_R)} mm (half the profile bit).`);
+      if (finPass < MIN_PASS || finPass > 2*TOOL_DIA)
+        errs.push(`Finish depth per pass must be between ${MIN_PASS} and ${fmt(2*TOOL_DIA)} mm (two profile bit diameters).`);
+    }
+    const strip = rabbetWidth + TOOL_DIA - finAllow;
+    const maxDia = Math.min(strip, MAX_RB_RATIO * TOOL_DIA);
+    if (rbBit.dia > maxDia + 1e-6)
+      errs.push(`Rabbet bit Ø${fmt(rbBit.dia)} is too large - max ${fmt(maxDia)} mm ` +
+        (strip <= MAX_RB_RATIO * TOOL_DIA ? `(rabbet width + profile slot${finAllow ? ' - finish allowance' : ''}).` : `for a Ø${fmt(TOOL_DIA)} profile bit to finish its corners.`));
+    else if (shoulderEndLeft(R1) + finAllow > TOOL_DIA - 0.05)
+      errs.push(`Rabbet bit Ø${fmt(rbBit.dia)} with ${fmt(finAllow)} mm finish allowance leaves more at the shoulder ends than the ` +
+        `Ø${fmt(TOOL_DIA)} profile bit can finish in one pass. Use a smaller rabbet bit or allowance.`);
+  }
+  if (tabsOn){
+    const maxTab = rabbetOn ? rabbetDepth : stockT;
+    if (tabHeight >= maxTab - 0.1)
+      errs.push(`Tab height must be below ${fmt(maxTab - 0.1)} mm (${rabbetOn ? 'rabbet pockets cut the top half of the slot' : 'stock thickness'}).`);
+  }
+
+  const selected = PANELS.filter(p=>document.getElementById('chk_'+p.id).checked);
+  if (selected.length===0) errs.push('Select at least one panel to cut.');
+
+  const parts = selected.map(p=>{
+    const [w,h] = p.dim(L,W,H,k);
+    return { label:p.label, finW:w, finH:h, rabbets: rabbetOn ? p.rabbets : [], rot:false };
+  });
+  for (const p of parts){
+    if (!(p.finW > 0 && p.finH > 0)){
+      errs.push(`${p.label} panel would be ${fmt(p.finW)} x ${fmt(p.finH)} mm - box is too small for this thickness.`);
+      continue;
+    }
+    const needW = (p.rabbets.includes('left') && p.rabbets.includes('right')) ? 2*rb : 0;
+    const needH = (p.rabbets.includes('top') && p.rabbets.includes('bottom')) ? 2*rb : 0;
+    if (p.finW <= needW + TOOL_DIA || p.finH <= needH + TOOL_DIA)
+      errs.push(`${p.label} panel (${fmt(p.finW)} x ${fmt(p.finH)}) is too small for ${rb} mm rabbets on opposite edges.`);
+  }
+  if (errs.length){ showStatus(errs.join('\n'), false); return; }
+
+  const {placed, unplaced, usableW, usableH} = nest(parts, stockW, stockH, margin, gap, allowRotate);
+  if (unplaced.length){
+    showStatus('DOES NOT FIT:\n' +
+      `Could not place: ${unplaced.map(p=>`${p.label} ${fmt(p.finW)}x${fmt(p.finH)}`).join(', ')}\n` +
+      `Usable sheet area ${fmt(usableW)} x ${fmt(usableH)} mm; each part needs its finished size + ${fmt(2*TOOL_DIA)} mm for the slot, plus ${fmt(gap)} mm spacing.\n` +
+      `Placed OK: ${placed.map(p=>p.label).join(', ') || 'none'}. Use larger stock` +
+      (allowRotate ? '' : ', allow rotation') + ', or untick panels and run them on a second sheet.', false);
+    return;
+  }
+
+  const tabNotes = [];
+  if (tabsOn){
+    const loose = [];
+    for (const part of placed){
+      const {tabbedEdges, tabCount} = buildPerimeterVertices(part.x, part.y, part.x+part.cutW, part.y+part.cutH, true, tabZone);
+      part.tabCount = tabCount;
+      if (tabbedEdges === 0) loose.push(part.label);
+      else if (tabbedEdges < 4) tabNotes.push(`${part.label}: ${4-tabbedEdges} edge(s) too short for a tab`);
+    }
+    if (loose.length){
+      showStatus(`No edge long enough for a tab on: ${loose.join(', ')}.\nThese parts would break free during the last passes. Reduce tab length.`, false);
+      return;
+    }
+  }
+
+  const perimeterDepths = buildPasses(stockT + cutThrough, passDepth);
+  const tabTopDepth = stockT - tabHeight;
+  const rabbetPassDepths = rabbetOn ? buildPasses(rabbetDepth, rbBit.pass) : [];
+  const stubDepths = rabbetOn ? buildPasses(rabbetDepth, passDepth) : [];
+  const finDepths = finOn ? buildPasses(rabbetDepth, finPass) : [];
+  const cornerStub = rabbetOn ? Math.max(0, R1 - TOOL_R) : 0;
+
+  const common = [
+    `Box outside ${f3(L)} x ${f3(W)} x ${f3(H)}mm - ${rabbetOn ? `rabbet joints, width ${f3(rabbetWidth)} depth ${f3(rabbetDepth)}` : 'butt joints'}`,
+    `Stock ${f3(stockW)} x ${f3(stockH)} x ${f3(stockT)}mm - Z0 top of sheet - X0 Y0 front-left corner`,
+  ];
+  const profileNotes = [...common,
+    `Profile bit ${f3(TOOL_DIA)}mm flat end mill - S${f3(spindle)} - Feed ${f3(feed)} - Plunge ${f3(plungeFeed)} - Step ${f3(passDepth)} - Safe Z ${SAFE_Z}`,
+    `Profile outside ${f3(TOOL_R)}mm offset - finished size exact - final depth Z-${f3(stockT + cutThrough)}`];
+  if (tabsOn) profileNotes.push(`Tabs ${f3(tabWidth)}mm long x ${f3(tabHeight)}mm high - top at Z-${f3(tabTopDepth)}`);
+  const rabbetNote = `Rabbet clearing: spiral centre-out - stepover ${f3(stepover)}% = ${f3(rbStep)}mm` +
+    (finOn ? ` - ${f3(finAllow)}mm left on shoulder` : '');
+  if (rabbetOn && !rbToolOn) profileNotes.push(rabbetNote);
+  if (finOn) profileNotes.push(`Shoulder finish: profile bit climb - ${f3(finAllow)}mm - step ${f3(finPass)}`);
+  if (rbToolOn) profileNotes.push('FILE 2 OF 2 - run after the rabbet file - re-zero Z for this bit, keep X Y zero');
+  const lines = fileStart(profileNotes, spindle);
+  const rbLines = rbToolOn ? fileStart([...common, 'FILE 1 OF 2 - rabbets only - run this first',
+    `Rabbet bit ${f3(rbBit.dia)}mm flat end mill - S${f3(rbBit.spindle)} - Feed ${f3(rbBit.feed)} - Plunge ${f3(rbBit.plunge)} - Step ${f3(rbBit.pass)} - Safe Z ${SAFE_Z}`,
+    rabbetNote],
+    rbBit.spindle) : null;
+  let anyRabbets = false;
+
+  for (const part of placed){
+    const x1 = part.x, y1 = part.y, x2 = part.x+part.cutW, y2 = part.y+part.cutH;
+    const head = `(PANEL ${part.label.toUpperCase()} - finished ${f3(part.finW)} x ${f3(part.finH)}mm${part.rot ? ' - rotated 90' : ''})`;
+    lines.push(head);
+
+    if (part.rabbets.length){
+      anyRabbets = true;
+      const ox = part.x + TOOL_R, oy = part.y + TOOL_R;   // finished-size corner
+      const toSheet = pts => pts.map(p=>({x:ox+p.x, y:oy+p.y}));
+      const out = rbToolOn ? rbLines : lines;
+      if (rbToolOn) out.push(head);
+      rabbetPaths(part.finW, part.finH, rb, part.rabbets, R1, rbStep, finAllow).forEach((path, idx)=>{
+        out.push(`(  rabbet ${idx+1} - spiral centre-out)`);
+        millLayers(out, toSheet(path), rabbetPassDepths, f3(rbBit.feed), f3(rbBit.plunge), 0);
+        out.push(`G0 Z${SAFE_Z}`);
+      });
+      if (finOn){
+        // starts in the slot or at a corner of the raised centre, next to uncut allowance
+        // and corner leftovers: enter as if on fresh stock, feeding the whole way down
+        finishPaths(part.finW, part.finH, rb, part.rabbets).forEach((path, idx)=>{
+          lines.push(`(  rabbet shoulder finish ${idx+1})`);
+          millLayers(lines, toSheet(path), finDepths, f3(feed), f3(plungeFeed), 0);
+          lines.push(`G0 Z${SAFE_Z}`);
+        });
+      } else shoulderStubs(part.finW, part.finH, rb, part.rabbets, R1).forEach(stub=>{
+        lines.push(`(  rabbet shoulder end - finish)`);
+        millBackAndForth(lines, toSheet(stub), stubDepths, f3(feed), f3(plungeFeed), rabbetDepth);
+        lines.push(`G0 Z${SAFE_Z}`);
+      });
+    }
+
+    lines.push(`(  profile)`);
+    const {verts} = buildPerimeterVertices(x1,y1,x2,y2, tabsOn, tabZone, cornerStub);
+    const n = verts.length - 1;
+    const rabbeted = v => part.rabbets.includes(v.edge);
+    // Down to the rabbet floor, rabbeted edges were already cleared by the rabbet paths
+    // (except the slivers the rabbet bit's round corners leave at the slot corners), so those
+    // layers only mill the rest, each run as an open chain cut back and forth.
+    // (Tabs sit below the rabbet floor, so they don't appear in this band.)
+    const cutTop = v => !rabbeted(v) || v.nearCorner;
+    const topDepths = verts.slice(0, n).every(cutTop) ? [] : perimeterDepths.filter(d => d <= rabbetDepth + 1e-6);
+    const loopDepths = perimeterDepths.slice(topDepths.length);
+    let end = null;
+    for (const chain of topDepths.length ? openChains(verts, cutTop) : []){
+      // chain ends sit on a rabbeted edge past the corner sliver, i.e. inside cleared rabbet
+      end = millBackAndForth(lines, chain, topDepths, f3(feed), f3(plungeFeed), rabbetDepth);
+    }
+    // Full loops for the rest, starting where the last chain finished (no retract)
+    let loop = verts, currentZ, prevD;
+    if (end){
+      const s = verts.findIndex((v,i)=> i < n && Math.abs(v.x-end.x) < 1e-9 && Math.abs(v.y-end.y) < 1e-9);
+      loop = [...verts.slice(s, n), ...verts.slice(0, s), verts[s]];
+      currentZ = prevD = topDepths[topDepths.length-1];
+    } else {
+      const floor = rabbeted(verts[0]) || rabbeted(verts[n-1]) ? rabbetDepth : 0;
+      enterAt(lines, verts[0].x, verts[0].y, floor, loopDepths[0], f3(plungeFeed));
+      currentZ = loopDepths[0];
+      prevD = topDepths.length ? topDepths[topDepths.length-1] : 0;
+    }
+    for (const d of loopDepths){
+      const zTab = tabsOn ? Math.min(d, tabTopDepth) : d;
+      for (let i=0; i<loop.length-1; i++){
+        const targetZ = loop[i].inTab ? zTab : d;
+        if (Math.abs(currentZ - targetZ) > 1e-6){
+          if (targetZ < currentZ) lines.push(`G0 Z${f3(-targetZ)}`);       // up onto a tab
+          else {
+            // past a tab: the previous layer already cut this spot down to prevD
+            if (prevD > currentZ + 1e-6) lines.push(`G0 Z${f3(-prevD)}`);
+            lines.push(`G1 Z${f3(-targetZ)} F${f3(plungeFeed)}`);
+          }
+          currentZ = targetZ;
+        }
+        // once a tab is down to its top, later layers just pass over it
+        const overTab = loop[i].inTab && Math.min(prevD, tabTopDepth) >= zTab - 1e-6;
+        lines.push(overTab ? `G0 X${f3(loop[i+1].x)} Y${f3(loop[i+1].y)}`
+                           : `G1 X${f3(loop[i+1].x)} Y${f3(loop[i+1].y)} F${f3(feed)}`);
+      }
+      prevD = d;
+    }
+    lines.push(`G0 Z${SAFE_Z}`);
+  }
+
+  const ts = new Date();
+  const stamp = ts.getFullYear()+String(ts.getMonth()+1).padStart(2,'0')+String(ts.getDate()).padStart(2,'0')
+    + '_' + String(ts.getHours()).padStart(2,'0')+String(ts.getMinutes()).padStart(2,'0');
+  const twoFiles = rbToolOn && anyRabbets;
+  const files = twoFiles
+    ? [[`box_panels_${stamp}_1_rabbets_${f3(rbBit.dia)}mm.nc`, fileEnd(rbLines)],
+       [`box_panels_${stamp}_2_profile_${f3(TOOL_DIA)}mm.nc`, fileEnd(lines)]]
+    : [[`box_panels_${stamp}.nc`, fileEnd(lines)]];
+  // a short gap between downloads keeps browsers from dropping the second one
+  files.forEach(([name, text], i)=> setTimeout(()=>download(name, text), i*400));
+
+  const usedArea = placed.reduce((s,p)=>s+p.finW*p.finH,0);
+  let summary = `Saved ${files.map(f=>f[0]).join('\n  and ')}\n` +
+    placed.map(p=>`  ${p.label.padEnd(6)} ${fmt(p.finW)} x ${fmt(p.finH)}  at X${fmt(p.x+TOOL_R)} Y${fmt(p.y+TOOL_R)}` +
+      `${p.rot ? '  (rotated)' : ''}${tabsOn ? `  ${p.tabCount} tabs` : ''}`).join('\n') + '\n' +
+    (rabbetOn ? `Rabbet passes: ${rabbetPassDepths.length} to Z-${fmt(rabbetDepth)} (Ø${fmt(rbBit.dia)} bit, spiral centre-out, ${fmt(rbStep)} mm stepover)\n` : '') +
+    (finOn ? `Shoulder finish: ${finDepths.length} passes, ${fmt(finAllow)} mm (Ø${fmt(TOOL_DIA)} bit, climb)\n` : '') +
+    `Profile passes: ${perimeterDepths.length} to Z-${fmt(stockT + cutThrough)} (Ø${fmt(TOOL_DIA)} bit)\n` +
+    `Sheet usage: ${(usedArea/(stockW*stockH)*100).toFixed(1)}%`;
+  if (twoFiles) summary += `\nRUN ORDER: 1) rabbet file with the Ø${fmt(rbBit.dia)} bit  2) swap to the Ø${fmt(TOOL_DIA)} bit, ` +
+    `re-zero Z only (do NOT touch X/Y zero), run the profile file.\nIf only one file arrived, allow multiple downloads for this page.`;
+  if (tabNotes.length) summary += `\nNote: ${tabNotes.join('; ')}`;
+  if (!tabsOn) summary += '\nWARNING: tabs are off - parts will come loose on the final pass. Hold them down with screws or tape.';
+  showStatus(summary, true);
+}
+
+document.getElementById('genBtn').addEventListener('click', generate);
+</script>
+</body>
+</html>

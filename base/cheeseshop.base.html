@@ -1,0 +1,2597 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cheese Shop: CNC operations</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧀</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#050505; --panel:#0b0b0b; --field:#111; --line:rgba(214,170,74,.22); --line-strong:rgba(214,170,74,.5);
+  --gold:#d9ab4a; --gold-hi:#f6e08a; --gold-lo:#9c7224;
+  --gold-grad:linear-gradient(135deg,#f6e08a 0%,#d9ab4a 38%,#f1d27a 62%,#9c7224 100%);
+  --run:#2ecc8f; --stop:#e5484d;
+  --text:#e4e4e4; --muted:#8c8c8c;
+  --ui:"Barlow",system-ui,sans-serif; --label:"Barlow Condensed","Arial Narrow",sans-serif; --mono:"JetBrains Mono",ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:15px/1.45 var(--ui);
+  padding:env(safe-area-inset-top,0) env(safe-area-inset-right,0) env(safe-area-inset-bottom,0) env(safe-area-inset-left,0)}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--gold-hi);outline-offset:1px}
+
+.shell{container-type:inline-size;height:100%;display:flex;flex-direction:column}
+.bar{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:1px solid var(--line)}
+.brand{font:700 26px/1 var(--label);letter-spacing:.01em;background:var(--gold-grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.tag{color:var(--muted);font-size:13px}
+.status{margin-left:auto;display:flex;align-items:center;gap:8px;font:600 14px var(--label);letter-spacing:.03em;color:var(--gold)}
+.status::before{content:"";width:9px;height:9px;border-radius:50%;background:currentColor}
+.status[data-state=loading]::before{animation:pulse 1.2s infinite}
+.status[data-state=ready]{color:var(--run)}
+.status[data-state=error]{color:var(--stop)}
+@keyframes pulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.status::before{animation:none!important}}
+
+.app{flex:1;min-height:0;display:grid;grid-template-columns:400px 1fr;grid-template-rows:minmax(0,3fr) minmax(0,2fr);grid-template-areas:"job view" "job code"}
+.pane{min-height:0;display:flex;flex-direction:column;border-color:var(--line)}
+.job{display:block;grid-area:job;border-right:1px solid var(--line);overflow:auto;padding:10px 10px 30px}
+.view{grid-area:view;border-bottom:1px solid var(--line)}
+.code{grid-area:code}
+.nav{display:none}
+
+/* section labels: gold gradient, sentence case */
+.h{display:flex;align-items:center;gap:6px;font:600 14px/1.2 var(--label);letter-spacing:.04em;text-transform:uppercase;margin:12px 0 6px;color:var(--gold)}
+.h:first-child{margin-top:0}
+.h .ib{margin-left:auto}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px 6px}
+label.f{display:flex;flex-direction:column;gap:1px;font-size:11px;color:var(--muted);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+label.f.wide{grid-column:1/-1}
+label.f .u{color:var(--gold-lo)}
+input,select,textarea{background:var(--field);border:1px solid #222;border-radius:4px;padding:4px 6px;width:100%;min-width:0;font-size:13.5px}
+.ib{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:28px;height:28px;padding:0 6px;background:none;border:1px solid #222;border-radius:4px;color:var(--muted);cursor:pointer;font:600 12.5px var(--label);letter-spacing:.03em;flex:none}
+.ib:hover:not(:disabled){color:var(--gold-hi);border-color:var(--line-strong);background:rgba(214,170,74,.08)}
+.ib:disabled{opacity:.3;cursor:default}
+.ib.del:hover:not(:disabled){color:var(--stop);border-color:var(--stop);background:none}
+.ib.on{color:var(--gold-hi);border-color:var(--line-strong);background:rgba(214,170,74,.15)}
+.ib.solid{background:var(--gold-grad);color:#050505;border-color:transparent}
+.ib svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.acts{display:flex;gap:4px;align-items:center}
+.jobrow{display:flex;gap:5px;align-items:center}
+.jobrow input{flex:1}
+.jobrow select{width:auto;max-width:130px}
+.more{margin-top:6px}
+.menu{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-bottom:10px}
+.menu .ib{height:34px;font-size:13.5px}
+.seg.pick{display:flex;flex-wrap:wrap;margin-top:2px}
+.seg.pick button{flex:1;padding:5px 8px;font-size:13px;white-space:nowrap}
+.seg.pick button+button{border-left:1px solid #222}
+div.f.wide{margin-bottom:6px}
+.step-h .seg.pick{flex:none;margin:0}
+.step-h .seg.pick button{flex:none;padding:3px 7px}
+.wide-btn{width:100%;margin-top:6px;height:32px}
+input::placeholder,textarea::placeholder{color:#555}
+.opbar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-bottom:8px}
+.opbar .ib{height:auto;padding:6px 4px;flex-direction:column;gap:2px;font-size:11.5px;line-height:1.1;text-align:center;white-space:normal}
+.opbar .ib svg{width:22px;height:22px;stroke-width:1.5;color:var(--gold)}
+input:hover,select:hover,textarea:hover{border-color:#333}
+input:focus,select:focus,textarea:focus{border-color:var(--gold);outline:none}
+input[type=checkbox]{width:auto;accent-color:var(--gold)}
+textarea{font:13px/1.4 var(--mono);resize:vertical;min-height:58px}
+label.chk{flex-direction:row;align-items:center;gap:8px;color:var(--text)}
+.help{font-size:11.5px;color:#666}
+
+.btn{background:transparent;border:1px solid var(--line-strong);color:var(--gold-hi);border-radius:4px;padding:6px 12px;cursor:pointer;font:600 14px var(--label);letter-spacing:.03em}
+.btn:hover{background:rgba(214,170,74,.1)}
+.btn.solid{background:var(--gold-grad);color:#050505;border-color:transparent}
+.btn.solid:hover{filter:brightness(1.08)}
+.btn.icon{padding:4px 8px;font-size:13px;color:var(--muted);border-color:#222}
+.btn.icon:hover{color:var(--gold-hi);border-color:var(--line-strong)}
+.btn.icon.del:hover{color:var(--stop);border-color:var(--stop)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+.tools{display:flex;flex-direction:column;gap:4px}
+.tool{display:grid;grid-template-columns:30px 1fr 60px 70px 46px 28px;gap:4px;align-items:center}
+.tool .tn{font:600 15px var(--label);color:var(--gold)}
+.tool-head{display:grid;grid-template-columns:30px 1fr 60px 70px 46px 28px;gap:4px;font-size:10.5px;color:#666}
+
+.steps{display:flex;flex-direction:column;gap:4px;counter-reset:s}
+.step{border:1px solid var(--line);border-radius:5px;background:var(--panel)}
+.step.off .step-h .name,.step.off .step-h .n,.step.off .step-h .si{opacity:.4}
+.step-h{display:flex;align-items:center;gap:6px;padding:4px 5px 4px 8px;cursor:pointer}
+.step-h .n{font:700 15px var(--label);color:var(--gold);min-width:14px}
+.step-h .si svg{width:16px;height:16px;stroke:var(--gold);fill:none;stroke-width:1.6;display:block}
+.step-h .name{font:600 14.5px var(--label);letter-spacing:.02em;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.step-h select{width:auto;padding:2px 4px;font-size:12.5px}
+.step-h .ib{min-width:24px;height:24px;padding:0 3px}
+.step-h .ib svg{width:14px;height:14px}
+.step-b{padding:6px 8px 8px;border-top:1px solid var(--line);display:none}
+.step.open .step-b{display:block}
+.step-b .desc{font-size:12.5px;color:var(--muted);margin:6px 0 10px}
+.step-b .tools-row{margin-top:10px}
+.add{display:flex;gap:8px;margin-top:10px}
+.add select{flex:1}
+.empty{border:1px dashed var(--line-strong);border-radius:6px;padding:16px;color:var(--muted);font-size:13.5px}
+
+.tb{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}
+.tb .title{font:600 16px var(--label);letter-spacing:.02em;color:var(--gold)}
+.seg{display:inline-flex;border:1px solid #222;border-radius:4px;overflow:hidden}
+.seg button{background:none;border:0;padding:4px 10px;color:var(--muted);cursor:pointer;font:600 13px var(--label);letter-spacing:.03em}
+.seg button[aria-pressed=true]{background:rgba(214,170,74,.15);color:var(--gold-hi)}
+.spacer{flex:1}
+.canvas-wrap{flex:1;min-height:0;position:relative;touch-action:none}
+canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
+canvas:active{cursor:grabbing}
+.stats{display:flex;gap:14px;flex-wrap:wrap;padding:5px 12px;border-top:1px solid var(--line);font-size:12px}
+.stat{display:flex;gap:5px;align-items:baseline}
+.stat b{font:500 12.5px var(--mono);color:var(--text)}
+.stat span{color:#666}
+.msgs{padding:0 12px 8px;font-size:13px}
+.msgs .err{color:var(--stop)}
+.msgs .warn{color:var(--gold)}
+pre.g{flex:1;margin:0;overflow:auto;padding:10px 12px;font:12.5px/1.5 var(--mono);color:#cfcfcf;white-space:pre}
+pre.g .c{color:#6b6b6b}
+pre.g .w{color:var(--gold)}
+
+/* 600–899: icon rail */
+@container (max-width:899px){
+  .app{grid-template-columns:76px 1fr;grid-template-rows:1fr;grid-template-areas:"nav main"}
+  .pane{grid-area:main;display:none;border:0}
+  .pane.active{display:flex}
+  .job.active{display:block}
+  .nav{grid-area:nav;display:flex;flex-direction:column;gap:4px;padding:10px 6px;border-right:1px solid var(--line)}
+  .nav button{background:none;border:1px solid transparent;border-radius:6px;color:var(--muted);padding:8px 2px;display:flex;flex-direction:column;align-items:center;gap:3px;font:600 12.5px var(--label);letter-spacing:.03em;cursor:pointer}
+  .nav button svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.6}
+  .nav button[aria-selected=true]{color:var(--gold-hi);border-color:var(--line-strong);background:rgba(214,170,74,.08)}
+}
+/* <600: bottom tabs */
+@container (max-width:599px){
+  .app{grid-template-columns:1fr;grid-template-rows:1fr auto;grid-template-areas:"main" "nav"}
+  .nav{flex-direction:row;border-right:0;border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom,0))}
+  .nav button{flex:1}
+  .tag{display:none}
+  .tool,.tool-head{grid-template-columns:28px 1fr 56px 64px 40px 28px}
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="bar">
+    <div class="brand">Cheese Shop</div>
+    <div class="acts" id="proj">
+      <button class="ib" data-act="new" title="New job" aria-label="New job"><svg viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM14 3v4h4M12 11v6M9 14h6"/></svg></button>
+      <button class="ib" data-act="import" title="Import job (.json)" aria-label="Import job"><svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/></svg></button>
+      <button class="ib" data-act="export" title="Export job (.json)" aria-label="Export job"><svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 15V4M7 10l5 5 5-5"/></svg></button>    </div>
+    <div class="status" id="status" data-state="loading" role="status">Loading Python</div>
+  </header>
+
+  <main class="app">
+    <nav class="nav" role="tablist" aria-label="Panels">
+      <button role="tab" data-tab="job" aria-selected="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Job</button>
+      <button role="tab" data-tab="view" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 4 4-7 5 9"/><rect x="2.5" y="3.5" width="19" height="17" rx="1.5"/></svg>Preview</button>
+      <button role="tab" data-tab="code" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>G-code</button>
+    </nav>
+
+    <section class="pane job active" id="pane-job" data-tab="job">
+      <div class="empty">Loading the operation library…</div>
+    </section>
+
+    <section class="pane view" id="pane-view" data-tab="view">
+      <div class="tb">
+        <span class="title">Preview</span>
+        <div class="seg" id="viewmode">
+          <button data-v="top" aria-pressed="true">Top</button><button data-v="side" aria-pressed="false">Side</button>
+        </div>
+        <span class="spacer"></span>
+        <button class="ib" id="zout" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+        <button class="ib" id="zin" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+        <button class="ib" id="fit" title="Fit to view (or double-click)" aria-label="Fit"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      </div>
+      <div class="canvas-wrap"><canvas id="cv" aria-label="Toolpath preview"></canvas></div>
+      <div class="stats" id="stats"></div>
+      <div class="msgs" id="msgs"></div>
+    </section>
+
+    <section class="pane code" id="pane-code" data-tab="code">
+      <div class="tb">
+        <span class="title">G-code</span>
+        <span class="spacer"></span>
+        <button class="ib" id="copy" title="Copy G-code" aria-label="Copy"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/></svg></button>
+        <button class="ib solid" id="dl" title="Download .nc"><svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 15V4M7 10l5 5 5-5"/></svg>.nc</button>
+      </div>
+      <pre class="g" id="gcode"></pre>
+    </section>
+  </main>
+</div>
+<input type="file" id="importer" accept=".json,application/json" hidden>
+
+<script type="text/x-python" data-path="cheeseshop/__init__.py">
+"""Cheese Shop: a library of CNC operations.
+
+params -> Operation -> Toolpath IR -> Post-processor -> G-code
+"""
+__version__ = "0.1.0"
+</script>
+<script type="text/x-python" data-path="cheeseshop/__main__.py">
+import sys
+from .cli import main
+sys.exit(main())
+</script>
+<script type="text/x-python" data-path="cheeseshop/api.py">
+"""JSON-in/JSON-out entry points used by the browser UI (and anything else)."""
+from __future__ import annotations
+import json
+from . import ops, post as posts, __version__
+from .core.job import build, JobError
+from .sim.analyze import analyze
+
+
+def list_ops():
+    out = []
+    for oid, mod in sorted(ops.registry().items(), key=lambda kv: (kv[1].META["category"], kv[0])):
+        out.append({**mod.META, "params": mod.PARAMS})
+    return out
+
+
+def list_posts():
+    return [{"name": p.name, "label": p.label} for p in posts.POSTS.values()]
+
+
+def run_job(job: dict, post_name: str = "grbl"):
+    try:
+        tp, warnings = build(job)
+        P = posts.get(post_name)(units=job.get("units", "mm"), safe_z=float(job.get("safe_z", 5)))
+        gcode = P.emit(tp, title=job.get("name") or "cheeseshop job")
+        a = analyze(tp, rapid_rate=float(job.get("rapid_rate", 3000)))
+        mx = job.get("machine")
+        if mx and a["bounds"]:
+            for i, ax in enumerate("XYZ"):
+                lim = mx.get(ax.lower())
+                if lim and (a["bounds"]["min"][i] < lim[0] or a["bounds"]["max"][i] > lim[1]):
+                    warnings.append(f"{ax} travel {a['bounds']['min'][i]:g} to "
+                                    f"{a['bounds']['max'][i]:g} exceeds machine limits {lim}")
+        return {"ok": True, "gcode": gcode, "lines": gcode.count("\n"),
+                "warnings": warnings, **a}
+    except (JobError, KeyError, ValueError) as e:
+        return {"ok": False, "error": str(e.args[0] if e.args else e)}
+
+
+# string wrappers for Pyodide
+def list_ops_json():
+    return json.dumps({"version": __version__, "ops": list_ops(), "posts": list_posts()})
+
+
+def run_job_json(job_json: str, post_name: str):
+    return json.dumps(run_job(json.loads(job_json), post_name))
+</script>
+<script type="text/x-python" data-path="cheeseshop/cli.py">
+"""cheeseshop ops | schema <id> | run job.json [--post grbl] [-o out.nc]"""
+import argparse
+import json
+import sys
+from . import api
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="cheeseshop")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("ops", help="list operations")
+    sub.add_parser("posts", help="list post-processors")
+    s = sub.add_parser("schema", help="show an op's parameters")
+    s.add_argument("op")
+    r = sub.add_parser("run", help="generate G-code from a job file")
+    r.add_argument("job")
+    r.add_argument("--post", default=None)
+    r.add_argument("-o", "--out")
+    a = ap.parse_args(argv)
+
+    if a.cmd == "ops":
+        for o in api.list_ops():
+            print(f"{o['id']:<18} {o['category']:<10} {o['name']}")
+    elif a.cmd == "posts":
+        for p in api.list_posts():
+            print(f"{p['name']:<12} {p['label']}")
+    elif a.cmd == "schema":
+        for o in api.list_ops():
+            if o["id"] == a.op:
+                print(json.dumps(o, indent=2))
+                return 0
+        print(f"unknown op {a.op}", file=sys.stderr)
+        return 1
+    elif a.cmd == "run":
+        with open(a.job) as f:
+            job = json.load(f)
+        res = api.run_job(job, a.post or job.get("post", "grbl"))
+        if not res["ok"]:
+            print("error:", res["error"], file=sys.stderr)
+            return 1
+        for w in res["warnings"]:
+            print("warning:", w, file=sys.stderr)
+        if a.out:
+            with open(a.out, "w") as f:
+                f.write(res["gcode"])
+            m, s_ = divmod(int(res["time_s"]), 60)
+            print(f"{a.out}: {res['lines']} lines, ~{m}m{s_:02d}s, bounds {res['bounds']}",
+                  file=sys.stderr)
+        else:
+            sys.stdout.write(res["gcode"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+</script>
+<script type="text/x-python" data-path="cheeseshop/core/__init__.py">
+</script>
+<script type="text/x-python" data-path="cheeseshop/core/context.py">
+from __future__ import annotations
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Tool:
+    number: int = 1
+    name: str = "End mill"
+    diameter: float = 6.0
+    rpm: float = 18000
+    center_cut: bool = True  # can plunge straight down
+
+    @property
+    def radius(self):
+        return self.diameter / 2
+
+
+@dataclass
+class Ctx:
+    tool: Tool
+    units: str = "mm"
+    safe_z: float = 5.0
+    clearance: float = 1.0   # height above stock top for rapid approach
+    top: float = 0.0         # stock top Z
+    direction: str = "climb"  # job default: climb | conventional (M3 spindle)
+    warnings: list = field(default_factory=list)
+
+    def warn(self, msg):
+        if msg not in self.warnings:
+            self.warnings.append(msg)
+</script>
+<script type="text/x-python" data-path="cheeseshop/core/ir.py">
+"""Toolpath intermediate representation.
+
+Every operation emits moves, never G-code text. Axis values are absolute.
+An axis set to None means "unchanged from the previous move".
+"""
+from __future__ import annotations
+from dataclasses import dataclass, asdict
+
+
+@dataclass
+class Rapid:
+    x: float | None = None
+    y: float | None = None
+    z: float | None = None
+    kind = "rapid"
+
+
+@dataclass
+class Feed:
+    x: float | None = None
+    y: float | None = None
+    z: float | None = None
+    f: float = 0.0
+    kind = "feed"
+
+
+@dataclass
+class Arc:
+    """Arc in the XY plane, optional Z change (helix). i, j = center offset from start."""
+    x: float
+    y: float
+    z: float | None
+    i: float
+    j: float
+    cw: bool
+    f: float
+    kind = "arc"
+
+
+@dataclass
+class Dwell:
+    seconds: float
+    kind = "dwell"
+
+
+@dataclass
+class ToolChange:
+    number: int
+    name: str
+    diameter: float
+    first: bool = False
+    kind = "tool"
+
+
+@dataclass
+class Spindle:
+    rpm: float  # <= 0 means off
+    kind = "spindle"
+
+
+@dataclass
+class Comment:
+    text: str
+    kind = "comment"
+
+
+class Toolpath:
+    def __init__(self):
+        self.moves: list = []
+        self.x = self.y = self.z = None
+
+    def _resolve(self, x, y, z):
+        return (self.x if x is None else float(x),
+                self.y if y is None else float(y),
+                self.z if z is None else float(z))
+
+    def _set(self, x, y, z):
+        self.x, self.y, self.z = x, y, z
+
+    def rapid(self, x=None, y=None, z=None):
+        nx, ny, nz = self._resolve(x, y, z)
+        if (nx, ny, nz) == (self.x, self.y, self.z):
+            return self
+        self.moves.append(Rapid(nx, ny, nz))
+        self._set(nx, ny, nz)
+        return self
+
+    def feed(self, x=None, y=None, z=None, f=None):
+        if f is None or f <= 0:
+            raise ValueError("feed move needs a positive feed rate")
+        nx, ny, nz = self._resolve(x, y, z)
+        if (nx, ny, nz) == (self.x, self.y, self.z):
+            return self
+        self.moves.append(Feed(nx, ny, nz, float(f)))
+        self._set(nx, ny, nz)
+        return self
+
+    def arc(self, x, y, i, j, cw, f, z=None):
+        if self.x is None or self.y is None:
+            raise ValueError("arc needs a known start position")
+        nz = self.z if z is None else float(z)
+        self.moves.append(Arc(float(x), float(y), nz, float(i), float(j), bool(cw), float(f)))
+        self._set(float(x), float(y), nz)
+        return self
+
+    def dwell(self, seconds):
+        if seconds > 0:
+            self.moves.append(Dwell(float(seconds)))
+        return self
+
+    def comment(self, text):
+        self.moves.append(Comment(str(text)))
+        return self
+
+    def tool_change(self, number, name, diameter, first=False):
+        self.moves.append(ToolChange(int(number), str(name), float(diameter), first))
+        return self
+
+    def spindle(self, rpm):
+        self.moves.append(Spindle(float(rpm)))
+        return self
+
+    def extend(self, other: "Toolpath"):
+        for m in other.moves:
+            self.moves.append(m)
+            if m.kind in ("rapid", "feed", "arc"):
+                self._set(self.x if m.x is None else m.x,
+                          self.y if m.y is None else m.y,
+                          self.z if m.z is None else m.z)
+        return self
+
+    def to_list(self):
+        return [{"kind": m.kind, **asdict(m)} for m in self.moves]
+</script>
+<script type="text/x-python" data-path="cheeseshop/core/job.py">
+"""A job = machine settings + tool table + ordered op steps."""
+from __future__ import annotations
+from .ir import Toolpath
+from .context import Ctx, Tool
+from .schema import validate, ParamError
+from .. import ops
+
+
+class JobError(ValueError):
+    pass
+
+
+def tools_from(job):
+    tools = {}
+    for k, t in (job.get("tools") or {}).items():
+        n = int(k)
+        tools[n] = Tool(number=n, name=str(t.get("name", f"T{n}")),
+                        diameter=float(t.get("diameter", 6)), rpm=float(t.get("rpm", 18000)),
+                        center_cut=t.get("center_cut", True) not in (False, "false", 0, "0"))
+        if tools[n].diameter <= 0:
+            raise JobError(f"tool T{n}: diameter must be greater than 0")
+    if not tools:
+        raise JobError("the job has no tools")
+    return tools
+
+
+def build(job: dict):
+    """Returns (Toolpath, warnings). Raises JobError with the failing step."""
+    units = job.get("units", "mm")
+    safe_z = float(job.get("safe_z", 5))
+    clearance = float(job.get("clearance", 1))
+    spinup = float(job.get("spinup", 2))
+    direction = job.get("direction", "climb")
+    if direction not in ("climb", "conventional"):
+        raise JobError(f"cut direction '{direction}' must be climb or conventional")
+    tools = tools_from(job)
+
+    tp = Toolpath()
+    warnings = []
+    tp.rapid(z=safe_z)
+    cur = None
+    steps = [s for s in job.get("steps", []) if s.get("enabled", True)]
+    if not steps:
+        raise JobError("add an operation to generate G-code")
+
+    for idx, step in enumerate(job.get("steps", []), 1):
+        if not step.get("enabled", True):
+            continue
+        try:
+            mod = ops.get(step["op"])
+        except KeyError as e:
+            raise JobError(f"step {idx}: {e.args[0]}")
+        label = f"step {idx} ({mod.META['name']})"
+        tn = int(step.get("tool", 1))
+        if tn not in tools:
+            raise JobError(f"{label}: tool T{tn} is not in the tool table")
+        tool = tools[tn]
+        try:
+            params = validate(mod.PARAMS, step.get("params"))
+        except ParamError as e:
+            raise JobError(f"{label}: {e}")
+
+        if tn != cur:
+            if cur is not None:
+                tp.spindle(0)
+            tp.rapid(z=safe_z)
+            tp.tool_change(tool.number, tool.name, tool.diameter, first=cur is None)
+            tp.spindle(tool.rpm)
+            tp.dwell(spinup)
+            cur = tn
+
+        ctx = Ctx(tool=tool, units=units, safe_z=safe_z, clearance=clearance, direction=direction)
+        tp.comment(f"{idx}: {mod.META['name']} with T{tn}")
+        try:
+            sub = mod.generate(params, ctx)
+        except ParamError as e:
+            raise JobError(f"{label}: {e}")
+        tp.extend(sub)
+        tp.rapid(z=safe_z)
+        warnings += [f"{label}: {w}" for w in ctx.warnings]
+
+    tp.spindle(0)
+    return tp, warnings
+</script>
+<script type="text/x-python" data-path="cheeseshop/core/paths.py">
+"""Shared toolpath building blocks."""
+from __future__ import annotations
+import math
+from .schema import ParamError
+
+EPS = 1e-9
+
+
+def z_levels(top, depth, stepdown):
+    """Equal passes no deeper than stepdown, ending exactly at top - depth."""
+    if depth <= 0:
+        raise ParamError("depth must be greater than 0")
+    sd = stepdown if stepdown > 0 else depth
+    n = max(1, math.ceil(depth / sd - 1e-9))
+    return [top - depth * (k + 1) / n for k in range(n)]
+
+
+def approach(tp, ctx, x, y, plunge):
+    """Safe Z -> over XY -> clearance plane -> feed to stock top."""
+    tp.rapid(z=ctx.safe_z)
+    tp.rapid(x=x, y=y)
+    tp.rapid(z=ctx.top + ctx.clearance)
+    tp.feed(z=ctx.top, f=plunge)
+
+
+def ramp_entry(tp, a, b, z_from, z_to, angle, feed, plunge, ctx=None):
+    """Tool is at a, z_from. Zig-zag ramp along a<->b down to z_to; ends at a, z_to."""
+    L = math.hypot(b[0] - a[0], b[1] - a[1])
+    if angle <= 0 or L < 1e-6:
+        if ctx is not None and angle > 0:
+            ctx.warn("no room to ramp; plunging (needs a center-cutting end mill)")
+        tp.feed(a[0], a[1], z_to, f=plunge)
+        return
+    drop = L * math.tan(math.radians(angle))
+    z, at_a = z_from, True
+    while z > z_to + EPS:
+        z = max(z_to, z - drop)
+        tgt = b if at_a else a
+        tp.feed(tgt[0], tgt[1], z, f=feed)
+        at_a = not at_a
+    if not at_a:
+        tp.feed(a[0], a[1], z_to, f=feed)
+
+
+def rect_corners(x0, y0, x1, y1, ccw):
+    if ccw:
+        return [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
+    return [(x0, y0), (x0, y1), (x1, y1), (x1, y0), (x0, y0)]
+
+
+def full_circle(tp, cx, cy, r, cw, f, z_end=None):
+    """Two half arcs starting from (cx + r, cy). Optional Z descent (helix)."""
+    z0 = tp.z
+    zm = None if z_end is None else z0 + (z_end - z0) / 2
+    tp.arc(cx - r, cy, -r, 0, cw, f, z=zm)
+    tp.arc(cx + r, cy, r, 0, cw, f, z=z_end)
+
+
+def arc_by_angle(tp, cx, cy, r, a0, sweep, f, z_end=None):
+    """Tool is at angle a0 (deg) on the circle. Cut `sweep` degrees (+ = CCW).
+    Split into pieces of at most 180 deg so no G2/G3 is ambiguous; 360 works too.
+    With z_end the arc descends evenly (a helical ramp)."""
+    n = max(1, math.ceil(abs(sweep) / 180 - 1e-9))
+    z0 = tp.z
+    for k in range(1, n + 1):
+        a = math.radians(a0 + sweep * k / n)
+        x, y = cx + r * math.cos(a), cy + r * math.sin(a)
+        z = None if z_end is None else z0 + (z_end - z0) * k / n
+        tp.arc(x, y, cx - tp.x, cy - tp.y, sweep < 0, f, z=z)
+
+
+def helix_down(tp, cx, cy, rh, z_from, z_to, angle, cw, f):
+    """Tool is at (cx + rh, cy, z_from). Spiral down to z_to at `angle` deg slope,
+    then one flat turn to clean the floor. Ends back at (cx + rh, cy, z_to)."""
+    pitch = max(1e-3, 2 * math.pi * rh * math.tan(math.radians(max(angle, 0.5))))
+    turns = max(1, math.ceil((z_from - z_to) / pitch - 1e-9))
+    for t in range(turns):
+        full_circle(tp, cx, cy, rh, cw, f, z_end=z_from + (z_to - z_from) * (t + 1) / turns)
+    full_circle(tp, cx, cy, rh, cw, f)
+
+
+def engrave_segments(tp, ctx, segs, depth, stepdown, feed, plunge):
+    """Cut straight lines [((x0, y0), (x1, y1)), ...] in the given order.
+    Travels between lines at the clearance plane; multi-pass lines go back and forth."""
+    levels = z_levels(ctx.top, depth, stepdown)
+    lift = ctx.top + ctx.clearance
+    tp.rapid(z=ctx.safe_z)
+    for a, b in segs:
+        tp.rapid(a[0], a[1])
+        tp.rapid(z=lift)
+        tp.feed(z=ctx.top, f=plunge)
+        fwd = True
+        for z in levels:
+            tp.feed(z=z, f=plunge)
+            tp.feed(*(b if fwd else a), f=feed)
+            fwd = not fwd
+        tp.rapid(z=lift)
+    tp.rapid(z=ctx.safe_z)
+</script>
+<script type="text/x-python" data-path="cheeseshop/core/schema.py">
+"""Parameter schema. Ops declare PARAMS; the UI builds forms from it."""
+from __future__ import annotations
+
+NUMERIC = {"length", "feed", "rpm", "number", "percent", "angle", "time"}
+TYPES = NUMERIC | {"int", "bool", "choice", "points", "text"}
+
+
+class ParamError(ValueError):
+    pass
+
+
+def parse_points(v):
+    if isinstance(v, (list, tuple)):
+        pts = [(float(p[0]), float(p[1])) for p in v]
+    else:
+        pts = []
+        for chunk in str(v).replace("\n", ";").split(";"):
+            chunk = chunk.strip()
+            if not chunk:
+                continue
+            parts = [s for s in chunk.replace(" ", ",").split(",") if s]
+            if len(parts) != 2:
+                raise ParamError(f"bad point '{chunk}' (use x,y; x,y)")
+            pts.append((float(parts[0]), float(parts[1])))
+    if not pts:
+        raise ParamError("at least one point is required")
+    return pts
+
+
+def _coerce(name, spec, v):
+    t = spec["type"]
+    label = spec.get("label", name)
+    try:
+        if t in NUMERIC:
+            v = float(v)
+        elif t == "int":
+            v = int(float(v))
+        elif t == "bool":
+            v = v in (True, 1, "1", "true", "True", "on", "yes")
+        elif t == "choice":
+            v = str(v)
+            if v not in spec["options"]:
+                raise ParamError(f"{label}: '{v}' is not one of {spec['options']}")
+        elif t == "points":
+            v = parse_points(v)
+        elif t == "text":
+            v = str(v)
+    except ParamError:
+        raise
+    except (TypeError, ValueError):
+        raise ParamError(f"{label}: '{v}' is not a valid {t}")
+    if t in NUMERIC or t == "int":
+        lo, hi = spec.get("min"), spec.get("max")
+        if lo is not None and v < lo:
+            raise ParamError(f"{label} must be at least {lo}")
+        if hi is not None and v > hi:
+            raise ParamError(f"{label} must be at most {hi}")
+    return v
+
+
+def validate(schema: dict, raw: dict | None) -> dict:
+    raw = raw or {}
+    out = {}
+    for name, spec in schema.items():
+        if spec["type"] not in TYPES:
+            raise ParamError(f"schema error: unknown type {spec['type']} for {name}")
+        v = raw.get(name)
+        if v is None or v == "":
+            if "default" not in spec:
+                raise ParamError(f"{spec.get('label', name)} is required")
+            v = spec["default"]
+        out[name] = _coerce(name, spec, v)
+    return out
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/__init__.py">
+"""Operation registry. Any module in this package with META/PARAMS/generate is an op."""
+import importlib
+import pkgutil
+
+_REGISTRY = {}
+
+
+def _discover():
+    for info in pkgutil.iter_modules(__path__):
+        if info.name.startswith("_"):
+            continue
+        mod = importlib.import_module(f"{__name__}.{info.name}")
+        if hasattr(mod, "META") and hasattr(mod, "generate"):
+            oid = mod.META["id"]
+            if oid in _REGISTRY:
+                raise RuntimeError(f"duplicate op id {oid}")
+            _REGISTRY[oid] = mod
+
+
+def registry():
+    if not _REGISTRY:
+        _discover()
+    return _REGISTRY
+
+
+def get(op_id):
+    reg = registry()
+    if op_id not in reg:
+        raise KeyError(f"unknown operation '{op_id}'")
+    return reg[op_id]
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/_common.py">
+"""Reusable parameter specs. Copy into an op's PARAMS with **."""
+
+def depth(default=3.0):
+    return {"depth": {"type": "length", "label": "Depth", "default": default, "min": 0.001},
+            "stepdown": {"type": "length", "label": "Max stepdown", "default": 1.5, "min": 0.01}}
+
+
+def feeds(feed=1000, plunge=300):
+    return {"feed": {"type": "feed", "label": "Feed", "default": feed, "min": 1},
+            "plunge": {"type": "feed", "label": "Plunge feed", "default": plunge, "min": 1}}
+
+
+def stepover(default=45, max_=90):
+    return {"stepover": {"type": "percent", "label": "Stepover", "default": default,
+                         "min": 5, "max": max_, "help": "% of tool diameter"}}
+
+
+DIRECTION = {"direction": {"type": "choice", "label": "Cut direction", "default": "auto",
+                           "options": ["auto", "climb", "conventional"],
+                           "help": "auto = the job's Setup setting"}}
+
+RAMP = {"ramp_angle": {"type": "angle", "label": "Ramp angle", "default": 3, "min": 0, "max": 30,
+                       "help": "slope for ramp and helix entries"}}
+
+FINISH = {"finish": {"type": "length", "label": "Finish allowance", "default": 0, "min": 0,
+                     "help": "0 = off. Roughs this far from the wall, then one light wall pass"}}
+
+
+def entry(*options):
+    return {"entry": {"type": "choice", "label": "Entry", "default": "auto",
+                      "options": ["auto", *options],
+                      "help": "auto = plunge only if the tool is center-cutting"}}
+
+
+def climb(p, ctx):
+    """True for climb milling (M3 spindle): keep the finished wall on the right of travel."""
+    d = p.get("direction", "auto")
+    return (ctx.direction if d == "auto" else d) == "climb"
+
+
+def pick_entry(p, ctx, prefer, safe):
+    """Resolve 'auto'. prefer: this op's natural entry; safe: what to use if the tool can't plunge."""
+    e = p.get("entry", "auto")
+    if e == "auto":
+        e = safe if prefer == "plunge" and not ctx.tool.center_cut else prefer
+    if e == "plunge" and not ctx.tool.center_cut:
+        ctx.warn("plunge entry with a tool marked not center-cutting")
+    return e
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/drill.py">
+from ..core.ir import Toolpath
+from . import _common as c
+
+META = {"id": "drill.points", "name": "Drill holes", "category": "Holes",
+        "description": "Straight or peck drilling at a list of points. "
+                       "Cycles are expanded into G0/G1, so it runs on GRBL too."}
+
+PARAMS = {
+    "points": {"type": "points", "label": "Hole locations", "default": "10,10; 50,10; 90,10",
+               "help": "x,y pairs separated by ; or new lines"},
+    "depth": {"type": "length", "label": "Depth", "default": 10, "min": 0.001},
+    "peck": {"type": "length", "label": "Peck depth", "default": 0, "min": 0,
+             "help": "0 = no pecking"},
+    "retract": {"type": "length", "label": "Retract height", "default": 2, "min": 0.1,
+                "help": "above stock top, between pecks"},
+    "dwell": {"type": "time", "label": "Dwell at bottom", "default": 0, "min": 0},
+    "feed": {"type": "feed", "label": "Plunge feed", "default": 150, "min": 1},
+}
+
+
+def generate(p, ctx):
+    tp = Toolpath()
+    top, bottom = ctx.top, ctx.top - p["depth"]
+    rz = top + p["retract"]
+    tp.rapid(z=ctx.safe_z)
+    for x, y in p["points"]:
+        tp.rapid(z=ctx.safe_z)
+        tp.rapid(x, y)
+        tp.rapid(z=rz)
+        if p["peck"] <= 0:
+            tp.feed(z=bottom, f=p["feed"])
+        else:
+            cur = top
+            while cur > bottom + 1e-9:
+                tgt = max(bottom, cur - p["peck"])
+                if cur < top:
+                    tp.rapid(z=min(rz, cur + 0.5))
+                tp.feed(z=tgt, f=p["feed"])
+                cur = tgt
+                if cur > bottom + 1e-9:
+                    tp.rapid(z=rz)
+        tp.dwell(p["dwell"])
+        tp.rapid(z=rz)
+    tp.rapid(z=ctx.safe_z)
+    return tp
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/facing.py">
+import math
+from ..core.ir import Toolpath
+from ..core.paths import z_levels, approach
+from . import _common as c
+
+META = {"id": "facing.zigzag", "name": "Facing", "category": "Facing",
+        "description": "Surface a rectangular area, starting and ending off the stock. Zig-zag "
+                       "cuts both ways (fastest). One-way cuts every row in the chosen direction "
+                       "and lifts to return (better finish)."}
+
+PARAMS = {
+    "x": {"type": "length", "label": "Corner X", "default": 0},
+    "y": {"type": "length", "label": "Corner Y", "default": 0},
+    "width": {"type": "length", "label": "Width (X)", "default": 100, "min": 0.01},
+    "length": {"type": "length", "label": "Length (Y)", "default": 60, "min": 0},
+    **c.depth(0.5),
+    "pattern": {"type": "choice", "label": "Pattern", "default": "zigzag",
+                "options": ["zigzag", "one-way"]},
+    **c.DIRECTION,
+    **c.stepover(60),
+    **c.feeds(1500, 400),
+}
+
+
+def generate(p, ctx):
+    tp = Toolpath()
+    r = ctx.tool.radius
+    s = ctx.tool.diameter * p["stepover"] / 100
+    xa, xb = p["x"] - r - 1, p["x"] + p["width"] + r + 1
+    L = p["length"]
+    n = math.ceil(L / s) + 1 if L > 0 else 1
+    ys = [p["y"] + (L * k / (n - 1) if n > 1 else 0) for k in range(n)]
+    one_way = p["pattern"] == "one-way"
+    # rows step toward +Y, so uncut stock is on the +Y side of the tool. Climb (M3) keeps
+    # the uncut side on the right of travel: cut in -X. Conventional: cut in +X.
+    if one_way:
+        x_from, x_to = (xb, xa) if c.climb(p, ctx) else (xa, xb)
+    else:
+        x_from, x_to = xa, xb
+    lift = ctx.top + ctx.clearance
+
+    for z in z_levels(ctx.top, p["depth"], p["stepdown"]):
+        approach(tp, ctx, x_from, ys[0], p["plunge"])
+        tp.feed(z=z, f=p["plunge"])
+        left = True
+        for k, y in enumerate(ys):
+            if one_way:
+                if k:
+                    tp.rapid(z=lift)
+                    tp.rapid(x_from, y)
+                    tp.feed(z=z, f=p["plunge"])  # off the stock: plunges in air
+                tp.feed(x=x_to, f=p["feed"])
+            else:
+                if k:
+                    tp.feed(y=y, f=p["feed"])
+                tp.feed(x=x_to if left else x_from, f=p["feed"])
+                left = not left
+    return tp
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/pocket_circle.py">
+from ..core.ir import Toolpath
+from ..core.paths import z_levels, approach, full_circle, helix_down, arc_by_angle
+from ..core.schema import ParamError
+from . import _common as c
+
+META = {"id": "pocket.circle", "name": "Circular pocket / bore", "category": "Pockets",
+        "description": "Enters at the center, then clears out to the wall. Rings: separate "
+                       "circles. Spiral: one smooth continuous path, never stops. Works as a "
+                       "helical bore when the hole is close to tool size."}
+
+PARAMS = {
+    "cx": {"type": "length", "label": "Center X", "default": 0},
+    "cy": {"type": "length", "label": "Center Y", "default": 0},
+    "diameter": {"type": "length", "label": "Hole diameter", "default": 20, "min": 0.01},
+    **c.depth(5),
+    "pattern": {"type": "choice", "label": "Pattern", "default": "spiral",
+                "options": ["rings", "spiral"]},
+    **c.stepover(40, 90),
+    **c.feeds(800, 300),
+    **c.DIRECTION,
+    **c.entry("plunge", "helix"),
+    **c.RAMP,
+    **c.FINISH,
+}
+
+
+def generate(p, ctx):
+    tp = Toolpath()
+    r = ctx.tool.radius
+    Rw = p["diameter"] / 2 - r  # tool-center radius at the wall
+    if Rw < -1e-9:
+        raise ParamError(f"hole is smaller than the {ctx.tool.diameter:g} tool")
+    Rw = max(Rw, 0.0)
+    fa = p["finish"]
+    if fa >= Rw - 1e-9 and fa > 0:
+        ctx.warn(f"{p['diameter']:g} hole is too close to tool size for the finish allowance; "
+                 "cut in one pass")
+        fa = 0.0
+    R = Rw - fa  # roughing radius
+    s = ctx.tool.diameter * p["stepover"] / 100
+    cw = not c.climb(p, ctx)  # climb inside a hole = CCW (G3) with an M3 spindle
+    cx, cy, f = p["cx"], p["cy"], p["feed"]
+    sweep = -360 if cw else 360
+
+    entry = c.pick_entry(p, ctx, "helix", "helix")
+    r0 = min(R, r * 0.5)
+    if R < 1e-6:
+        if entry != "plunge":
+            ctx.warn("hole equals tool size; plunging straight down")
+        entry, r0 = "plunge", 0.0
+    if entry == "plunge" and r0 > 0:
+        r0 = min(R, s / 2)
+
+    approach(tp, ctx, cx + r0, cy, p["plunge"])
+    z_prev = ctx.top
+    for z in z_levels(ctx.top, p["depth"], p["stepdown"]):
+        tp.feed(cx + r0, cy, f=f)
+        if entry == "helix":
+            helix_down(tp, cx, cy, r0, z_prev, z, p["ramp_angle"], cw, f)
+        else:
+            tp.feed(z=z, f=p["plunge"])
+            if r0 > 0:
+                full_circle(tp, cx, cy, r0, cw, f)
+        if R > r0 + 1e-9:
+            if p["pattern"] == "rings":
+                ri = r0
+                while ri < R - 1e-9:
+                    ri = min(R, ri + s)
+                    tp.feed(cx + ri, cy, f=f)
+                    full_circle(tp, cx, cy, ri, cw, f)
+            else:
+                # continuous spiral of half-turn arcs; radius grows s/2 per half turn.
+                # A half turn from radius r1 (+X side) to r2 (-X side) is an exact
+                # semicircle centred (r1 - r2)/2 from the hole center.
+                rc, side = r0, 1  # side: +1 = tool on +X, -1 = on -X
+                while rc < R - 1e-9:
+                    rn = min(R, rc + s / 2)
+                    ex = cx - side * rn
+                    i_off = -side * (rc + rn) / 2
+                    tp.arc(ex, cy, i_off, 0, cw, f)
+                    rc, side = rn, -side
+                arc_by_angle(tp, cx, cy, R, 0 if side > 0 else 180, sweep, f)  # true circle at the edge
+        z_prev = z
+
+    if fa > 0:  # finishing pass on the wall at each depth, top down
+        tp.rapid(z=ctx.top + ctx.clearance)
+        tp.rapid(cx + Rw, cy)
+        for z in z_levels(ctx.top, p["depth"], p["stepdown"]):
+            tp.feed(z=z, f=p["plunge"])
+            full_circle(tp, cx, cy, Rw, cw, f)
+    return tp
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/pocket_rect.py">
+import math
+from ..core.ir import Toolpath
+from ..core.paths import z_levels, approach, ramp_entry, rect_corners, helix_down
+from ..core.schema import ParamError
+from . import _common as c
+
+META = {"id": "pocket.rect", "name": "Rectangular pocket", "category": "Pockets",
+        "description": "Clears a rectangle. Offset: closed loops from the center out. Spiral: "
+                       "one continuous path out, no stops. Zig-zag: back-and-forth rows, then a "
+                       "wall pass. Corners keep the tool radius."}
+
+PARAMS = {
+    "x": {"type": "length", "label": "Corner X", "default": 0},
+    "y": {"type": "length", "label": "Corner Y", "default": 0},
+    "width": {"type": "length", "label": "Width (X)", "default": 60, "min": 0.01},
+    "length": {"type": "length", "label": "Length (Y)", "default": 40, "min": 0.01},
+    **c.depth(5),
+    "pattern": {"type": "choice", "label": "Pattern", "default": "offset",
+                "options": ["offset", "spiral", "zigzag"]},
+    **c.stepover(45, 70),
+    **c.feeds(1000, 300),
+    **c.DIRECTION,
+    **c.entry("plunge", "ramp", "helix"),
+    **c.RAMP,
+    **c.FINISH,
+}
+
+
+def generate(p, ctx):
+    tp = Toolpath()
+    r = ctx.tool.radius
+    s = ctx.tool.diameter * p["stepover"] / 100
+    fa = p["finish"]
+    # tool-center wall rectangle, then the roughing rectangle inset by the finish allowance
+    wx0, wy0 = p["x"] + r, p["y"] + r
+    wx1, wy1 = p["x"] + p["width"] - r, p["y"] + p["length"] - r
+    if wx0 > wx1 + 1e-9 or wy0 > wy1 + 1e-9:
+        raise ParamError(f"pocket is smaller than the {ctx.tool.diameter:g} tool")
+    cx0, cy0, cx1, cy1 = wx0 + fa, wy0 + fa, wx1 - fa, wy1 - fa
+    if cx0 > cx1 + 1e-9 or cy0 > cy1 + 1e-9:
+        raise ParamError("finish allowance is too big for this pocket")
+
+    loops, k = [], 0
+    while True:
+        x0, y0, x1, y1 = cx0 + k * s, cy0 + k * s, cx1 - k * s, cy1 - k * s
+        if x0 > x1 + 1e-9 or y0 > y1 + 1e-9:
+            break
+        loops.append((x0, y0, max(x0, x1), max(y0, y1)))
+        k += 1
+    loops.reverse()  # innermost first
+
+    ix0, iy0, ix1, iy1 = loops[0]
+    if ix1 - ix0 >= iy1 - iy0:
+        my = (iy0 + iy1) / 2
+        a, b = (ix0, my), (ix1, my)
+    else:
+        mx = (ix0 + ix1) / 2
+        a, b = (mx, iy0), (mx, iy1)
+    ccw = c.climb(p, ctx)  # climb inside a pocket = CCW with an M3 spindle
+    entry = c.pick_entry(p, ctx, "ramp", "ramp")
+    hc = ((cx0 + cx1) / 2, (cy0 + cy1) / 2)
+    rh = min(r * 0.5, (cx1 - cx0) / 2, (cy1 - cy0) / 2)
+    if entry == "helix" and rh < 0.1 * r:
+        ctx.warn("no room for a helix; ramping instead")
+        entry = "ramp"
+    start = (hc[0] + rh, hc[1]) if entry == "helix" else a
+
+    approach(tp, ctx, start[0], start[1], p["plunge"])
+    z_prev = ctx.top
+    for z in z_levels(ctx.top, p["depth"], p["stepdown"]):
+        # 1. get down to z
+        if entry == "helix":
+            tp.feed(start[0], start[1], f=p["feed"])
+            helix_down(tp, hc[0], hc[1], rh, z_prev, z, p["ramp_angle"], not ccw, p["feed"])
+        elif entry == "ramp":
+            tp.feed(a[0], a[1], f=p["feed"])
+            ramp_entry(tp, a, b, z_prev, z, p["ramp_angle"], p["feed"], p["plunge"], ctx)
+            tp.feed(b[0], b[1], f=p["feed"])
+        else:
+            tp.feed(a[0], a[1], f=p["feed"])
+            tp.feed(z=z, f=p["plunge"])
+            tp.feed(b[0], b[1], f=p["feed"])
+        # 2. clear the area
+        if p["pattern"] == "zigzag":
+            n = max(1, math.ceil((cy1 - cy0) / s - 1e-9))
+            fwd = True
+            for i in range(n + 1):
+                y = cy0 + (cy1 - cy0) * i / n
+                tp.feed(cx0 if fwd else cx1, y, f=p["feed"])
+                tp.feed(cx1 if fwd else cx0, y, f=p["feed"])
+                fwd = not fwd
+            for x, y in rect_corners(*loops[-1], ccw):  # wall pass in the chosen direction
+                tp.feed(x, y, f=p["feed"])
+        else:
+            last = len(loops) - 1
+            for i, lp in enumerate(loops):
+                pts = rect_corners(*lp, ccw)
+                if p["pattern"] == "spiral" and i < last:
+                    pts = pts[:-1]  # don't close the loop: run straight on to the next one out
+                for x, y in pts:
+                    tp.feed(x, y, f=p["feed"])
+        z_prev = z
+
+    if fa > 0:  # finishing: one light pass on the wall at each depth, top down
+        tp.rapid(z=ctx.top + ctx.clearance)
+        tp.rapid(wx0, wy0)
+        for z in z_levels(ctx.top, p["depth"], p["stepdown"]):
+            tp.feed(z=z, f=p["plunge"])
+            for x, y in rect_corners(wx0, wy0, wx1, wy1, ccw):
+                tp.feed(x, y, f=p["feed"])
+    return tp
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/profile_rect.py">
+import math
+from ..core.ir import Toolpath
+from ..core.paths import z_levels, approach, ramp_entry, rect_corners
+from ..core.schema import ParamError
+from . import _common as c
+
+META = {"id": "profile.rect", "name": "Rectangle profile", "category": "Profiles",
+        "description": "Cut around a rectangle: outside (part), inside (hole) or on the line. "
+                       "Optional holding tabs on the last passes, and a finishing pass."}
+
+PARAMS = {
+    "x": {"type": "length", "label": "Corner X", "default": 0},
+    "y": {"type": "length", "label": "Corner Y", "default": 0},
+    "width": {"type": "length", "label": "Width (X)", "default": 80, "min": 0.01},
+    "length": {"type": "length", "label": "Length (Y)", "default": 50, "min": 0.01},
+    "side": {"type": "choice", "label": "Tool side", "default": "outside",
+             "options": ["outside", "inside", "on"]},
+    **c.depth(6),
+    **c.feeds(1000, 300),
+    **c.DIRECTION,
+    **c.entry("plunge", "ramp"),
+    "ramp_angle": {**c.RAMP["ramp_angle"], "default": 5},
+    **c.FINISH,
+    "tabs_per_side": {"type": "int", "label": "Tabs per side", "default": 0, "min": 0, "max": 10},
+    "tab_width": {"type": "length", "label": "Tab width", "default": 8, "min": 0.1},
+    "tab_height": {"type": "length", "label": "Tab height", "default": 2, "min": 0.1},
+}
+
+
+def _tab_spans(E, n, half):
+    spans = []
+    for i in range(n):
+        t = E * (i + 1) / (n + 1)
+        u, v = max(0.0, t - half), min(E, t + half)
+        if spans and u <= spans[-1][1]:
+            spans[-1] = (spans[-1][0], v)
+        else:
+            spans.append((u, v))
+    return spans
+
+
+def generate(p, ctx):
+    tp = Toolpath()
+    r = ctx.tool.radius
+    side = p["side"]
+    fa = p["finish"]
+    if fa > 0 and side == "on":
+        ctx.warn("finish allowance needs an outside or inside profile; ignored")
+        fa = 0.0
+    sgn = {"outside": 1, "inside": -1, "on": 0}[side]
+    climb = c.climb(p, ctx)
+    ccw = (side == "inside") == climb  # outside climb = CW, inside climb = CCW
+    entry = c.pick_entry(p, ctx, "ramp", "ramp")
+    angle = p["ramp_angle"] if entry == "ramp" else 0
+
+    bottom = ctx.top - p["depth"]
+    tab_z = bottom + p["tab_height"]
+    tabs = p["tabs_per_side"]
+    if tabs and p["tab_height"] >= p["depth"]:
+        ctx.warn("tab height is not less than depth; tabs ignored")
+        tabs = 0
+    half = p["tab_width"] / 2 + r
+    levels = z_levels(ctx.top, p["depth"], p["stepdown"])
+
+    def contour(off, angle, first):
+        """One full profile at tool-center offset `off` from the drawn rectangle."""
+        x0, y0 = p["x"] - off, p["y"] - off
+        x1, y1 = p["x"] + p["width"] + off, p["y"] + p["length"] + off
+        if x0 > x1 or y0 > y1:
+            raise ParamError(f"opening is smaller than the {ctx.tool.diameter:g} tool"
+                             + (" plus finish allowance" if fa else ""))
+        pts = rect_corners(x0, y0, x1, y1, ccw)
+        edges = []
+        for a, b in zip(pts, pts[1:]):
+            E = math.hypot(b[0] - a[0], b[1] - a[1])
+            edges.append((a, b, E, _tab_spans(E, tabs, half) if tabs and E > 0 else []))
+
+        def at(a, b, E, d):
+            return (a[0] + (b[0] - a[0]) * d / E, a[1] + (b[1] - a[1]) * d / E)
+
+        a0, b0, E0, spans0 = edges[0]
+        if first:
+            approach(tp, ctx, a0[0], a0[1], p["plunge"])
+        else:  # finishing: drop in at the corner of the slot already cut
+            tp.rapid(z=ctx.top + ctx.clearance)
+            tp.rapid(a0[0], a0[1])
+            tp.feed(z=ctx.top, f=p["plunge"])
+        z_prev = ctx.top
+        for z in levels:
+            tabbed = tabs and z < tab_z - 1e-9
+            ramp_to = b0
+            if tabbed and spans0:
+                ramp_to = at(a0, b0, E0, spans0[0][0])
+            ramp_entry(tp, a0, ramp_to, z_prev, z, angle, p["feed"], p["plunge"],
+                       ctx if angle else None)
+            for a, b, E, spans in edges:
+                if tabbed:
+                    for u, v in spans:
+                        pu, pv = at(a, b, E, u), at(a, b, E, v)
+                        tp.feed(pu[0], pu[1], z, f=p["feed"])
+                        tp.feed(z=tab_z, f=p["plunge"])
+                        tp.feed(pv[0], pv[1], f=p["feed"])
+                        tp.feed(z=z, f=p["plunge"])
+                tp.feed(b[0], b[1], z, f=p["feed"])
+            z_prev = z
+
+    o = sgn * r
+    contour(o + sgn * fa, angle, True)
+    if fa > 0:
+        contour(o, 0, False)
+    return tp
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/slot_line.py">
+from ..core.ir import Toolpath
+from ..core.paths import z_levels, approach, ramp_entry
+from . import _common as c
+
+META = {"id": "slot.line", "name": "Straight slot", "category": "Slots",
+        "description": "Tool center runs from start to end, back and forth for each depth pass. "
+                       "Slot width = tool diameter. Ramp entry slopes in along the slot."}
+
+PARAMS = {
+    "x0": {"type": "length", "label": "Start X", "default": 0},
+    "y0": {"type": "length", "label": "Start Y", "default": 0},
+    "x1": {"type": "length", "label": "End X", "default": 50},
+    "y1": {"type": "length", "label": "End Y", "default": 0},
+    **c.depth(3),
+    **c.feeds(800, 250),
+    **c.entry("plunge", "ramp"),
+    **c.RAMP,
+}
+
+
+def generate(p, ctx):
+    tp = Toolpath()
+    cur, other = (p["x0"], p["y0"]), (p["x1"], p["y1"])
+    entry = c.pick_entry(p, ctx, "plunge", "ramp")
+    approach(tp, ctx, cur[0], cur[1], p["plunge"])
+    z_prev = ctx.top
+    for z in z_levels(ctx.top, p["depth"], p["stepdown"]):
+        if entry == "ramp":
+            ramp_entry(tp, cur, other, z_prev, z, p["ramp_angle"], p["feed"], p["plunge"], ctx)
+        else:
+            tp.feed(z=z, f=p["plunge"])
+        tp.feed(*other, f=p["feed"])
+        cur, other = other, cur
+        z_prev = z
+    return tp
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/bolt_circle.py">
+import math
+from . import drill
+from ..core.schema import ParamError
+
+META = {"id": "drill.boltcircle", "name": "Bolt circle", "category": "Holes",
+        "description": "Evenly spaced holes on a circle. First hole at the start angle "
+                       "(0 = +X, counterclockwise)."}
+
+PARAMS = {
+    "cx": {"type": "length", "label": "Center X", "default": 50},
+    "cy": {"type": "length", "label": "Center Y", "default": 50},
+    "circle": {"type": "length", "label": "Circle dia", "default": 60, "min": 0.01},
+    "count": {"type": "int", "label": "Holes", "default": 6, "min": 1, "max": 360},
+    "start": {"type": "angle", "label": "Start angle", "default": 0},
+    "span": {"type": "angle", "label": "Span", "default": 360, "min": 0.01, "max": 360,
+             "help": "360 = full circle; less = holes from start to start+span"},
+    **{k: v for k, v in drill.PARAMS.items() if k != "points"},
+}
+
+
+def points(p):
+    n, span = p["count"], p["span"]
+    full = span >= 360 - 1e-9
+    if n == 1:
+        steps = [0.0]
+    else:
+        # full circle: n gaps (last hole is not on top of the first); arc: n-1 gaps, both ends drilled
+        d = span / n if full else span / (n - 1)
+        steps = [d * k for k in range(n)]
+    R = p["circle"] / 2
+    return [(p["cx"] + R * math.cos(math.radians(p["start"] + s)),
+             p["cy"] + R * math.sin(math.radians(p["start"] + s))) for s in steps]
+
+
+def generate(p, ctx):
+    return drill.generate({**p, "points": points(p)}, ctx)
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/grill.py">
+import math
+from . import drill
+from ..core.schema import ParamError
+
+META = {"id": "drill.grill", "name": "Grill / vent holes", "category": "Holes",
+        "description": "Fills a circle, ellipse or rectangle with holes. Rings: concentric rows "
+                       "that follow the outline. Sunflower: even golden-angle spiral. Hex/square: "
+                       "straight grids. Holes stay inside the outline and never closer than the spacing."}
+
+PARAMS = {
+    "cx": {"type": "length", "label": "Center X", "default": 50},
+    "cy": {"type": "length", "label": "Center Y", "default": 50},
+    "shape": {"type": "choice", "label": "Outline", "default": "circle",
+              "options": ["circle", "ellipse", "rectangle"]},
+    "width": {"type": "length", "label": "Width (X)", "default": 60, "min": 0.01,
+              "help": "circle uses this as its diameter"},
+    "length": {"type": "length", "label": "Length (Y)", "default": 40, "min": 0.01},
+    "pitch": {"type": "length", "label": "Hole spacing", "default": 6, "min": 0.01,
+              "help": "center to center"},
+    "layout": {"type": "choice", "label": "Pattern", "default": "rings",
+               "options": ["rings", "sunflower", "hex", "square"]},
+    "hole": {"type": "length", "label": "Hole dia", "default": 3, "min": 0,
+             "help": "keeps every hole edge inside the outline"},
+    **{k: v for k, v in drill.PARAMS.items() if k != "points"},
+}
+
+
+GOLDEN = math.pi * (3 - math.sqrt(5))  # 137.5 deg
+
+
+def _min_dist(pts, s):
+    """Smallest center distance below s (or s if none), via a hash grid: O(n)."""
+    cell, best = {}, s
+    for x, y in pts:
+        i, j = int(math.floor(x / s)), int(math.floor(y / s))
+        for di in (-1, 0, 1):
+            for dj in (-1, 0, 1):
+                for q in cell.get((i + di, j + dj), ()):
+                    best = min(best, math.hypot(x - q[0], y - q[1]))
+        cell.setdefault((i, j), []).append((x, y))
+    return best
+
+
+def _thin(pts, s):
+    """Drop any point closer than s to one already kept (safety net)."""
+    cell, out = {}, []
+    for x, y in pts:
+        i, j = int(math.floor(x / s)), int(math.floor(y / s))
+        if all(math.hypot(x - q[0], y - q[1]) >= s * (1 - 1e-9)
+               for di in (-1, 0, 1) for dj in (-1, 0, 1) for q in cell.get((i + di, j + dj), ())):
+            cell.setdefault((i, j), []).append((x, y))
+            out.append((x, y))
+    return out
+
+
+def _even_on_ellipse(a, b, s, phase):
+    """Points evenly spaced by arc length around an ellipse, every chord >= s."""
+    if b < 1e-9 or a < 1e-9:  # degenerate ring = a line along the long axis
+        L = max(a, b)
+        n = int(2 * L / s + 1e-9)
+        pts = [(-L + 2 * L * k / n, 0.0) if n else (0.0, 0.0) for k in range(n + 1)]
+        return pts if a >= b else [(y, x) for x, y in pts]
+    N = 720
+    xy = [(a * math.cos(2 * math.pi * t / N), b * math.sin(2 * math.pi * t / N)) for t in range(N + 1)]
+    cum = [0.0]
+    for u, v in zip(xy, xy[1:]):
+        cum.append(cum[-1] + math.dist(u, v))
+    P = cum[-1]
+    m = int(P / s)
+    while m >= 2:
+        out, j = [], 0
+        for k in range(m):
+            target = (k + phase) * P / m
+            while cum[j + 1] < target:
+                j += 1
+            f = (target - cum[j]) / (cum[j + 1] - cum[j])
+            out.append((xy[j][0] + (xy[j + 1][0] - xy[j][0]) * f, xy[j][1] + (xy[j + 1][1] - xy[j][1]) * f))
+        if min(math.dist(out[k], out[k - 1]) for k in range(m)) >= s * (1 - 1e-9):
+            return out
+        m -= 1
+    return [(a, 0.0)] if m == 1 else []
+
+
+def _rect_ring(a, b, s):
+    """Concentric rectangle: corners plus evenly divided sides, all gaps >= s."""
+    if a < 1e-9 and b < 1e-9:
+        return [(0.0, 0.0)]
+    if a < 1e-9 or b < 1e-9:
+        return _even_on_ellipse(a, b, s, 0)
+    nx, ny = max(1, int(2 * a / s + 1e-9)), max(1, int(2 * b / s + 1e-9))
+    pts = [(-a + 2 * a * i / nx, -b) for i in range(nx)]
+    pts += [(a, -b + 2 * b * j / ny) for j in range(ny)]
+    pts += [(a - 2 * a * i / nx, b) for i in range(nx)]
+    pts += [(-a, b - 2 * b * j / ny) for j in range(ny)]
+    return pts
+
+
+def _rings(a, b, s, rect):
+    """Rings from the outline inward, evenly spread so the last one lands on the center."""
+    n = int(min(a, b) / s + 1e-9)
+    if n == 0:
+        return _even_on_ellipse(a if a >= b else 0, b if b > a else 0, s, 0)
+    d = min(a, b) / n  # >= s: rings never closer than the spacing
+    rings = []
+    for k in range(n + 1):
+        ak, bk = a - k * d, b - k * d
+        ring = _rect_ring(ak, bk, s) if rect else _even_on_ellipse(ak, bk, s, 0.5 * (k % 2))
+        if ring:
+            rings.append(ring)
+    pts, cur = [], (a, 0.0)
+    for ring in rings:  # start each ring at the hole nearest the last one, keep its direction
+        i0 = min(range(len(ring)), key=lambda i: math.dist(ring[i], cur))
+        ring = ring[i0:] + ring[:i0]
+        pts += ring
+        cur = ring[-1]
+    return pts
+
+
+def _sunflower(a, b, s, rect):
+    """Vogel (golden-angle) spiral on a disk that covers the outline, clipped to it.
+    Not squashed, so spacing stays even for ellipses and rectangles too. Picks the
+    density that fits the most holes while thinning drops at most ~5% (center crowding)."""
+    R = math.hypot(a, b) if rect else max(a, b)
+    if R < s:
+        return [(0.0, 0.0)]
+
+    def inside(x, y):
+        if rect:
+            return abs(x) <= a + 1e-9 and abs(y) <= b + 1e-9
+        return a > 0 and b > 0 and (x / a) ** 2 + (y / b) ** 2 <= 1 + 1e-9
+
+    def make(N):
+        raw = [(R * math.sqrt((k + 0.5) / N) * math.cos(k * GOLDEN),
+                R * math.sqrt((k + 0.5) / N) * math.sin(k * GOLDEN)) for k in range(N)]
+        clip = [q for q in raw if inside(*q)]
+        return clip, _thin(clip, s)
+
+    est = math.pi * R * R / (s * s)  # one hole per s^2 of disk area
+    best = make(max(1, int(0.5 * est)))[1]
+    step = max(1, int(est / 120))
+    for N in range(max(1, int(0.5 * est)), int(1.3 * est) + 2, step):
+        clip, kept = make(N)
+        if len(clip) - len(kept) <= max(2, 0.05 * len(clip)) and len(kept) > len(best):
+            best = kept
+    return best
+
+
+def _sunflower_bordered(a, b, s, rect):
+    """Clean edge: one even ring on the outline, spiral fills the inside (inset by s)."""
+    border = _rect_ring(a, b, s) if rect else _even_on_ellipse(a, b, s, 0)
+    if min(a, b) < s:
+        return border
+    inner = _sunflower(a - s, b - s, s, rect)
+    return _nearest_order(_thin(border + inner, s))
+
+
+def _nearest_order(pts):
+    """Drill order: always go to the closest undrilled hole (spiral order jumps 137 deg each time)."""
+    if not pts:
+        return pts
+    left = pts[:]
+    cur = max(left, key=lambda q: q[0])  # start on the +X edge
+    left.remove(cur)
+    out = [cur]
+    while left:
+        i = min(range(len(left)), key=lambda i: (left[i][0] - cur[0]) ** 2 + (left[i][1] - cur[1]) ** 2)
+        cur = left.pop(i)
+        out.append(cur)
+    return out
+
+
+def points(p):
+    a = p["width"] / 2 - p["hole"] / 2
+    b = (p["width"] if p["shape"] == "circle" else p["length"]) / 2 - p["hole"] / 2
+    if a < 0 or b < 0:
+        raise ParamError("outline is smaller than one hole")
+    s = p["pitch"]
+    rect = p["shape"] == "rectangle"
+    if p["layout"] in ("rings", "sunflower"):
+        pts = (_rings if p["layout"] == "rings" else _sunflower_bordered)(a, b, s, rect)
+        pts = _thin(pts, s)
+        if not pts:
+            raise ParamError("no holes fit; reduce the hole spacing")
+        return [(p["cx"] + x, p["cy"] + y) for x, y in pts]
+    dy = s * math.sqrt(3) / 2 if p["layout"] == "hex" else s
+
+    def inside(x, y):
+        if rect:
+            return abs(x) <= a + 1e-9 and abs(y) <= b + 1e-9
+        return (x / a) ** 2 + (y / b) ** 2 <= 1 + 1e-9 if a > 0 and b > 0 else abs(x) <= a and abs(y) <= b
+
+    rows = []
+    j_max = int(b / dy + 1e-9)
+    for j in range(-j_max, j_max + 1):
+        y = j * dy
+        off = s / 2 if p["layout"] == "hex" and j % 2 else 0.0
+        i_max = int((a + s) / s) + 1
+        row = [(i * s + off, y) for i in range(-i_max, i_max + 1) if inside(i * s + off, y)]
+        if row:
+            rows.append(row if len(rows) % 2 == 0 else row[::-1])  # serpentine: short travel
+    pts = [(p["cx"] + x, p["cy"] + y) for row in rows for x, y in row]
+    if not pts:
+        raise ParamError("no holes fit; reduce the hole spacing")
+    return pts
+
+
+def generate(p, ctx):
+    pts = points(p)
+    if p["hole"] and p["pitch"] <= p["hole"]:
+        ctx.warn("hole spacing is not larger than the hole; holes will overlap")
+    return drill.generate({**p, "points": pts}, ctx)
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/counterbore.py">
+from dataclasses import replace
+from ..core.ir import Toolpath
+from ..core.schema import ParamError
+from . import pocket_circle
+from . import _common as c
+
+META = {"id": "pocket.counterbore", "name": "Counterbore", "category": "Holes",
+        "description": "Counterbore plus through hole at each point, with one end mill. "
+                       "Defaults fit an M6 socket head cap screw. Both diameters must be "
+                       "larger than the tool."}
+
+PARAMS = {
+    "points": {"type": "points", "label": "Hole centers", "default": "20,20; 60,20",
+               "help": "x,y pairs separated by ;"},
+    "cb_dia": {"type": "length", "label": "Counterbore dia", "default": 11, "min": 0.01},
+    "cb_depth": {"type": "length", "label": "Counterbore depth", "default": 6.5, "min": 0.001},
+    "hole_dia": {"type": "length", "label": "Hole dia", "default": 6.6, "min": 0.01},
+    "hole_depth": {"type": "length", "label": "Total depth", "default": 15, "min": 0.001,
+                   "help": "from stock top"},
+    "stepdown": {"type": "length", "label": "Max stepdown", "default": 1.5, "min": 0.01},
+    "pattern": pocket_circle.PARAMS["pattern"],
+    **c.stepover(40, 90),
+    **c.feeds(600, 200),
+    **c.DIRECTION,
+    **c.entry("plunge", "helix"),
+    **c.RAMP,
+    **c.FINISH,
+}
+
+
+def generate(p, ctx):
+    if p["hole_dia"] >= p["cb_dia"]:
+        raise ParamError("hole must be smaller than the counterbore")
+    if p["hole_depth"] <= p["cb_depth"]:
+        raise ParamError("total depth must be deeper than the counterbore")
+    common = {k: p[k] for k in ("stepdown", "pattern", "stepover", "feed", "plunge",
+                                "direction", "entry", "ramp_angle", "finish")}
+    tp = Toolpath()
+    floor = replace(ctx, top=ctx.top - p["cb_depth"])
+    for x, y in p["points"]:
+        tp.extend(pocket_circle.generate({**common, "cx": x, "cy": y, "diameter": p["cb_dia"],
+                                          "depth": p["cb_depth"]}, ctx))
+        tp.extend(pocket_circle.generate({**common, "cx": x, "cy": y, "diameter": p["hole_dia"],
+                                          "depth": p["hole_depth"] - p["cb_depth"]}, floor))
+        tp.rapid(z=ctx.safe_z)
+    return tp
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/arc.py">
+import math
+from ..core.ir import Toolpath
+from ..core.paths import z_levels, approach, arc_by_angle
+from . import _common as c
+
+META = {"id": "path.arc", "name": "Arc / circle groove", "category": "Slots",
+        "description": "Tool center follows an arc. Angles: 0 = +X, positive sweep = "
+                       "counterclockwise. Sweep 360 cuts a full ring. Ramp entry slopes down "
+                       "along the arc instead of plunging."}
+
+PARAMS = {
+    "cx": {"type": "length", "label": "Center X", "default": 50},
+    "cy": {"type": "length", "label": "Center Y", "default": 50},
+    "diameter": {"type": "length", "label": "Arc dia", "default": 40, "min": 0.01,
+                 "help": "of the tool center path"},
+    "start": {"type": "angle", "label": "Start angle", "default": 0},
+    "sweep": {"type": "angle", "label": "Sweep", "default": 90, "min": -360, "max": 360},
+    **c.depth(2),
+    **c.feeds(800, 250),
+    **c.entry("plunge", "ramp"),
+}
+
+
+def generate(p, ctx):
+    tp = Toolpath()
+    R, a0, sw = p["diameter"] / 2, p["start"], p["sweep"]
+    if abs(sw) < 1e-9:
+        return tp
+    full = abs(sw) >= 360 - 1e-9
+    entry = c.pick_entry(p, ctx, "plunge", "ramp")
+    sx, sy = p["cx"] + R * math.cos(math.radians(a0)), p["cy"] + R * math.sin(math.radians(a0))
+    approach(tp, ctx, sx, sy, p["plunge"])
+    cx, cy, f = p["cx"], p["cy"], p["feed"]
+    at_start = True
+    for z in z_levels(ctx.top, p["depth"], p["stepdown"]):
+        here, sweep = (a0, sw) if at_start else (a0 + sw, -sw)
+        if entry == "ramp":
+            arc_by_angle(tp, cx, cy, R, here, sweep, f, z_end=z)  # slope down over the arc
+            if full:
+                arc_by_angle(tp, cx, cy, R, here, sweep, f)       # flat lap at depth
+            else:
+                arc_by_angle(tp, cx, cy, R, here + sweep, -sweep, f)  # flat pass back
+                continue  # still at this end; next ramp starts from here
+        else:
+            tp.feed(z=z, f=p["plunge"])
+            arc_by_angle(tp, cx, cy, R, here, sweep, f)
+        at_start = full or not at_start
+    return tp
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/bezel.py">
+import math
+from ..core.ir import Toolpath
+from ..core.paths import engrave_segments
+from ..core.schema import ParamError
+
+META = {"id": "engrave.bezel", "name": "Dial / bezel ticks", "category": "Engraving",
+        "description": "Radial graduation marks around a center, with long ticks every Nth "
+                       "mark. Tool center runs on the lines; use a V-bit or small end mill."}
+
+PARAMS = {
+    "cx": {"type": "length", "label": "Center X", "default": 50},
+    "cy": {"type": "length", "label": "Center Y", "default": 50},
+    "radius": {"type": "length", "label": "Inner radius", "default": 30, "min": 0},
+    "start": {"type": "angle", "label": "Start angle", "default": 90},
+    "sweep": {"type": "angle", "label": "Sweep", "default": -360, "min": -360, "max": 360,
+              "help": "negative = clockwise, like a clock face"},
+    "divisions": {"type": "int", "label": "Divisions", "default": 60, "min": 1, "max": 3600},
+    "major_every": {"type": "int", "label": "Long tick every", "default": 5, "min": 1},
+    "minor_len": {"type": "length", "label": "Short tick", "default": 3, "min": 0.01},
+    "major_len": {"type": "length", "label": "Long tick", "default": 6, "min": 0.01},
+    "outward": {"type": "bool", "label": "Ticks point outward", "default": True},
+    "depth": {"type": "length", "label": "Depth", "default": 0.3, "min": 0.001},
+    "stepdown": {"type": "length", "label": "Max stepdown", "default": 0.3, "min": 0.01},
+    "feed": {"type": "feed", "label": "Feed", "default": 600, "min": 1},
+    "plunge": {"type": "feed", "label": "Plunge feed", "default": 150, "min": 1},
+}
+
+
+def segments(p):
+    n, sw = p["divisions"], p["sweep"]
+    full = abs(sw) >= 360 - 1e-9
+    marks = n if full else n + 1  # an open scale has a mark at both ends
+    R, sgn = p["radius"], 1 if p["outward"] else -1
+    segs = []
+    for k in range(marks):
+        L = p["major_len"] if k % p["major_every"] == 0 else p["minor_len"]
+        if sgn < 0 and L > R:
+            raise ParamError("inward ticks are longer than the radius")
+        a = math.radians(p["start"] + sw * k / n)
+        u, v = math.cos(a), math.sin(a)
+        r0, r1 = R, R + sgn * L
+        inner = (p["cx"] + r0 * u, p["cy"] + r0 * v)
+        outer = (p["cx"] + r1 * u, p["cy"] + r1 * v)
+        segs.append((inner, outer) if k % 2 == 0 else (outer, inner))  # zig-zag order
+    return segs
+
+
+def generate(p, ctx):
+    tp = Toolpath()
+    engrave_segments(tp, ctx, segments(p), p["depth"], p["stepdown"], p["feed"], p["plunge"])
+    return tp
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/ruler.py">
+from ..core.ir import Toolpath
+from ..core.paths import engrave_segments
+
+META = {"id": "engrave.ruler", "name": "Ruler scale", "category": "Engraving",
+        "description": "Straight graduation marks with medium ticks every 5th and long "
+                       "ticks every 10th mark. Ticks hang off the baseline toward +Y (or +X)."}
+
+PARAMS = {
+    "x": {"type": "length", "label": "Start X", "default": 10},
+    "y": {"type": "length", "label": "Start Y", "default": 10},
+    "length": {"type": "length", "label": "Length", "default": 100, "min": 0.01},
+    "spacing": {"type": "length", "label": "Mark spacing", "default": 1, "min": 0.01,
+                "help": "1 mm, or 0.0625 for 1/16 in"},
+    "axis": {"type": "choice", "label": "Runs along", "default": "X", "options": ["X", "Y"]},
+    "mid_every": {"type": "int", "label": "Mid tick every", "default": 5, "min": 0,
+                  "help": "0 = none (use 8 for 1/16 in marks)"},
+    "major_every": {"type": "int", "label": "Long tick every", "default": 10, "min": 1},
+    "minor_len": {"type": "length", "label": "Short tick", "default": 2.5, "min": 0.01},
+    "mid_len": {"type": "length", "label": "Mid tick", "default": 4, "min": 0.01},
+    "major_len": {"type": "length", "label": "Long tick", "default": 6, "min": 0.01},
+    "baseline": {"type": "bool", "label": "Cut baseline", "default": False},
+    "depth": {"type": "length", "label": "Depth", "default": 0.3, "min": 0.001},
+    "stepdown": {"type": "length", "label": "Max stepdown", "default": 0.3, "min": 0.01},
+    "feed": {"type": "feed", "label": "Feed", "default": 600, "min": 1},
+    "plunge": {"type": "feed", "label": "Plunge feed", "default": 150, "min": 1},
+}
+
+
+def segments(p):
+    n = int(p["length"] / p["spacing"] + 1e-6)  # marks 0..n inclusive
+    segs = []
+    for k in range(n + 1):
+        if k % p["major_every"] == 0:
+            L = p["major_len"]
+        elif p["mid_every"] and k % p["mid_every"] == 0:
+            L = p["mid_len"]
+        else:
+            L = p["minor_len"]
+        t = k * p["spacing"]
+        a, b = (t, 0.0), (t, L)
+        segs.append((a, b) if k % 2 == 0 else (b, a))
+    if p["baseline"]:
+        end = segs[-1][1] if segs[-1][1][1] == 0 else segs[-1][0]
+        segs.append((end, (0.0, 0.0)))
+    if p["axis"] == "Y":  # swap so marks run up Y and ticks point toward +X
+        segs = [((a[1], a[0]), (b[1], b[0])) for a, b in segs]
+    return [((p["x"] + a[0], p["y"] + a[1]), (p["x"] + b[0], p["y"] + b[1])) for a, b in segs]
+
+
+def generate(p, ctx):
+    tp = Toolpath()
+    engrave_segments(tp, ctx, segments(p), p["depth"], p["stepdown"], p["feed"], p["plunge"])
+    return tp
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/test_grid.py">
+import math
+from ..core.ir import Toolpath
+from ..core.paths import engrave_segments, approach, arc_by_angle
+
+META = {"id": "test.grid", "name": "Test pattern", "category": "Testing",
+        "description": "Shallow calibration pattern: a square grid, concentric rings, or a "
+                       "spider web (rings + spokes). Measure it to check scale and squareness."}
+
+PARAMS = {
+    "x": {"type": "length", "label": "Corner X", "default": 0},
+    "y": {"type": "length", "label": "Corner Y", "default": 0},
+    "width": {"type": "length", "label": "Width (X)", "default": 100, "min": 0.01},
+    "length": {"type": "length", "label": "Length (Y)", "default": 100, "min": 0.01},
+    "pattern": {"type": "choice", "label": "Pattern", "default": "grid",
+                "options": ["grid", "rings", "spider"]},
+    "spacing": {"type": "length", "label": "Spacing", "default": 10, "min": 0.01},
+    "spokes": {"type": "int", "label": "Spokes", "default": 8, "min": 1, "max": 360,
+               "help": "spider only"},
+    "depth": {"type": "length", "label": "Depth", "default": 0.2, "min": 0.001},
+    "stepdown": {"type": "length", "label": "Max stepdown", "default": 0.2, "min": 0.01},
+    "feed": {"type": "feed", "label": "Feed", "default": 1000, "min": 1},
+    "plunge": {"type": "feed", "label": "Plunge feed", "default": 200, "min": 1},
+}
+
+
+def _ticks(lo, span, s):
+    n = int(span / s + 1e-6)
+    return [lo + s * k for k in range(n + 1)]
+
+
+def generate(p, ctx):
+    tp = Toolpath()
+    x0, y0, W, H, s = p["x"], p["y"], p["width"], p["length"], p["spacing"]
+    cut = (p["depth"], p["stepdown"], p["feed"], p["plunge"])
+    if p["pattern"] == "grid":
+        xs, ys = _ticks(x0, W, s), _ticks(y0, H, s)
+        segs = [((x0, y), (x0 + W, y)) if i % 2 == 0 else ((x0 + W, y), (x0, y)) for i, y in enumerate(ys)]
+        segs += [((x, y0 + H), (x, y0)) if i % 2 == 0 else ((x, y0), (x, y0 + H)) for i, x in enumerate(reversed(xs))]
+        engrave_segments(tp, ctx, segs, *cut)
+        return tp
+    cx, cy = x0 + W / 2, y0 + H / 2
+    Rmax = min(W, H) / 2
+    from ..core.paths import z_levels
+    levels = z_levels(ctx.top, p["depth"], p["stepdown"])
+    for r in _ticks(s, Rmax - s, s) if Rmax >= s else []:
+        approach(tp, ctx, cx + r, cy, p["plunge"])
+        for z in levels:
+            tp.feed(z=z, f=p["plunge"])
+            arc_by_angle(tp, cx, cy, r, 0, 360, p["feed"])
+        tp.rapid(z=ctx.top + ctx.clearance)
+    if p["pattern"] == "spider":
+        n = p["spokes"]
+        segs = []
+        for k in range(n):
+            a = 2 * math.pi * k / n
+            tip = (cx + Rmax * math.cos(a), cy + Rmax * math.sin(a))
+            segs.append(((cx, cy), tip) if k % 2 == 0 else (tip, (cx, cy)))
+        engrave_segments(tp, ctx, segs, *cut)
+    tp.rapid(z=ctx.safe_z)
+    return tp
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/dome.py">
+import math
+from ..core.ir import Toolpath
+from ..core.paths import z_levels, approach, arc_by_angle
+from ..core.schema import ParamError
+from . import _common as c
+
+META = {"id": "surface.dome", "name": "Dome / dish", "category": "Surfacing",
+        "description": "Cuts a smooth spherical surface in a round area, e.g. a domed speaker "
+                       "grill before drilling it. Dome: high in the middle, sunk at the edge. "
+                       "Dish: hollow in the middle. Roughs in layers, then a fine spiral "
+                       "finishing pass. Works with flat or ball end mills."}
+
+PARAMS = {
+    "cx": {"type": "length", "label": "Center X", "default": 50},
+    "cy": {"type": "length", "label": "Center Y", "default": 50},
+    "diameter": {"type": "length", "label": "Diameter", "default": 60, "min": 0.01},
+    "height": {"type": "length", "label": "Dome height", "default": 3, "min": 0.01,
+               "help": "difference between center and edge"},
+    "shape": {"type": "choice", "label": "Shape", "default": "dome", "options": ["dome", "dish"]},
+    "tip": {"type": "choice", "label": "Bit end", "default": "flat", "options": ["flat", "ball"],
+            "help": "ball gives a smoother surface with fewer steps"},
+    "stepdown": {"type": "length", "label": "Max stepdown", "default": 1.5, "min": 0.01},
+    "stepover": {"type": "percent", "label": "Rough stepover", "default": 40, "min": 5, "max": 90,
+                 "help": "% of tool diameter"},
+    "finish_stepover": {"type": "percent", "label": "Finish stepover", "default": 8, "min": 1,
+                        "max": 50, "help": "smaller = smoother, slower"},
+    "allowance": {"type": "length", "label": "Rough allowance", "default": 0.3, "min": 0,
+                  "help": "left on the surface for the finishing pass"},
+    **c.feeds(1200, 300),
+    **c.DIRECTION,
+}
+
+
+def surface(p, r):
+    """Returns tool-tip height z(rho) along a ring of tool-center radius rho that just
+    touches the sphere without gouging (exact for both bit shapes), and the max rho."""
+    a, h, ball = p["diameter"] / 2, p["height"], p["tip"] == "ball"
+    Rs = (a * a + h * h) / (2 * h)  # sphere radius of a cap with width 2a and height h
+    if p["shape"] == "dome":
+        # surface z(q) = sqrt(Rs^2 - q^2) - Rs: 0 at the center, -h at q = a; falls outward
+        zs = lambda q: math.sqrt(max(0.0, Rs * Rs - q * q)) - Rs
+        if ball:  # ball center rides on a sphere of radius Rs + r
+            tip = lambda rho: math.sqrt((Rs + r) ** 2 - rho * rho) - Rs - r
+        else:     # flat bottom: its inner edge (closest to the top) touches first
+            tip = lambda rho: zs(max(0.0, rho - r))
+        return tip, a - r  # tool stays inside the round wall
+    # dish: z(q) = Rs - h - sqrt(Rs^2 - q^2): -h at the center, 0 at q = a; rises outward
+    zs = lambda q: Rs - h - math.sqrt(max(0.0, Rs * Rs - q * q))
+    if ball:
+        if Rs <= r:
+            raise ParamError("dish is too tight for this ball; make it shallower or use a smaller ball")
+        def tip(rho):  # ball center on a sphere of radius Rs - r, and clear of the rim edge
+            z = Rs - h - math.sqrt(max(0.0, (Rs - r) ** 2 - rho * rho)) - r
+            d = a - rho
+            if d < r:
+                z = max(z, math.sqrt(r * r - d * d) - r)
+            return z
+        return tip, min(a - r, a * (Rs - r) / Rs) if a > r else 0.0
+    return (lambda rho: zs(min(a, rho + r))), a - r
+
+
+def _half_turn(tp, cx, cy, rc, rn, side, zfun, cw, f, pieces=12):
+    """Semicircle from radius rc on one side of the center to rn on the other. Split into
+    15-degree pieces with Z taken from each piece end's true radius, so the bit never drops
+    ahead of the surface on steep parts (Z along one arc can only change linearly)."""
+    ax, ra = cx + side * (rc - rn) / 2, (rc + rn) / 2  # this half turn's own arc center/radius
+    a0 = 0.0 if side > 0 else math.pi
+    sweep = -math.pi if cw else math.pi
+    for k in range(1, pieces + 1):
+        t = a0 + sweep * k / pieces
+        x, y = ax + ra * math.cos(t), cy + ra * math.sin(t)
+        if k == pieces:
+            x, y = cx - side * rn, cy  # exact end point
+        tp.arc(x, y, ax - tp.x, cy - tp.y, cw, f, z=zfun(math.hypot(x - cx, y - cy)))
+
+
+def _spiral(tp, cx, cy, R, step, zfun, cw, f, outward):
+    """Continuous spiral of half-turn arcs between radius 0 and R, Z following zfun.
+    Each half turn is an exact semicircle, cut in short helical pieces."""
+    side, out = 1, []
+    if outward:
+        rc = 0.0
+        tp.feed(cx, cy, zfun(0.0), f=f)
+        while rc < R - 1e-9:
+            rn = min(R, rc + step / 2)
+            _half_turn(tp, cx, cy, rc, rn, side, zfun, cw, f)
+            rc, side = rn, -side
+        arc_by_angle(tp, cx, cy, R, 0 if side > 0 else 180, -360 if cw else 360, f)  # clean edge
+    else:
+        rc = R
+        tp.feed(cx + R, cy, zfun(R), f=f)
+        arc_by_angle(tp, cx, cy, R, 0, -360 if cw else 360, f)
+        while rc > 1e-9:
+            rn = max(0.0, rc - step / 2)
+            _half_turn(tp, cx, cy, rc, rn, side, zfun, cw, f)
+            rc, side = rn, -side
+
+
+def generate(p, ctx):
+    tp = Toolpath()
+    r = ctx.tool.radius
+    if p["diameter"] / 2 <= r:
+        raise ParamError(f"area is smaller than the {ctx.tool.diameter:g} tool")
+    tip, R = surface(p, r)
+    if R <= 1e-6:
+        raise ParamError("no room to move the tool inside the area")
+    cx, cy, f = p["cx"], p["cy"], p["feed"]
+    cw = not c.climb(p, ctx)
+    outward = p["shape"] == "dome"  # start where the surface is highest: no plunge needed
+    if not outward and not ctx.tool.center_cut:
+        ctx.warn("dish ends at the center; the last turns cut with the bit's center")
+
+    deepest = min(tip(0.0), tip(R))
+    top = ctx.top
+    z_of = lambda rho, extra=0.0: top + min(0.0, tip(rho) + extra)
+    start = (cx, cy) if outward else (cx + R, cy)
+    approach(tp, ctx, start[0], start[1], p["plunge"])
+
+    # roughing: one spiral per layer, never below the layer or the surface + allowance
+    s_r = ctx.tool.diameter * p["stepover"] / 100
+    if -deepest > p["allowance"] + 1e-9:
+        for L in z_levels(top, -deepest - p["allowance"], p["stepdown"]):
+            _spiral(tp, cx, cy, R, s_r, lambda rho: max(L, z_of(rho, p["allowance"])), cw, f, outward)
+            tp.rapid(z=top + ctx.clearance)
+            tp.rapid(*start)
+    # finishing: fine spiral right on the surface
+    s_f = ctx.tool.diameter * p["finish_stepover"] / 100
+    _spiral(tp, cx, cy, R, s_f, z_of, cw, f, outward)
+    tp.rapid(z=ctx.safe_z)
+    return tp
+</script>
+<script type="text/x-python" data-path="cheeseshop/post/__init__.py">
+from .grbl import GrblPost
+from .fluidnc import FluidNCPost, FluidNCM6Post
+from .linuxcnc import LinuxCNCPost
+
+POSTS = {p.name: p for p in (GrblPost, FluidNCPost, FluidNCM6Post, LinuxCNCPost)}
+
+
+def get(name):
+    if name not in POSTS:
+        raise KeyError(f"unknown post '{name}'. Options: {', '.join(POSTS)}")
+    return POSTS[name]
+</script>
+<script type="text/x-python" data-path="cheeseshop/post/base.py">
+"""Post-processor base: walks the IR and emits G-code with modal suppression."""
+from __future__ import annotations
+
+
+class Post:
+    name = "base"
+    label = "Generic"
+    program_end = "M2"
+    uses_m6 = False
+
+    def __init__(self, units="mm", safe_z=5.0):
+        self.units = units
+        self.safe_z = safe_z
+        self.dec = 3 if units == "mm" else 4
+
+    # -- formatting --
+    def n(self, v):
+        s = f"{v:.{self.dec}f}".rstrip("0").rstrip(".")
+        return "0" if s in ("-0", "") else s
+
+    def comment(self, text):
+        return "(" + str(text).replace("(", "[").replace(")", "]") + ")"
+
+    # -- dialect hooks --
+    def header(self, title):
+        return [self.comment(title),
+                self.comment(f"post: {self.label}, units: {self.units}"),
+                "G90 G94 G17",
+                "G21" if self.units == "mm" else "G20"]
+
+    def footer(self):
+        return ["M5", f"G0 Z{self.n(self.safe_z)}", self.program_end]
+
+    def tool_change(self, m):
+        desc = f"T{m.number} {m.name} D{self.n(m.diameter)}"
+        if m.first:
+            return [self.comment(f"Load tool {desc}")]
+        return ["M5", f"G0 Z{self.n(self.safe_z)}",
+                self.comment(f"Change to {desc}, then resume"), "M0"]
+
+    def spindle(self, m):
+        return ["M5"] if m.rpm <= 0 else [f"M3 S{self.n(m.rpm)}"]
+
+    def dwell(self, m):
+        return [f"G4 P{self.n(m.seconds)}"]
+
+    # -- main --
+    def emit(self, tp, title="cheeseshop"):
+        out = self.header(title)
+        pos = [None, None, None]
+        last_f = None
+        for m in tp.moves:
+            k = m.kind
+            if k in ("rapid", "feed"):
+                words = ["G0" if k == "rapid" else "G1"]
+                for ax, i, v in (("X", 0, m.x), ("Y", 1, m.y), ("Z", 2, m.z)):
+                    if v is not None and (pos[i] is None or abs(v - pos[i]) > 1e-9):
+                        words.append(f"{ax}{self.n(v)}")
+                        pos[i] = v
+                if len(words) == 1:
+                    continue
+                if k == "feed" and m.f != last_f:
+                    words.append(f"F{self.n(m.f)}")
+                    last_f = m.f
+                out.append(" ".join(words))
+            elif k == "arc":
+                words = ["G2" if m.cw else "G3", f"X{self.n(m.x)}", f"Y{self.n(m.y)}"]
+                if m.z is not None and (pos[2] is None or abs(m.z - pos[2]) > 1e-9):
+                    words.append(f"Z{self.n(m.z)}")
+                    pos[2] = m.z
+                words += [f"I{self.n(m.i)}", f"J{self.n(m.j)}"]
+                if m.f != last_f:
+                    words.append(f"F{self.n(m.f)}")
+                    last_f = m.f
+                pos[0], pos[1] = m.x, m.y
+                out.append(" ".join(words))
+            elif k == "dwell":
+                out += self.dwell(m)
+            elif k == "tool":
+                out += self.tool_change(m)
+                if not m.first:
+                    pos[2] = None  # operator may have touched off; force Z on next move
+            elif k == "spindle":
+                out += self.spindle(m)
+            elif k == "comment":
+                out.append(self.comment(m.text))
+        out += self.footer()
+        return "\n".join(out) + "\n"
+</script>
+<script type="text/x-python" data-path="cheeseshop/post/fluidnc.py">
+from .base import Post
+
+
+class FluidNCPost(Post):
+    """FluidNC: GRBL-compatible. Uses M0 pauses for tool changes so it works
+    without an ATC/toolchange config. Switch to fluidnc_m6 if you have one."""
+    name = "fluidnc"
+    label = "FluidNC"
+
+
+class FluidNCM6Post(Post):
+    name = "fluidnc_m6"
+    label = "FluidNC (M6 tool change)"
+
+    def tool_change(self, m):
+        return [self.comment(f"T{m.number} {m.name} D{self.n(m.diameter)}"),
+                f"T{m.number} M6"]
+</script>
+<script type="text/x-python" data-path="cheeseshop/post/grbl.py">
+from .base import Post
+
+
+class GrblPost(Post):
+    """GRBL 1.1: no canned cycles or M6. Tool changes pause with M0."""
+    name = "grbl"
+    label = "GRBL 1.1"
+</script>
+<script type="text/x-python" data-path="cheeseshop/post/linuxcnc.py">
+from .base import Post
+
+
+class LinuxCNCPost(Post):
+    name = "linuxcnc"
+    label = "LinuxCNC"
+    program_end = "M30"
+
+    def header(self, title):
+        return ["%"] + super().header(title) + ["G40 G49 G80"]
+
+    def footer(self):
+        return super().footer() + ["%"]
+
+    def tool_change(self, m):
+        return [self.comment(f"T{m.number} {m.name} D{self.n(m.diameter)}"),
+                f"T{m.number} M6", f"G43 H{m.number}"]
+</script>
+<script type="text/x-python" data-path="cheeseshop/sim/__init__.py">
+</script>
+<script type="text/x-python" data-path="cheeseshop/sim/analyze.py">
+"""Preview polylines, bounds and cycle-time estimate, all from the IR."""
+from __future__ import annotations
+import math
+
+
+def _arc_points(sx, sy, sz, m, seg_deg=6):
+    cx, cy = sx + m.i, sy + m.j
+    r = math.hypot(m.i, m.j)
+    a0 = math.atan2(sy - cy, sx - cx)
+    a1 = math.atan2(m.y - cy, m.x - cx)
+    sweep = a1 - a0
+    if m.cw:
+        while sweep >= -1e-12:
+            sweep -= 2 * math.pi
+    else:
+        while sweep <= 1e-12:
+            sweep += 2 * math.pi
+    n = max(2, int(abs(math.degrees(sweep)) / seg_deg))
+    ez = sz if m.z is None else m.z
+    return [(cx + r * math.cos(a0 + sweep * t / n), cy + r * math.sin(a0 + sweep * t / n),
+             sz + (ez - sz) * t / n) for t in range(1, n + 1)]
+
+
+def analyze(tp, rapid_rate=3000.0, start=(None, None, None)):
+    x, y, z = start
+    segs, cur_kind = [], None
+    lo, hi = [math.inf] * 3, [-math.inf] * 3
+    flo, fhi = [math.inf] * 3, [-math.inf] * 3
+    t_feed = t_rapid = t_dwell = 0.0
+    dist_feed = 0.0
+
+    def add(kind, p):
+        nonlocal cur_kind
+        if kind != cur_kind or not segs:
+            segs.append({"k": kind, "p": [[x, y, z]]})
+            cur_kind = kind
+        segs[-1]["p"].append([round(v, 4) for v in p])
+        for i in range(3):
+            lo[i], hi[i] = min(lo[i], p[i]), max(hi[i], p[i])
+            if kind == "f":
+                flo[i], fhi[i] = min(flo[i], p[i]), max(fhi[i], p[i])
+
+    for m in tp.moves:
+        k = m.kind
+        if k in ("rapid", "feed"):
+            nx = x if m.x is None else m.x
+            ny = y if m.y is None else m.y
+            nz = z if m.z is None else m.z
+            if None in (x, y, z, nx, ny, nz):
+                x, y, z = nx, ny, nz
+                continue
+            d = math.dist((x, y, z), (nx, ny, nz))
+            if k == "rapid":
+                t_rapid += d / rapid_rate
+                add("r", (nx, ny, nz))
+            else:
+                t_feed += d / m.f
+                dist_feed += d
+                add("f", (nx, ny, nz))
+            x, y, z = nx, ny, nz
+        elif k == "arc":
+            pts = _arc_points(x, y, z, m)
+            prev = (x, y, z)
+            for p in pts:
+                d = math.dist(prev, p)
+                t_feed += d / m.f
+                dist_feed += d
+                add("f", p)
+                prev = p
+            x, y, z = pts[-1][0], pts[-1][1], pts[-1][2]
+            x, y = m.x, m.y
+        elif k == "dwell":
+            t_dwell += m.seconds
+
+    def box(a, b):
+        return None if a[0] == math.inf else {"min": [round(v, 4) for v in a],
+                                               "max": [round(v, 4) for v in b]}
+
+    return {
+        "segments": segs,
+        "bounds": box(lo, hi),
+        "cut_bounds": box(flo, fhi),
+        "time_s": round((t_feed + t_rapid) * 60 + t_dwell, 1),
+        "feed_distance": round(dist_feed, 2),
+    }
+</script>
+
+<script src="https://cdn.jsdelivr.net/npm/pyodide@0.29.5/pyodide.js"></script>
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const uid = () => Math.random().toString(36).slice(2, 10);
+
+// every page load starts with an empty job; use Export/Import to keep work
+const blankJob = (post = "grbl") => ({ name: "Untitled job", units: "mm", post, direction: "climb", safe_z: 5, clearance: 1, rapid_rate: 3000,
+  tools: { "1": { name: "1/4 flat end mill", diameter: 6.35, rpm: 18000, center_cut: true } }, steps: [] });
+
+let api = null, OPS = [], OPMAP = {}, POSTS = [], result = null;
+let job = normalize(blankJob());
+const open = new Set();
+
+function normalize(j) { (j.steps || []).forEach(s => { s.id ||= uid(); s.params ||= {}; if (s.enabled === undefined) s.enabled = true; }); j.tools ||= {}; return j; }
+function save() {}
+
+function setStatus(state, text) { const s = $("#status"); s.dataset.state = state; s.textContent = text; }
+
+/* ---------- Python ---------- */
+async function boot() {
+  try {
+    if (typeof loadPyodide !== "function") throw new Error("Couldn't reach the Pyodide CDN. Connect to the internet once; your browser caches it afterwards.");
+    const py = await loadPyodide();
+    const blocks = document.querySelectorAll('script[type="text/x-python"]');
+    if (!blocks.length) throw new Error("No Python bundle found. Open dist/cheeseshop.html, or run python web/build_single.py.");
+    for (const b of blocks) {
+      const path = "/home/pyodide/" + b.dataset.path;
+      py.FS.mkdirTree(path.slice(0, path.lastIndexOf("/")));
+      py.FS.writeFile(path, b.textContent.replace(/^\n/, ""));
+    }
+    py.runPython("import sys, importlib\nif '/home/pyodide' not in sys.path: sys.path.insert(0, '/home/pyodide')\nimportlib.invalidate_caches()");
+    api = py.pyimport("cheeseshop.api");
+    const meta = JSON.parse(api.list_ops_json());
+    OPS = meta.ops; POSTS = meta.posts;
+    OPS.forEach(o => OPMAP[o.id] = o);
+    setStatus("ready", "Ready");
+    renderJob(); run();
+  } catch (e) {
+    console.error(e);
+    setStatus("error", "Python failed to load");
+    $("#pane-job").innerHTML = `<div class="empty" style="color:var(--stop)">${esc(e.message || e)}</div>`;
+  }
+}
+
+let timer = 0;
+function schedule() { save(); clearTimeout(timer); timer = setTimeout(run, 200); }
+function run() {
+  if (!api) return;
+  try { result = JSON.parse(api.run_job_json(JSON.stringify(job), job.post || "grbl")); }
+  catch (e) { result = { ok: false, error: String(e.message || e) }; }
+  renderOutput();
+}
+
+/* ---------- Job pane ---------- */
+const UNIT = t => ({ length: job.units === "in" ? "in" : "mm", feed: job.units === "in" ? "in/min" : "mm/min", rpm: "rpm", percent: "%", angle: "°", time: "s" }[t] || "");
+
+function field(spec, key, value, path) {
+  const val = value ?? spec.default ?? "";
+  const lab = `<span>${esc(spec.label || key)}${UNIT(spec.type) ? ` <span class="u">${UNIT(spec.type)}</span>` : ""}</span>`;
+  const tip = `title="${esc((spec.label || key) + (spec.help ? ": " + spec.help : ""))}"`;
+  const d = `data-path="${path}" data-type="${spec.type}"`;
+  switch (spec.type) {
+    case "bool": return `<div class="f wide" ${tip}>${lab}${seg(path, "bool", [[true, "On"], [false, "Off"]], !!val)}</div>`;
+    case "choice": return `<div class="f wide" ${tip}>${lab}${seg(path, "choice", spec.options.map(o => [o, o]), val)}</div>`;
+    case "points": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="2" placeholder="x,y; x,y">${esc(Array.isArray(val) ? val.map(p => p.join(",")).join("; ") : val)}</textarea></label>`;
+    case "text": return `<label class="f wide" ${tip}>${lab}<input ${d} value="${esc(val)}"></label>`;
+    default: {
+      const step = spec.type === "int" ? 1 : "any";
+      const mm = `${spec.min != null ? `min="${spec.min}"` : ""} ${spec.max != null ? `max="${spec.max}"` : ""}`;
+      return `<label class="f" ${tip}>${lab}<input type="number" inputmode="decimal" step="${step}" ${mm} ${d} value="${esc(val)}"></label>`;
+    }
+  }
+}
+
+// a row of buttons that sets job[path]; replaces every <select>
+function seg(path, type, opts, cur) {
+  return `<span class="seg pick">${opts.map(([v, lab]) => `<button type="button" data-act="pick" data-path="${path}" data-type="${type}" data-v="${esc(v)}" aria-pressed="${String(v) === String(cur)}">${esc(lab)}</button>`).join("")}</span>`;
+}
+const toolSeg = (i, sel) => seg(`steps.${i}.tool`, "int", Object.keys(job.tools).sort((a, b) => a - b).map(n => [n, "T" + n]), sel);
+const POSTSHORT = { grbl: "GRBL", fluidnc: "FluidNC", fluidnc_m6: "FluidNC M6", linuxcnc: "LinuxCNC" };
+
+const SVG = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const OPICON = {
+  "facing.zigzag": '<path d="M3 5h18v4.5H3V14h18v4.5H3"/>',
+  "pocket.rect": '<rect x="3" y="5" width="18" height="14" rx="1.5"/><rect x="8" y="9.5" width="8" height="5" rx="1"/>',
+  "pocket.circle": '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/>',
+  "drill.points": '<circle cx="5.5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="18.5" cy="12" r="2.2"/>',
+  "profile.rect": '<rect x="3" y="5" width="18" height="14" rx="1.5" stroke-dasharray="4 2.5"/>',
+  "slot.line": '<rect x="2.5" y="9" width="19" height="6" rx="3"/>',
+  "drill.boltcircle": '<circle cx="12" cy="12" r="8" stroke-dasharray="2 3" opacity=".5"/><circle cx="12" cy="4" r="1.8"/><circle cx="19" cy="16" r="1.8"/><circle cx="5" cy="16" r="1.8"/>',
+  "drill.grill": '<circle cx="12" cy="12" r="9.5" opacity=".5"/><circle cx="8" cy="9" r="1.2"/><circle cx="12" cy="9" r="1.2"/><circle cx="16" cy="9" r="1.2"/><circle cx="10" cy="12.5" r="1.2"/><circle cx="14" cy="12.5" r="1.2"/><circle cx="8" cy="16" r="1.2"/><circle cx="12" cy="16" r="1.2"/><circle cx="16" cy="16" r="1.2"/>',
+  "pocket.counterbore": '<path d="M3 5h5v6h3v9M21 5h-5v6h-3v9"/>',
+  "path.arc": '<path d="M4 18A9 9 0 0 1 20 10"/>',
+  "engrave.bezel": '<circle cx="12" cy="12" r="6"/><path d="M12 2v3M22 12h-3M12 22v-3M2 12h3M19 5l-1.5 1.5M5 19l1.5-1.5M19 19l-1.5-1.5M5 5l1.5 1.5"/>',
+  "engrave.ruler": '<path d="M3 16h18M4 16V8M8 16v-4M12 16V9M16 16v-4M20 16V8"/>',
+  "surface.dome": '<path d="M3 18h18M5 18a7 7 0 0 1 14 0"/><path d="M8.5 18a3.5 4 0 0 1 7 0" opacity=".5"/>',
+  "test.grid": '<path d="M4 4h16v16H4zM4 9.3h16M4 14.7h16M9.3 4v16M14.7 4v16"/>',
+};
+const opIcon = id => SVG(OPICON[id] || '<path d="M12 5v14M5 12h14"/>');
+const IC = {
+  up: '<path d="M6 15l6-6 6 6"/>', down: '<path d="M6 9l6 6 6-6"/>',
+  dup: '<rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/>',
+  reset: '<path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v5h5"/>', del: '<path d="M6 6l12 12M18 6L6 18"/>',
+  eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/>',
+  eyeoff: '<path d="M3 3l18 18M10.6 5.6A10 10 0 0 1 12 5.5c6.4 0 10 6.5 10 6.5a17 17 0 0 1-3 3.7M6.4 6.5A17 17 0 0 0 2 12s3.6 6.5 10 6.5a9.6 9.6 0 0 0 4.3-1"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+};
+const ib = (act, i, icon, tip, extra = "") => `<button class="ib ${extra}" data-act="${act}" data-i="${i}" title="${tip}" aria-label="${tip}">${SVG(IC[icon])}</button>`;
+let section = "ops";
+
+function renderJob() {
+  const last = job.steps.length - 1;
+  const steps = job.steps.map((s, i) => {
+    const op = OPMAP[s.op];
+    const isOpen = open.has(s.id);
+    if (!op) return `<div class="step"><div class="step-h"><span class="n">${i + 1}</span><span class="name" style="color:var(--stop)">Unknown ${esc(s.op)}</span>${ib("del", i, "del", "Delete step", "del")}</div></div>`;
+    const fields = Object.entries(op.params).map(([k, spec]) => field(spec, k, s.params[k], `steps.${i}.params.${k}`)).join("");
+    return `<div class="step ${isOpen ? "open" : ""} ${s.enabled ? "" : "off"}" data-id="${s.id}">
+      <div class="step-h" data-act="toggle" data-i="${i}" title="${esc(op.description || "")}">
+        <span class="n">${i + 1}</span><span class="si">${opIcon(s.op)}</span><span class="name">${esc(op.name)}</span>
+        ${toolSeg(i, s.tool)}
+        <span class="acts">
+          ${ib("en", i, s.enabled ? "eye" : "eyeoff", s.enabled ? "Skip this step" : "Include this step", s.enabled ? "" : "on")}
+          ${ib("up", i, "up", "Move up")}${ib("down", i, "down", "Move down")}
+          ${ib("dup", i, "dup", "Duplicate")}${ib("reset", i, "reset", "Reset to defaults")}
+          ${ib("del", i, "del", "Delete", "del")}
+        </span>
+      </div>
+      <div class="step-b"><div class="grid">${fields}</div></div></div>`;
+  }).join("").replace(/data-act="up" data-i="0"/, '$& disabled').replace(new RegExp(`data-act="down" data-i="${last}"`), '$& disabled');
+
+  const tools = Object.keys(job.tools).sort((a, b) => a - b).map(n => {
+    const t = job.tools[n];
+    return `<div class="tool"><span class="tn">T${n}</span>
+      <input data-path="tools.${n}.name" data-type="text" value="${esc(t.name)}" aria-label="T${n} name">
+      <input type="number" step="any" min="0.01" inputmode="decimal" data-path="tools.${n}.diameter" data-type="number" value="${t.diameter}" aria-label="T${n} diameter" title="Diameter">
+      <input type="number" step="100" min="0" inputmode="numeric" data-path="tools.${n}.rpm" data-type="number" value="${t.rpm}" aria-label="T${n} rpm" title="Spindle rpm">
+      <button class="ib ${t.center_cut !== false ? "on" : ""}" data-act="pick" data-path="tools.${n}.center_cut" data-type="bool" data-v="${t.center_cut === false}" title="${t.center_cut !== false ? "Center-cutting: can plunge straight down. Click if it can't." : "Not center-cutting: operations on auto will ramp or helix in. Click if it can plunge."}" aria-label="T${n} can plunge">${SVG('<path d="M12 3v14M7 12l5 5 5-5M5 21h14"/>')}</button>
+      <button class="ib del" data-act="deltool" data-n="${n}" title="Delete T${n}" aria-label="Delete T${n}">${SVG(IC.del)}</button></div>`;
+  }).join("");
+
+  const tabs = [["setup", "Setup", IC.gear], ["tools", `Tools ${Object.keys(job.tools).length}`, '<path d="M9 3h6v4l-1 1v9l-2 4-2-4V8L9 7z"/>'], ["ops", `Operations ${job.steps.length}`, '<path d="M4 6h16M4 12h16M4 18h10"/>']];
+  const body = {
+    setup: `
+      <div class="f wide">Machine${seg("post", "text", POSTS.map(p => [p.name, POSTSHORT[p.name] || p.label]), job.post)}</div>
+      <div class="f wide">Units${seg("units", "text", [["mm", "Millimeters"], ["in", "Inches"]], job.units === "in" ? "in" : "mm")}</div>
+      <div class="f wide" title="Default for every operation set to auto. Climb: better finish, needs a rigid machine with no backlash. Conventional: safer on belt-driven or loose machines.">Cut direction${seg("direction", "text", [["climb", "Climb"], ["conventional", "Conventional"]], job.direction || "climb")}</div>
+      <label class="f wide">Job name<input data-path="name" data-type="text" value="${esc(job.name || "")}"></label>
+      <div class="grid" style="margin-top:6px">
+        ${field({ type: "length", label: "Safe Z" }, "", job.safe_z, "safe_z")}
+        ${field({ type: "length", label: "Clearance", help: "above stock top" }, "", job.clearance, "clearance")}
+        ${field({ type: "feed", label: "Rapid", help: "for time estimates" }, "", job.rapid_rate, "rapid_rate")}
+      </div>`,
+    tools: `
+      <div class="tool-head"><span></span><span>Name</span><span>Ø ${UNIT("length")}</span><span>rpm</span><span title="Center-cutting (can plunge)">Plunge</span><span></span></div>
+      <div class="tools">${tools}</div>
+      <button class="ib wide-btn" data-act="addtool">${SVG(IC.plus)}Add tool</button>`,
+    ops: `
+      <div class="opbar">${OPS.map(o => `<button class="ib" data-act="add" data-op="${o.id}" title="${esc(o.description || o.name)}">${opIcon(o.id)}${esc(o.name)}</button>`).join("")}</div>
+      <div class="steps">${steps || `<div class="empty">Tap an operation above.</div>`}</div>`,
+  };
+  $("#pane-job").innerHTML = `
+    <div class="menu">${tabs.map(([k, lab, ic]) => `<button class="ib ${section === k ? "on" : ""}" data-act="sec" data-v="${k}">${SVG(ic)}${lab}</button>`).join("")}</div>
+    ${body[section]}`;
+}
+
+function setPath(path, raw, type, el) {
+  const keys = path.split(".");
+  let o = job;
+  for (let i = 0; i < keys.length - 1; i++) o = o[keys[i]] ??= {};
+  let v = raw;
+  if (type === "bool") v = el.checked;
+  else if (type === "int") v = raw === "" ? "" : parseInt(raw, 10);
+  else if (type !== "text" && type !== "choice" && type !== "points") v = raw === "" ? "" : parseFloat(raw);
+  o[keys.at(-1)] = v;
+}
+
+$("#pane-job").addEventListener("input", e => {
+  const el = e.target;
+  if (!el.dataset.path) return;
+  setPath(el.dataset.path, el.value, el.dataset.type, el);
+  if (el.dataset.path.endsWith(".enabled")) el.closest(".step").classList.toggle("off", !el.checked);
+  schedule();
+});
+function onAct(e) {
+  const t = e.target.closest("[data-act]");
+  if (!t || t.disabled || e.target.matches("select,input,textarea")) return;
+  const i = +t.dataset.i, a = t.dataset.act, S = job.steps;
+  if (a === "toggle") { const id = S[i].id; open.has(id) ? open.delete(id) : open.add(id); t.parentElement.classList.toggle("open"); return; }
+  if (a === "sec") { section = t.dataset.v; renderJob(); return; }
+  if (a === "pick") {
+    const v = t.dataset.type === "bool" ? t.dataset.v === "true" : t.dataset.v;
+    setPath(t.dataset.path, v, t.dataset.type === "bool" ? "text" : t.dataset.type, t);
+  }
+  if (a === "en") S[i].enabled = !S[i].enabled;
+  if (a === "add") {
+    const ns = { id: uid(), op: t.dataset.op, tool: +Object.keys(job.tools)[0] || 1, enabled: true, params: {} };
+    S.push(ns); open.clear(); open.add(ns.id);
+  }
+  if (a === "del" && !confirm(`Delete step ${i + 1}?`)) return;
+  if (a === "del") S.splice(i, 1);
+  if (a === "up") [S[i - 1], S[i]] = [S[i], S[i - 1]];
+  if (a === "down") [S[i + 1], S[i]] = [S[i], S[i + 1]];
+  if (a === "dup") { const c = structuredClone(S[i]); c.id = uid(); S.splice(i + 1, 0, c); open.add(c.id); }
+  if (a === "reset") S[i].params = {};
+  if (a === "addtool") { const n = Math.max(0, ...Object.keys(job.tools).map(Number)) + 1; job.tools[n] = { name: `Tool ${n}`, diameter: 3.175, rpm: 18000 }; }
+  if (a === "deltool") {
+    const n = t.dataset.n;
+    if (job.steps.some(s => +s.tool === +n)) { alert(`T${n} is used by an operation. Change those steps first.`); return; }
+    delete job.tools[n];
+  }
+  if (a === "export") return exportJob();
+  if (a === "import") return $("#importer").click();
+  if (a === "new") {
+    if (!confirm("Start a new job? The current job is replaced.")) return;
+    job = normalize(blankJob(job.post || "grbl"));
+    open.clear();
+  }
+  renderJob(); schedule();
+}
+// clicking into a field highlights its contents so typing replaces them;
+// a second click places the cursor for a partial edit
+let justFocused = null;
+$("#pane-job").addEventListener("focusin", e => {
+  const el = e.target;
+  if (!el.matches("input:not([type=checkbox]),textarea") || !el.dataset.path) return;
+  el.dataset.prev = el.value; el.select(); justFocused = el;
+});
+$("#pane-job").addEventListener("mouseup", e => {
+  if (e.target === justFocused) { e.preventDefault(); justFocused = null; }  // keep the highlight after the focusing click
+});
+$("#pane-job").addEventListener("focusout", e => {
+  const el = e.target;
+  if (el.dataset.prev === undefined) return;
+  if (el.value === "") { el.value = el.dataset.prev; setPath(el.dataset.path, el.value, el.dataset.type, el); schedule(); }
+  delete el.dataset.prev;
+  if (justFocused === el) justFocused = null;
+});
+$("#pane-job").addEventListener("keydown", e => {
+  const el = e.target;
+  if (e.key === "Enter" && el.matches("input")) el.blur();
+  if (e.key === "Escape" && el.dataset.prev !== undefined) {
+    el.value = el.dataset.prev; setPath(el.dataset.path, el.value, el.dataset.type, el); schedule(); el.blur();
+  }
+});
+$("#pane-job").addEventListener("click", onAct);
+$("#proj").addEventListener("click", onAct);
+
+function download(name, text, type) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+const slug = () => (job.name || "job").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "job";
+function exportJob() { const { ...j } = job; download(slug() + ".json", JSON.stringify({ ...j, steps: j.steps.map(({ id, ...s }) => s) }, null, 2), "application/json"); }
+$("#importer").addEventListener("change", async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { job = normalize(JSON.parse(await f.text())); open.clear(); renderJob(); schedule(); }
+  catch (err) { alert("That file isn't a valid job: " + err.message); }
+  e.target.value = "";
+});
+
+/* ---------- Output ---------- */
+function fmtTime(s) { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), r = s % 60; return h ? `${h}h ${m}m` : m ? `${m}m ${r}s` : `${r}s`; }
+function rng(b, i) { return b ? `${+b.min[i].toFixed(2)} to ${+b.max[i].toFixed(2)}` : "–"; }
+
+function renderOutput() {
+  const m = $("#msgs"), st = $("#stats"), g = $("#gcode");
+  if (!result.ok) {
+    const empty = !job.steps.some(s => s.enabled);
+    m.innerHTML = empty ? `<div style="color:var(--muted)">Add an operation to start.</div>` : `<div class="err">${esc(result.error)}</div>`;
+    if (empty) { st.innerHTML = ""; g.innerHTML = ""; draw(); }
+    $("#cv").style.opacity = .35;
+    return;
+  }
+  $("#cv").style.opacity = 1;
+  m.innerHTML = result.warnings.map(w => `<div class="warn">${esc(w)}</div>`).join("");
+  const b = result.cut_bounds || result.bounds;
+  st.innerHTML = [["Lines", result.lines], ["Cycle time", "~" + fmtTime(result.time_s)], ["X cut", rng(b, 0)], ["Y cut", rng(b, 1)], ["Z cut", rng(b, 2)]]
+    .map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${k}</span></div>`).join("");
+  const lines = result.gcode.split("\n");
+  const shown = lines.length > 6000 ? lines.slice(0, 6000).concat([`(… ${lines.length - 6000} more lines in the download)`]) : lines;
+  g.innerHTML = shown.map(l => l.startsWith("(") || l === "%" ? `<span class="c">${esc(l)}</span>` : l.startsWith("M0") ? `<span class="w">${esc(l)}</span>` : esc(l)).join("\n");
+  if (!view.userMoved) fit();
+  draw();
+}
+
+$("#dl").addEventListener("click", () => result?.ok && download(slug() + ".nc", result.gcode, "text/plain"));
+$("#copy").addEventListener("click", async () => {
+  if (!result?.ok) return;
+  const c = $("#copy");
+  try { await navigator.clipboard.writeText(result.gcode); c.title = "Copied"; }
+  catch (e) { const r = document.createRange(); r.selectNodeContents($("#gcode")); getSelection().removeAllRanges(); getSelection().addRange(r); c.title = "Selected"; }
+  c.classList.add("on");
+  setTimeout(() => { c.classList.remove("on"); c.title = "Copy G-code"; }, 1400);
+});
+
+/* ---------- Preview canvas ---------- */
+const cv = $("#cv"), ctx = cv.getContext("2d");
+const view = { mode: "top", s: 1, ox: 0, oy: 0, userMoved: false };
+const proj = p => view.mode === "top" ? [p[0], p[1]] : [p[0], p[2]];
+
+function size() {
+  const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1;
+  cv.width = Math.max(1, r.width * d); cv.height = Math.max(1, r.height * d);
+  ctx.setTransform(d, 0, 0, d, 0, 0);
+  return r;
+}
+function fit() {
+  if (!result?.ok || !result.bounds) return;
+  const r = cv.getBoundingClientRect(); if (!r.width) return;
+  const b = result.bounds, a = view.mode === "top" ? [0, 1] : [0, 2];
+  const w = Math.max(1e-3, b.max[a[0]] - b.min[a[0]]), h = Math.max(1e-3, b.max[a[1]] - b.min[a[1]]);
+  view.s = Math.min((r.width - 40) / w, (r.height - 40) / h);
+  view.ox = r.width / 2 - (b.min[a[0]] + w / 2) * view.s;
+  view.oy = r.height / 2 + (b.min[a[1]] + h / 2) * view.s;
+  view.userMoved = false;
+}
+const X = v => view.ox + v * view.s, Y = v => view.oy - v * view.s;
+
+function niceStep(px) { const raw = 60 / view.s, p = 10 ** Math.floor(Math.log10(raw)), n = raw / p; return (n < 2 ? 2 : n < 5 ? 5 : 10) * p; }
+
+function draw() {
+  const r = size();
+  ctx.clearRect(0, 0, r.width, r.height);
+  if (!result?.ok) return;
+  // grid
+  const st = niceStep();
+  ctx.lineWidth = 1; ctx.strokeStyle = "rgba(214,170,74,.06)"; ctx.beginPath();
+  for (let gx = Math.floor(-view.ox / view.s / st) * st; X(gx) < r.width; gx += st) { ctx.moveTo(X(gx) + .5, 0); ctx.lineTo(X(gx) + .5, r.height); }
+  for (let gy = Math.floor((view.oy - r.height) / view.s / st) * st; Y(gy) > 0; gy += st) { ctx.moveTo(0, Y(gy) + .5); ctx.lineTo(r.width, Y(gy) + .5); }
+  ctx.stroke();
+  // axes at origin
+  ctx.strokeStyle = "rgba(214,170,74,.35)"; ctx.beginPath();
+  ctx.moveTo(X(0), Y(0)); ctx.lineTo(X(0) + 28, Y(0)); ctx.moveTo(X(0), Y(0)); ctx.lineTo(X(0), Y(0) - 28); ctx.stroke();
+  ctx.fillStyle = "rgba(214,170,74,.6)"; ctx.font = "11px JetBrains Mono, monospace";
+  ctx.fillText("X", X(0) + 31, Y(0) + 4); ctx.fillText(view.mode === "top" ? "Y" : "Z", X(0) - 3, Y(0) - 32);
+  ctx.fillText(`grid ${+st.toPrecision(3)} ${job.units}`, 10, r.height - 10);
+
+  const zmin = result.bounds.min[2], zr = Math.max(1e-6, 0 - zmin);
+  // rapids
+  ctx.setLineDash([3, 4]); ctx.strokeStyle = "rgba(214,170,74,.28)"; ctx.lineWidth = 1;
+  for (const sg of result.segments) if (sg.k === "r") { ctx.beginPath(); sg.p.forEach((p, i) => { const [a, b] = proj(p); i ? ctx.lineTo(X(a), Y(b)) : ctx.moveTo(X(a), Y(b)); }); ctx.stroke(); }
+  ctx.setLineDash([]);
+  // feeds: deeper = brighter
+  ctx.lineWidth = 1.2; ctx.lineJoin = "round";
+  for (const sg of result.segments) if (sg.k === "f") {
+    for (let i = 1; i < sg.p.length; i++) {
+      const p0 = sg.p[i - 1], p1 = sg.p[i], d = Math.min(1, Math.max(0, -Math.min(p0[2], p1[2]) / zr));
+      ctx.strokeStyle = `rgba(${Math.round(156 + 90 * d)},${Math.round(114 + 110 * d)},${Math.round(36 + 102 * d)},${.45 + .55 * d})`;
+      const [a0, b0] = proj(p0), [a1, b1] = proj(p1);
+      if (Math.abs(a1 - a0) * view.s < .5 && Math.abs(b1 - b0) * view.s < .5) {
+        if (view.mode === "top" && p0[2] >= -1e-6 && p1[2] < -1e-6) { ctx.beginPath(); ctx.arc(X(a1), Y(b1), 3, 0, 7); ctx.stroke(); }  // plunge from stock top: drill hole
+        continue;
+      }
+      ctx.beginPath(); ctx.moveTo(X(a0), Y(b0)); ctx.lineTo(X(a1), Y(b1)); ctx.stroke();
+    }
+  }
+}
+
+// pan / zoom: mouse wheel, drag, pinch
+const ptrs = new Map(); let pinch0 = null;
+cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.offsetX, e.offsetY]); if (ptrs.size === 2) pinch0 = null; });
+cv.addEventListener("pointermove", e => {
+  if (!ptrs.has(e.pointerId)) return;
+  const prev = ptrs.get(e.pointerId); ptrs.set(e.pointerId, [e.offsetX, e.offsetY]);
+  if (ptrs.size === 1) { view.ox += e.offsetX - prev[0]; view.oy += e.offsetY - prev[1]; }
+  else if (ptrs.size === 2) {
+    const [a, b] = [...ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    if (pinch0) zoomAt(c[0], c[1], d / pinch0);
+    pinch0 = d;
+  }
+  view.userMoved = true; draw();
+});
+const up = e => { ptrs.delete(e.pointerId); pinch0 = null; };
+cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
+cv.addEventListener("wheel", e => { e.preventDefault(); zoomAt(e.offsetX, e.offsetY, Math.exp(-e.deltaY * .0015)); view.userMoved = true; draw(); }, { passive: false });
+cv.addEventListener("dblclick", () => { fit(); draw(); });
+function zoomAt(x, y, k) { view.ox = x - (x - view.ox) * k; view.oy = y - (y - view.oy) * k; view.s *= k; }
+$("#fit").addEventListener("click", () => { fit(); draw(); });
+const zoomBtn = k => { const r = cv.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, k); view.userMoved = true; draw(); };
+$("#zin").addEventListener("click", () => zoomBtn(1.4));
+$("#zout").addEventListener("click", () => zoomBtn(1 / 1.4));
+$("#viewmode").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  view.mode = b.dataset.v;
+  $("#viewmode").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b));
+  fit(); draw();
+});
+new ResizeObserver(() => { if (!view.userMoved) fit(); draw(); }).observe($(".canvas-wrap"));
+
+/* ---------- Tabs (narrow layouts) ---------- */
+$(".nav").addEventListener("click", e => {
+  const b = e.target.closest("button[data-tab]"); if (!b) return;
+  document.querySelectorAll(".nav button").forEach(x => x.setAttribute("aria-selected", x === b));
+  document.querySelectorAll(".pane").forEach(p => p.classList.toggle("active", p.dataset.tab === b.dataset.tab));
+  if (b.dataset.tab === "view") requestAnimationFrame(() => { if (!view.userMoved) fit(); draw(); });
+});
+
+boot();
+</script>
+</body>
+</html>

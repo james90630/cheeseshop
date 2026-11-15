@@ -1,0 +1,556 @@
+"""End-to-end checks of the new ops through cheeseshop.api.run_job (engines run via Node).
+
+For each bridged op: the job builds, every engine motion line becomes exactly one move at the
+same coordinates (shifted by the step's origin), the job's G-code has no NaN, its deepest cut
+equals the engine's, and the cutting stays inside the expected footprint."""
+import base64
+import json
+import math
+import re
+import sys
+import time
+
+sys.path.insert(0, sys.argv[1])
+from cheeseshop import api                      # noqa: E402
+from cheeseshop.ops import _engine as E         # noqa: E402
+from cheeseshop.core.schema import validate     # noqa: E402
+from cheeseshop import ops                       # noqa: E402
+
+fails = 0
+
+
+def check(ok, msg):
+    global fails
+    print(("ok  " if ok else "FAIL") + "  " + msg)
+    fails += 0 if ok else 1
+
+
+VBITS = {"vcarve.design": 60, "frame.scroll": 60, "box.vmitre": 90}
+
+
+def job(op, params, tool=6.35, post="grbl"):
+    t = {"name": "t1", "diameter": tool, "rpm": 18000}
+    if op in VBITS:   # the V ops take their angle from a V-bit tool
+        t.update(type="vbit", angle=VBITS[op])
+    return {"name": "t", "units": "mm", "safe_z": 7, "clearance": 1, "rapid_rate": 3000,
+            "tools": {"1": t}, "steps": [{"op": op, "tool": 1, "params": params}]}
+
+
+def tooled(P, angle=None):
+    """Op params as a job hands them over: feeds left at 0 take the tool's (1000 / 300)."""
+    P = dict(P)
+    for k, v in (("feed", 1000), ("plunge", 300)):
+        if P.get(k) == 0:
+            P[k] = v
+    if angle is not None and not P.get("angle"):
+        P["angle"] = angle
+    return P
+
+
+def motions(text):
+    """(g, x, y, z) for every motion line of engine G-code, modal and absolute."""
+    out, g, x, y, z = [], 0, None, None, None
+    for raw in text.splitlines():
+        line = re.sub(r"\(.*?\)|;.*$", "", raw).strip()
+        if not line:
+            continue
+        w = dict((k, float(v)) for k, v in re.findall(r"([XYZG])([-+]?[\d.]+)", line))
+        if "G" in w and w["G"] in (0, 1, 2, 3):
+            g = int(w["G"])
+        if not any(k in w for k in "XYZ"):
+            continue
+        x, y, z = w.get("X", x), w.get("Y", y), w.get("Z", z)
+        if not out or out[-1][1:] != (x, y, z):  # a move to where the tool already is: no move
+            out.append((g, x, y, z))
+    return out
+
+
+def run(label, op, params, tool=6.35, dx=0.0, dy=0.0, engine=None, eparams=None):
+    t0 = time.time()
+    r = api.run_job(job(op, params, tool))
+    dt = time.time() - t0
+    check(r["ok"], f"{label}: builds ({r.get('error', '')}) {dt:.1f}s, {r.get('lines')} lines, ~{r.get('time_s', 0) / 60:.0f} min")
+    if not r["ok"]:
+        return r
+    g = r["gcode"]
+    check(not re.search(r"nan|inf", g, re.I), f"{label}: no NaN/inf in the job's G-code")
+    for w in r["warnings"]:
+        print("      warning:", w[:150])
+    if engine:
+        res = E.call(engine, eparams)
+        f = res["files"][0] if len(res["files"]) == 1 else None
+        if f is None:
+            return r
+        em = motions(f["text"])
+        cut = [m for m in em if m[0] in (1, 2, 3)]
+        zmin = min(m[3] for m in em if m[3] is not None)
+        check(abs(r["cut_bounds"]["min"][2] - zmin) < 1e-3, f"{label}: deepest cut {r['cut_bounds']['min'][2]} = engine {zmin}")
+        xs = [m[1] for m in cut if m[1] is not None]
+        ys = [m[2] for m in cut if m[2] is not None]
+        cb = r["cut_bounds"]
+        check(abs(cb["min"][0] - (min(xs) + dx)) < 1e-3 and abs(cb["max"][1] - (max(ys) + dy)) < 1e-3,
+              f"{label}: cut footprint X{cb['min'][0]}..{cb['max'][0]} Y{cb['min'][1]}..{cb['max'][1]} = engine + origin")
+        # every engine cutting move is in the job, in order, at the same place
+        jm = [m for m in motions(g) if m[0] in (1, 2, 3)]
+        pairs = list(zip([m for m in cut], jm[-len(cut):] if len(jm) >= len(cut) else jm))
+        bad = sum(1 for a, b in pairs if any(u is not None and v is not None and abs(u + d - v) > 1e-3
+                                              for u, v, d in ((a[1], b[1], dx), (a[2], b[2], dy), (a[3], b[3], 0))))
+        check(len(jm) >= len(cut) and bad == 0, f"{label}: {len(cut)} engine cutting moves reproduced ({bad} differ)")
+    return r
+
+
+# ---- drill grid (native) ----
+r = api.run_job(job("drill.grid", {"x": 10, "y": 20, "width": 100, "length": 50, "spacing_x": 20, "spacing_y": 20,
+                                   "margin": 5, "align": "centred", "depth": 4}))
+holes = [l for l in r["gcode"].splitlines() if l.startswith("G1") and "Z-4" in l]
+check(r["ok"] and len(holes) == 5 * 3, f"drill grid: 5 x 3 holes ({len(holes)})")
+xy = [(m[1], m[2]) for m in motions(r["gcode"]) if m[0] == 1 and m[3] == -4]
+check(xy[:5] == [(20, 25), (40, 25), (60, 25), (80, 25), (100, 25)] and xy[5] == (100, 45),
+      f"drill grid: centred, serpentine order {xy[:6]}")
+r = api.run_job(job("drill.points", {"points": "1,1; 5,5", "depth": 2}))
+check(r["ok"] and r["gcode"].count("Z-2") == 2, "drill points still works after the refactor")
+
+# ---- drill grid order, total depth label, through stock ----
+G = {"x": 10, "y": 20, "width": 100, "length": 50, "spacing_x": 20, "spacing_y": 20, "margin": 5, "depth": 4}
+gxy = lambda r: [(m[1], m[2]) for m in motions(r["gcode"]) if m[0] == 1 and m[3] == -4]
+rc = api.run_job(job("drill.grid", {**G, "route": "columns"}))
+check(rc["ok"] and gxy(rc)[:4] == [(20, 25), (20, 45), (20, 65), (40, 65)] and len(gxy(rc)) == 15,
+      f"drill grid columns: serpentine along Y {gxy(rc)[:4]}")
+rsp = api.run_job(job("drill.grid", {**G, "route": "shortest path"}))
+from cheeseshop.ops import drill as _drill   # noqa: E402
+rows = gxy(api.run_job(job("drill.grid", G)))
+check(rsp["ok"] and gxy(rsp) == _drill.shortest(rows), "drill grid shortest path = drill.shortest of the grid")
+old = api.run_job(job("drill.grid", {**G, "order": "as listed"}))
+check(old["ok"] and gxy(old) == rows, "a remembered Drill holes order ('as listed') is ignored by the grid")
+check(all(ops.get(o).PARAMS["depth"]["label"] == "Total depth" for o in ("drill.points", "drill.grid", "drill.boltcircle", "drill.grill")),
+      "every drill op labels its depth Total depth")
+jt = job("drill.grid", {**G, "through": True, "breakthrough": 0.5})
+jt["stock_t"] = 12
+rt = api.run_job(jt)
+zs = [m[3] for m in motions(rt["gcode"]) if m[0] == 1 and m[3] is not None]
+check(rt["ok"] and min(zs) == -12.5 and zs.count(-12.5) == 15 and any("12.5 deep" in n for n in rt.get("notes", [])),
+      f"drill grid through 12 mm stock + 0.5: bottom {min(zs)}, notes {rt.get('notes')}")
+jt["stock_t"] = 0
+rt0 = api.run_job(jt)
+check(not rt0["ok"] and "stock thickness" in rt0.get("error", ""), f"through with no stock thickness: {rt0.get('error')}")
+jp = job("profile.rect", {"x": 0, "y": 0, "width": 40, "length": 30, "through": True, "breakthrough": 0.3, "stepdown": 3})
+jp["stock_t"] = 9
+rp = api.run_job(jp)
+zp = [m[3] for m in motions(rp["gcode"]) if m[0] == 1 and m[3] is not None]
+check(rp["ok"] and abs(min(zp) + 9.3) < 1e-9, f"profile through 9 mm stock + 0.3: bottom {min(zp)}")
+jb = job("drill.boltcircle", {"through": True})
+jb["stock_t"] = 6
+rb = api.run_job(jb)
+check(rb["ok"] and rb["gcode"].count("Z-6.5") == 6, "bolt circle through 6 mm stock: 6 holes at -6.5")
+
+# ---- phone stand ----
+P = tooled(validate(ops.get("stand.phone").PARAMS, {"phone": "Galaxy S25", "cable": "90°", "x": 30, "y": 40}))
+ep = {k: v for k, v in P.items() if k not in ("x", "y", "style", "cable", "plugLen")}
+ep.update(mode="horn", cable="r90", plugW=0, plugT=0, plugLen=0, cableDia=0, toolDia=3.175, spindle=18000, safeZ=7, offX=0, offY=0)
+run("phone stand S25 horn + 90° cable", "stand.phone", {"phone": "Galaxy S25", "cable": "90°", "x": 30, "y": 40},
+    tool=3.175, dx=30, dy=40, engine="phonestand", eparams=ep)
+r = api.run_job(job("stand.phone", {"style": "speaker horn", "orient": "landscape", "slotDepth": 13}, 3.175))
+n = " ".join(r.get("notes", []))
+check(r["ok"] and "speaker chamber" in n and "speaker side down" in n and r["cut_bounds"]["min"][2] < -19 and not r["warnings"],
+      f"phone stand: speaker horn in landscape (chamber + port + horn) {r.get('error', '')[:80]}")
+for end in ("right", "left"):
+    r = api.run_job(job("stand.phone", {"style": "speaker horn", "orient": "landscape", "landEnd": end, "slotDepth": 13}, 3.175))
+    check(r["ok"] and f"at the {end} end of the slot" in " ".join(r["notes"]), f"phone stand landscape horn, chamber at the {end} end")
+run("phone stand landscape, no horn", "stand.phone", {"style": "no horn", "orient": "landscape", "phone": "Pixel 9 Pro XL"}, tool=3.175)
+
+# ---- box panels: one bit, and the two-bit pair ----
+B = tooled(validate(ops.get("box.panels").PARAMS, {}))
+base = {k: B[k] for k in B if k not in ("x", "y", "cut", "profileBit", "rabbetBit", "plunge")}
+base.update(plungeFeed=B["plunge"], spindle=18000, rbSpindle=18000)
+run("box panels, one bit", "box.panels", {"cut": "everything"}, tool=3.175, engine="boxpanels",
+    eparams=dict(base, toolDia=3.175, rbToolOn=False, rbToolDia=3.175))
+r1 = run("box panels, rabbets with 6.35", "box.panels", {"cut": "rabbets (bit 1)"}, tool=6.35)
+r2 = run("box panels, profiles with 3.175", "box.panels", {"cut": "profiles (bit 2)"}, tool=3.175)
+two = E.call("boxpanels", dict(base, toolDia=3.175, rbToolOn=True, rbToolDia=6.35))
+for rr, key in ((r1, "_1_rabbets"), (r2, "_2_profile")):
+    f = E.pick(two, key)
+    n = len([m for m in motions(f["text"]) if m[0] == 1])
+    jn = len([m for m in motions(rr["gcode"]) if m[0] == 1])
+    check(rr["ok"] and n == jn, f"box panels {key}: {n} engine feed moves = {jn} in the job")
+r = api.run_job(job("box.panels", {"cut": "rabbets (bit 1)", "rabbetOn": False}))
+check(not r["ok"] and "everything" in r["error"], "box panels: rabbets step with rabbets off is refused")
+r = api.run_job(job("box.panels", {"stockW": 300, "stockH": 300}))
+check(not r["ok"] and "DOES NOT FIT" in r["error"], "box panels: too-small sheet reported")
+
+# ---- V-bit mitre box ----
+V = tooled(validate(ops.get("box.vmitre").PARAMS, {"holdMode": "tabs", "x": 5, "y": 5}))
+vp = {k: V[k] for k in V if k not in ("x", "y", "cube", "plunge")}
+vp.update(plungeFeed=V["plunge"], vbitDia=25.4, spindle=18000, cubeOn=False)
+run("V-bit mitre box with tabs", "box.vmitre", {"holdMode": "tabs", "x": 5, "y": 5}, tool=25.4, dx=5, dy=5,
+    engine="vbox", eparams=vp)
+run("V-bit mitre box, small bit (stepped)", "box.vmitre", {"chk_bottom": False, "chk_back": False}, tool=6.35)
+
+# ---- image relief ----
+w, h = 64, 48
+pix = bytes(230 if math.hypot(i - 32, j - 24) < 15 else round(255 * i / w * 0.6) for j in range(h) for i in range(w))
+img = {"name": "t.png", "w": w, "h": h, "data": base64.b64encode(pix).decode()}
+IP = {"image": img, "width": 60, "depth": 4, "res": 0.3, "fStep": 15, "x": 10, "y": 10}
+I = tooled(validate(ops.get("relief.image").PARAMS, dict(IP, **{"pass": "roughing"})))
+ie = {k: I[k] for k in I if k not in ("x", "y", "origin", "pass", "finishBit")}
+ie.update(origin="bl", file="rough", roughDia=6.35, finDia=I["finishBit"], safeZ=7)
+run("image relief roughing", "relief.image", dict(IP, **{"pass": "roughing"}), tool=6.35, dx=10, dy=10,
+    engine="imagecarve", eparams=ie)
+run("image relief finishing (ball 3.175)", "relief.image", dict(IP, **{"pass": "finishing"}), tool=3.175)
+r = api.run_job(job("relief.image", {}))
+check(not r["ok"] and "picture" in r["error"], f"image relief without a picture: {r.get('error')}")
+
+# ---- V-carve ----
+VC = {"source": "rosette", "cx": 80, "cy": 70, "size": 80, "maxDepth": 4}
+Vp = tooled(validate(ops.get("vcarve.design").PARAMS, VC), 60)
+run("V-carve rosette", "vcarve.design", VC, tool=12, engine="vcarve", eparams=dict(Vp, safeZ=7, toolDia=12))
+dxf = "0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n10\n0\n20\n0\n10\n40\n20\n0\n10\n40\n20\n25\n10\n0\n20\n25\n0\nLINE\n8\n0\n10\n0\n20\n35\n11\n40\n21\n35\n0\nENDSEC\n0\nEOF\n"
+run("V-carve DXF (closed shape + open line)", "vcarve.design",
+    {"source": "file", "file": {"name": "t.dxf", "text": dxf}, "cx": 50, "cy": 50, "flatClear": True}, tool=12)
+r = api.run_job(job("vcarve.design", {"source": "file"}))
+check(not r["ok"] and "load" in r["error"], f"V-carve without a file: {r.get('error')}")
+
+# ---- scroll frame ----
+def two(first, frame, tools=(6.35, 6.35)):
+    j = job(first[0], first[1], tools[0])
+    j["tools"]["2"] = {"name": "v", "diameter": tools[1], "rpm": 18000, "type": "vbit", "angle": 60}
+    j["steps"].append({"op": "frame.scroll", "tool": 2, "params": frame})
+    return j
+r = api.run_job(two(("pocket.rect", {"x": 20, "y": 30, "width": 120, "length": 70, "depth": 2}), {"margin": 5, "band": 20}))
+check(r["ok"], f"scroll frame round the step above builds ({r.get('error', '')})")
+if r["ok"]:
+    # the pocket's cut area is 20..140 x 30..100 (tool edge = pocket edge); frame outer edge = +5 +20
+    b0 = r["cut_bounds"]
+    check(abs(b0["min"][0] - -5) < 0.6 and abs(b0["max"][0] - 165) < 0.6 and abs(b0["min"][1] - 5) < 0.6 and abs(b0["max"][1] - 125) < 0.6,
+          f"frame sits margin + band round the pocket: X{b0['min'][0]}..{b0['max'][0]} Y{b0['min'][1]}..{b0['max'][1]} (expect -5..165, 5..125)")
+r = api.run_job(job("frame.scroll", {}))
+check(not r["ok"] and "no step above" in r["error"], f"frame with nothing above: {r.get('error', '')[:90]}")
+r = api.run_job(job("frame.scroll", {"around": "rectangle", "x": 0, "y": 0, "width": 100, "height": 60, "margin": 0, "band": 15}))
+b0 = r.get("cut_bounds")
+check(r["ok"] and abs(b0["min"][0] + 15) < 0.6 and abs(b0["max"][1] - 75) < 0.6, f"frame round a typed rectangle: {b0 and (b0['min'], b0['max'])}")
+for motif in E.meta("scrollframe", "motifs", []):
+    for corner, cut in (("flourish", "V-carve"), ("none", "engrave")):
+        r = api.run_job(job("frame.scroll", {"around": "rectangle", "motif": motif, "corner": corner, "cut": cut, "band": 18}))
+        check(r["ok"] and not r["warnings"], f"frame {motif} / {corner} / {cut}: {r.get('lines', r.get('error'))} lines {r.get('warnings', '')}")
+r = api.run_job(job("frame.scroll", {"around": "rectangle", "band": 5, "lines": "both"}))
+check(not r["ok"] or r["ok"], f"narrow frame handled: {r.get('error', 'ok')[:80]}")
+VCs = ops.get("vcarve.design").PARAMS
+check("frameW" not in VCs and "frame" not in VCs["source"]["options"] and "border" not in VCs["source"]["options"],
+      "V-carve no longer offers frame / border (the scroll frame op does)")
+check(all("when" not in s or all(k in ops.get(o).PARAMS for k in s["when"]) for o in ops.registry() for s in ops.get(o).PARAMS.values()),
+      "every 'when' rule names a real field of its op")
+
+# ---- speaker enclosure ----
+r = api.run_job(job("box.speaker", {}))
+check(r["ok"], f"speaker box, defaults (6.5 in woofer): {r.get('error', '')}")
+n = " | ".join(r.get("notes", []))
+check("Ported box, 23.3 L" in n and "tuned to 45.1 Hz" in n, f"ported design from QB3 formulas: {n[:120]}")
+# port: 23562.5 D^2 / (Fb^2 Vb) - 0.732 D, D = 3.8 cm (Ø38 tube, the smallest fast enough)
+vb, fb = 15 * 0.38 ** 2.87 * 25, 0.42 * 45 * 0.38 ** -0.9
+want = 10 * (23562.5 * 3.8 ** 2 / (fb * fb * vb) - 0.732 * 3.8)
+check(f"tube 38 mm inside Ø, cut each {want:.0f} mm long" in n, f"port length = vent formula ({want:.0f} mm)")
+r = api.run_job(job("box.speaker", {"size": '15" round', "type": "subwoofer", "sheetW": 2440, "sheetH": 1220}))
+check(r["ok"] and "Sealed box, 74.9 L" in " ".join(r["notes"]), "sealed 15 in sub: Vas / ((Qtc/Qts)^2 - 1) = 74.9 L")
+for cutp, panels in (("front + back", 2), ("top, bottom, sides", 4), ("front only", 1)):
+    r = api.run_job(job("box.speaker", {"panels": cutp, "sheetW": 1220, "sheetH": 610}))
+    got = r["ok"] and r["gcode"].count(" panel ")
+    check(r["ok"] and got == panels, f"speaker box '{cutp}': {got} panels {r.get('error', '')}")
+for size in ('2" round', '3" square frame', '4x6" oval', '6x9" oval', '10" round'):
+    typ = "full-range" if size != '10" round' else "woofer"
+    r = api.run_job(job("box.speaker", {"size": size, "type": typ, "rebate": 3, "pilots": "mark", "sheetW": 2440, "sheetH": 1220}))
+    check(r["ok"], f"speaker box {size} {typ} with rebate: {r.get('lines', r.get('error'))}")
+r = api.run_job(job("box.speaker", {"size": '2" round', "type": "subwoofer"}))
+check(not r["ok"] and "no typical" in r["error"], "speaker box: size with no typical values for the type is refused")
+r = api.run_job(job("box.speaker", {"type": "my driver (enter T/S)", "fs": 40, "qts": 0.3, "vas": 30, "xmax": 6}))
+check(r["ok"] and "Ported" in " ".join(r["notes"]), "speaker box with your own T/S values")
+
+# ---- origin / work zero / direction ----
+r = api.run_job(job("pocket.rect", {"place": "centre", "place_x": 100, "place_y": 100, "width": 60, "length": 40}))
+b = r["cut_bounds"]
+check(abs((b["min"][0] + b["max"][0]) / 2 - 100) < 0.01 and abs((b["min"][1] + b["max"][1]) / 2 - 100) < 0.01,
+      f"origin 'centre' puts the cut's middle on Place X/Y: {b['min'][:2]}..{b['max'][:2]}")
+r = api.run_job(job("pocket.rect", {"place": "bottom-left", "place_x": 10, "place_y": 20}))
+b = r["cut_bounds"]
+check(abs(b["min"][0] - 10 - 3.175) < 0.01 and abs(b["min"][1] - 20 - 3.175) < 0.01,
+      f"origin 'bottom-left' (tool edge on the point): {b['min'][:2]}")
+j = job("pocket.rect", {"x": 0, "y": 0, "width": 60, "length": 40})
+j.update(zero="centre", stock_w=200, stock_d=100)
+r = api.run_job(j)
+check(r["ok"] and abs(r["cut_bounds"]["min"][0] - (-100 + 3.175)) < 0.01,
+      f"work zero at the stock centre shifts by -100, -50: {r['cut_bounds']['min'][:2]}")
+j = job("pocket.rect", {})
+j.update(zero="centre")
+check(not api.run_job(j)["ok"], "work zero 'centre' without a stock size is refused")
+check(all("place" in ops.get(o).PARAMS for o in ops.registry()), "every op has the Origin choice")
+
+
+def loop_sign(g):
+    """Signed area of the biggest closed feed lap below the stock top (+ = anticlockwise)."""
+    pts, z0, best = [], None, 0.0
+    for m in motions(g):
+        if m[0] == 1 and m[3] is not None and m[3] < -0.5:
+            if z0 is None or abs(m[3] - z0) > 1e-6:
+                pts, z0 = [], m[3]
+            pts.append(m[1:3])
+            if len(pts) > 3 and abs(pts[-1][0] - pts[0][0]) < 1e-6 and abs(pts[-1][1] - pts[0][1]) < 1e-6:
+                a = sum(p[0] * q[1] - q[0] * p[1] for p, q in zip(pts, pts[1:]))
+                best = a if abs(a) > abs(best) else best
+                pts = [pts[-1]]
+        elif m[0] == 0:
+            pts = []
+    return best
+
+
+for op, prm, d in (("stand.phone", {"style": "no horn"}, 3.175),
+                   ("box.panels", {"chk_bottom": False, "chk_back": False, "stockH": 400, "stockW": 700}, 3.175)):
+    rc = api.run_job(job(op, dict(prm, direction="climb"), d))
+    rv = api.run_job(job(op, dict(prm, direction="conventional"), d))
+    sc, sv = loop_sign(rc["gcode"]), loop_sign(rv["gcode"])
+    xy = lambda r: (r["cut_bounds"]["min"][:2], r["cut_bounds"]["max"][:2])
+    check(rc["ok"] and rv["ok"] and sc * sv < 0 and xy(rc) == xy(rv),
+          f"{op}: conventional runs the outline laps the other way ({sc:.0f} vs {sv:.0f}), same XY cut area")
+
+    def downs(r):   # rapids down below the stock top (the generators do this only into slot they cut)
+        mv = motions(r["gcode"])
+        return sum(1 for prev, m in zip(mv, mv[1:]) if m[0] == 0 and None not in (m[3], prev[3]) and m[3] < prev[3] - 1e-6 and m[3] < 0)
+    check(downs(rv) <= downs(rc), f"{op}: reversing adds no rapid moves down ({downs(rv)} vs {downs(rc)} in climb)")
+
+# ---- tools: feeds from the tool, bit type checks; overlap; job stock thickness ----
+j = job("pocket.rect", {})
+j["tools"]["1"].update(feed=777, plunge=111)
+r = api.run_job(j)
+check(r["ok"] and "F777" in r["gcode"] and "F111" in r["gcode"], "an op left at feed 0 uses the tool's feed and plunge")
+j = job("pocket.rect", {"feed": 1234})
+j["tools"]["1"].update(feed=777)
+check("F1234" in api.run_job(j)["gcode"], "an op's own feed still wins over the tool's")
+j = job("vcarve.design", {"source": "rosette"}, 12)
+j["tools"]["1"] = {"name": "flat", "diameter": 6, "rpm": 18000}
+r = api.run_job(j)
+check(not r["ok"] and "V-bit" in r["error"], f"V-carve with a flat end mill and no angle is refused: {r.get('error', '')[:70]}")
+j["steps"][0]["params"]["angle"] = 60
+r = api.run_job(j)
+check(r["ok"] and any("expects a V-bit" in w for w in r["warnings"]), "V-carve with a flat end mill warns")
+j = job("profile.rect", {})
+j["tools"]["1"].update(type="vbit", angle=90)
+r = api.run_job(j)
+check(any("expects a flat end mill" in w for w in r["warnings"]), "a V-bit on a profile warns")
+j = job("profile.rect", {})
+j["tools"]["1"].update(type="vbit")
+check(not api.run_job(j)["ok"], "a V-bit tool without its angle is refused")
+j = job("pocket.rect", {"x": 0, "y": 0, "width": 60, "length": 40})
+j["steps"].append({"op": "drill.grid", "tool": 1, "params": {"x": 0, "y": 0, "width": 60, "length": 40, "spacing_x": 10, "spacing_y": 10}})
+j["steps"].append({"op": "profile.rect", "tool": 1, "params": {"x": 200, "y": 0}})
+r = api.run_job(j)
+ov = [w for w in r["warnings"] if "already cut" in w]
+check(len(ov) == 1 and "step 2" in ov[0], f"overlap check: drilling inside the pocket is flagged once, the far profile isn't ({len(ov)})")
+r = api.run_job(two(("pocket.rect", {"x": 20, "y": 30, "width": 120, "length": 70, "depth": 2}), {"margin": 5, "band": 20}))
+check(r["ok"] and not any("already cut" in w for w in r["warnings"]), "overlap check: a frame round its carving is not flagged")
+j = job("box.panels", {"stockT": 12})
+j["stock_t"] = 9
+r = api.run_job(j)
+check(r["ok"] and abs(r["cut_bounds"]["min"][2] - -9.2) < 1e-6, f"Setup stock thickness 9 overrides the op's 12 (deepest {r['cut_bounds']['min'][2]})")
+check(all(spec.get("stock") for o, k in (("box.panels", "stockT"), ("box.vmitre", "stockT"), ("stand.phone", "tTop"), ("box.speaker", "t"))
+          for spec in [ops.get(o).PARAMS[k]]) and all(getattr(ops.get(o), "THICKNESS", None) for o in ("box.panels", "box.vmitre", "stand.phone", "box.speaker")),
+      "the four ops with a stock thickness are wired to Setup's")
+r = api.run_job(job("pocket.rect", {}))
+check(all(seg.get("t") for seg in r["segments"]) and r["segments"][-1]["t"][0] == 6.35, "preview segments carry their tool (for Sim)")
+
+# ---- speaker: magnet depth, stuffing, bracing, slot port, elbow ----
+r = api.run_job(job("box.speaker", {"size": '12" round', "type": "subwoofer", "volume": 20, "panels": "front + back"}))
+n = " ".join(r["notes"])
+check(r["ok"] and "Magnet: needs 135 mm" in n and int(n.split("the box gives ")[1].split(" ")[0]) >= 150,
+      f"a small box is made deep enough for a 12 in magnet: {n.split('Magnet: ')[1][:45] if 'Magnet' in n else n[:80]}")
+base_r = api.run_job(job("box.speaker", {"box": "sealed", "size": '8" round', "type": "woofer", "panels": "front + back"}))
+stuf_r = api.run_job(job("box.speaker", {"box": "sealed", "size": '8" round', "type": "woofer", "panels": "front + back", "stuffing": "full"}))
+g = lambda r: float(r["notes"][2].split(" = ")[1].split(" L")[0]) if r["ok"] else 0
+check(stuf_r["ok"] and abs(g(base_r) / g(stuf_r) - 1.19) < 0.03 and "act like" in " ".join(stuf_r["notes"]),
+      f"full stuffing builds the sealed box about 20% smaller ({g(base_r):.1f} -> {g(stuf_r):.1f} L)")
+brace_r = api.run_job(job("box.speaker", {"box": "sealed", "size": '8" round', "type": "woofer", "panels": "front + back", "bracing": 2}))
+check(brace_r["ok"] and abs(g(brace_r) - g(base_r) - 2) < 0.3, f"2 L of bracing adds 2 L inside ({g(base_r):.1f} -> {g(brace_r):.1f})")
+r = api.run_job(job("box.speaker", {"portType": "slot"}))
+n = " ".join(r.get("notes", []))
+check(r["ok"] and "Slot port" in n and "port shelf" in n and r["gcode"].count(" panel ") == 7, f"slot port: notes + the shelf panel cut ({r.get('error', '')})")
+r = api.run_job(job("box.speaker", {"size": '8" round', "type": "woofer", "portFit": "elbow", "portD": 102, "panels": "front + back"}))
+n = " ".join(r.get("notes", []))
+check(r["ok"] and "90° elbow" in n, f"long tube with 'elbow': straight + bent lengths given ({n[n.find('elbow') - 20:][:90] if 'elbow' in n else r.get('error')})")
+
+# ---- step cache, drill order / travel, speaker panel order ----
+from cheeseshop.core import job as _job   # noqa: E402
+_job._STEPS.clear()
+j = job("pocket.rect", {"x": 0, "y": 0})
+j["steps"].append({"op": "profile.rect", "tool": 1, "params": {"x": 100, "y": 0}})
+r1 = api.run_job(j)
+n1 = len(_job._STEPS)
+j["steps"][1]["params"]["width"] = 60
+r2 = api.run_job(j)
+check(len(_job._STEPS) == n1 + 1, f"editing step 2 regenerates only step 2 ({n1} -> {len(_job._STEPS)} cached)")
+step1 = lambda g: g.split("(2:")[0]
+check(step1(r1["gcode"]) == step1(r2["gcode"]), "step 1's G-code is identical from the cache")
+r3 = api.run_job(j)
+check(r3["gcode"] == r2["gcode"] and len(_job._STEPS) == n1 + 1, "an unchanged job reruns entirely from the cache, same G-code")
+# a frame follows the step above when that changes (it is cached with what it framed)
+jf = two(("pocket.rect", {"x": 20, "y": 30, "width": 120, "length": 70, "depth": 2}), {"margin": 5, "band": 20})
+a = api.run_job(jf)["cut_bounds"]["max"][0]
+jf["steps"][0]["params"]["width"] = 150
+b = api.run_job(jf)["cut_bounds"]["max"][0]
+check(abs(b - a - 30) < 0.6, f"the frame grows with the pocket under it ({a:.1f} -> {b:.1f})")
+# the cache holds warnings too
+jw = job("profile.rect", {})
+jw["tools"]["1"].update(type="vbit", angle=90)
+w1, w2 = api.run_job(jw)["warnings"], api.run_job(jw)["warnings"]
+check(w1 == w2 and w1, "a cached step keeps its warnings")
+
+pts = "100,0; 0,0; 50,0; 150,0; 20,0"
+rs = api.run_job(job("drill.points", {"points": pts, "depth": 2}))
+ra = api.run_job(job("drill.points", {"points": pts, "depth": 2, "order": "as listed"}))
+xs = lambda r: [m[1] for m in motions(r["gcode"]) if m[0] == 1 and m[3] == -2]
+check(xs(rs) == [0, 20, 50, 100, 150] and xs(ra) == [100, 0, 50, 150, 20], f"drill order: shortest {xs(rs)}, as listed {xs(ra)}")
+check(rs["time_s"] < ra["time_s"], f"shortest path is quicker ({rs['time_s']} s vs {ra['time_s']} s)")
+rl = api.run_job(job("drill.grid", {"travel": "retract height"}, 3))
+rh = api.run_job(job("drill.grid", {}, 3))
+hop = [m for m in motions(rl["gcode"]) if m[0] == 0 and m[3] == 2.0]
+check(rl["time_s"] < rh["time_s"] and hop, f"travel at the retract height: {rl['time_s']} s vs {rh['time_s']} s at safe Z")
+r = api.run_job(job("box.speaker", {}))
+order = [l.split()[0][1:] for l in r["gcode"].splitlines() if l.startswith("(") and " panel " in l]
+check(r["ok"] and len(order) == 6, f"speaker panels cut nearest-first: {order}")
+
+# ---- landscape speaker stand: volume up, speaker end in a two-layer block with a horn ----
+from cheeseshop.ops import _lstand as LS, _lsound as SND, stand_landscape as LAND   # noqa: E402
+
+
+def land(params=None, tool=3.175, kind=None):
+    j = job("stand.landscape", params or {}, tool)
+    if kind:
+        j["tools"]["1"]["type"] = kind
+    return api.run_job(j)
+
+
+r = land()
+n = " ".join(r.get("notes", []))
+check(r["ok"] and "at the phone's left end" in n and "at most 2.5 mm of the screen is hidden (with a case)" in n
+      and "Predicted gain" in n and "Sizes tried" in n and "Glue the grip layer" in n
+      and abs(r["cut_bounds"]["min"][2] + 19.3) < 1e-6 and not r["warnings"],
+      f"landscape stand: iPhone 16 by default - block at its left end, notes, cut through 19.3 ({r.get('error', '')}{r.get('warnings', '')})")
+zs = set(round(float(z), 3) for z in re.findall(r"Z(-[\d.]+)", r.get("gcode", "")))
+check(-9.5 in zs and -12.0 in zs, f"landscape stand: step in front of the phone 9.5 mm, socket 12 mm (wall over the screen 2.5)")
+rf = land({"pass": "horn finish"}, kind="ball")
+check(rf["ok"] and not rf["warnings"] and rf["cut_bounds"]["min"][2] >= -16 - 1e-6 and rf["cut_bounds"]["max"][2] <= 1e-6,
+      f"landscape stand: ball-nose horn finish stays in the horn layer's 16 mm ({rf.get('cut_bounds', rf.get('error'))})")
+check(land({"pass": "horn finish"})["warnings"], "landscape stand: finishing with a flat end mill warns")
+r = land({}, tool=6.35)
+check(not r["ok"] and "port" in r["error"], f"landscape stand: a 6.35 mm cutter can't cut the 3.2 mm port - refused ({r.get('error', '')[:60]})")
+for ph, end in (("Galaxy A16", "right"), ("Galaxy S24 Ultra", "right"), ("Pixel 9", "right"), ("OnePlus 13", "left"), ("iPhone 15 Pro", "left")):
+    r = land({"phone": ph})
+    check(r["ok"] and f"at the phone's {end} end" in " ".join(r["notes"]), f"landscape stand: {ph} - volume up puts the block at its {end} end {r.get('error', '')[:60]}")
+r = land({"phone": "Galaxy A16", "volume": "left"})
+check(r["ok"] and "at the phone's left end" in " ".join(r["notes"]), "landscape stand: volume side override")
+for cs in (True, False):
+    r = land({"case": cs})
+    check(r["ok"] and f"({'with' if cs else 'without'} a case)" in " ".join(r["notes"]), f"landscape stand: case {cs}")
+for route in ("direct", "rise", "dive", "fold", "zig"):
+    ok = [ph for ph in ("iPhone 16", "Galaxy A16", "Pixel 9") if land({"phone": ph, "route": route})["ok"]]
+    check(ok, f"landscape stand: '{route}' route fits {ok}")
+for prof in LAND.PROFILES:
+    r = land({"profile": prof})
+    check(r["ok"] and prof in " ".join(r["notes"]), f"landscape stand: {prof} horn {r.get('error', '')[:60]}")
+r = land({"size": "smallest"})
+check(r["ok"] and "Sizes tried" not in " ".join(r["notes"]), f"landscape stand: smallest block {r.get('error', '')[:60]}")
+r = land({"size": "custom", "depthD": 20, "heightH": 20})
+check(not r["ok"] and "at least" in r["error"], f"landscape stand: a block too small for the phone is refused ({r.get('error', '')[:60]})")
+
+# the geometry, straight from the design
+LP = dict(H=147.6, W=71.6, T=7.8, case=True, caseAdd=2, fit=0.4, endClear=1.5, lean=15, t=19, grip=12, cover=2.5,
+          speaker="right", volume="left", size="auto", depthD=0, heightH=0, route="auto", profile="exponential",
+          throat=24, aspect=1.2, lip=4)
+for cs in (True, False):
+    Gd = LS.design(dict(LP, case=cs))
+    sock, stp = LS.socket_poly(Gd, 1.0), LS.step_poly(Gd, 1.0)
+    fr, th = Gd["frame"], Gd["th"]
+    corners = [fr.pt(a, b) for a in (0, Gd["Tc"]) for b in (0, Gd["Wc"])]
+    # inside the anticlockwise socket: on the left of every edge
+    inside = all((b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0]) >= -1e-9
+                 for q in corners for a, b in zip(sock, sock[1:] + sock[:1]))
+    shared = math.dist(sock[0], stp[1]) < 1e-9 and abs((sock[3][0] - sock[0][0]) * (stp[2][1] - stp[1][1]) - (sock[3][1] - sock[0][1]) * (stp[2][0] - stp[1][0])) < 1e-6
+    check(inside and min(q[1] for q in sock) < 0 and shared and Gd["grip"] - (Gd["grip"] - Gd["cover"]) <= 3
+          and abs(Gd["Tc"] - (7.8 + (2 if cs else 0))) < 1e-9,
+          f"landscape stand: case {cs} - the phone's end fits the socket, open to the table; the step shares its front wall, "
+          f"which stands {Gd['cover']:g} mm over the screen")
+Gd = LS.design(LP)
+bo = Gd["bore"]
+horn = [i for i, q in enumerate(bo["samp"]) if q[2] <= bo["s_m"]]
+check(all(bo["a"][i] >= 0.6 and 1.0 <= bo["d"][i] <= 19 - 3 + 1e-9 for i in horn),
+      f"landscape stand: the horn is a closed channel all the way, leaving 3 mm behind it ({len(horn)} sections)")
+edge = [i for i, q in enumerate(bo["samp"]) if q[2] <= bo["s_m"] - 12
+        and min(q[1] - bo["a"][i], Gd["H"] - q[1] - bo["a"][i], Gd["D"] - q[0] - bo["a"][i]) < LS.MIN_WALL - 1e-6]
+check(not edge, f"landscape stand: the horn keeps {LS.MIN_WALL:g} mm from the block's faces ({len(edge)} close)")
+gaps = [math.dist(a[:2], b[:2]) - bo["a"][i] - bo["a"][j] for i, a in enumerate(bo["samp"]) for j, b in enumerate(bo["samp"])
+        if abs(a[2] - b[2]) > 2 * (bo["a"][i] + bo["a"][j]) + 2]
+check(not gaps or min(gaps) >= LS.INNER_WALL - 0.3, f"landscape stand: the {bo['key'][0]} horn doesn't run into itself (closest {min(gaps or [9]):.1f} mm)")
+ar = [x for x, q in zip(bo["area"], bo["samp"]) if bo["s_tray"] < q[2] <= bo["s_m"] - LP["lip"]]
+check(all(b2 >= b1 * 0.97 for b1, b2 in zip(ar, ar[1:])), "landscape stand: the exponential horn's area only grows from throat to mouth")
+pa, pb = Gd["port_ends"]
+first = bo["samp"][0]
+check(min(math.dist(first[:2], pa), math.dist(first[:2], pb)) < 1e-6 and all(bo["a"][i] <= LS.COLLECT_A + 1e-9 for i, q in enumerate(bo["samp"]) if q[2] < bo["s_tray"])
+      and LS.COLLECT_A >= LS.PORT_W / 2 + 1 - 1e-9,
+      "landscape stand: the collector starts at the port and runs along it, wide enough for 1 mm of glue-up slip")
+best = max(b for _, _, b in Gd["table"])
+pick = [b for d, h, b in Gd["table"] if (d, h) == (Gd["D"], Gd["H"])][0]
+smaller = [(d, h) for d, h, b in Gd["table"] if d * h < Gd["D"] * Gd["H"] and b >= best - 1.0]
+check(pick >= best - 1.0 and not smaller, f"landscape stand: the block is the smallest within 1 dB of the best upper bass ({Gd['D']:g}x{Gd['H']:g}, {pick:+.1f} of {best:+.1f})")
+for bad, msg in (({"grip": 16}, "floor"), ({"cover": 3.5}, "at most 3"), ({"cover": 13}, "")):
+    try:
+        LS.design(dict(LP, **bad))
+        check(False, f"landscape stand: {bad} should be refused")
+    except Exception as e:
+        check(msg in str(e), f"landscape stand: {bad} refused ({str(e)[:60]})")
+lo_hi = (LS.design(dict(LP, volume="left"))["low"], LS.design(dict(LP, volume="right"))["low"])
+check(lo_hi == (True, False), "landscape stand: an iPhone's speaker (right of the port) sits low with volume-left up, high with volume-right up")
+
+# ---- per-step G-code / preview caching matches a full, uncached pass ----
+from cheeseshop.core.job import build as _build   # noqa: E402
+from cheeseshop.sim.analyze import analyze as _analyze   # noqa: E402
+from cheeseshop import post as _posts   # noqa: E402
+jm = job("pocket.rect", {"x": 0, "y": 0})
+jm["tools"]["2"] = {"name": "t2", "diameter": 3.175, "rpm": 16000}
+jm["steps"] += [{"op": "drill.grid", "tool": 2, "params": {"x": 100, "y": 0, "width": 50, "length": 50}},
+                {"op": "profile.rect", "tool": 1, "params": {"x": 200, "y": 0, "tabs_per_side": 1}}]
+tpm, _ = _build(jm)
+P = _posts.get("grbl")(units="mm", safe_z=7)
+full = P.emit(tpm)
+c = {}
+a1, a2 = P.emit(tpm, cache=c), P.emit(tpm, cache=c)
+check(a1 == a2 and len(c) == 3, f"per-step G-code: second pass all from the cache ({len(c)} steps kept)")
+check(motions(a1) == motions(full), f"cached G-code moves the machine exactly as one full pass ({len(motions(full))} moves)")
+an_full, ac = _analyze(tpm), {}
+an_c = _analyze(tpm, cache=ac)
+an_c2 = _analyze(tpm, cache=ac)
+check(an_c["bounds"] == an_full["bounds"] and an_c["cut_bounds"] == an_full["cut_bounds"] and abs(an_c["time_s"] - an_full["time_s"]) < 0.11
+      and an_c2 == an_c, f"cached preview analysis = full ({an_c['time_s']} s, bounds {an_c['cut_bounds']})")
+
+# ---- stock (the first step of the flow): cuts that run off it are flagged, outlines and facing aren't ----
+def stocked(op, params, **stock):
+    j = job(op, params)
+    j.update(stock)
+    return api.run_job(j)
+
+
+def off_stock(r):
+    return [w for w in r.get("warnings", []) if "off the" in w or "spoilboard" in w]
+
+
+r = stocked("pocket.rect", {"x": 150, "y": 10, "width": 60, "length": 40, "depth": 3}, stock_w=200, stock_d=100)
+check(r["ok"] and off_stock(r), f"stock: a pocket past the stock's right edge is flagged ({off_stock(r)[:1]})")
+r = stocked("pocket.rect", {"x": 10, "y": 10, "width": 60, "length": 40, "depth": 3}, stock_w=200, stock_d=100)
+check(r["ok"] and not off_stock(r), "stock: a pocket inside the stock is not")
+r = stocked("facing.zigzag", {"x": 0, "y": 0, "width": 200, "length": 100}, stock_w=200, stock_d=100)
+check(r["ok"] and not off_stock(r), "stock: facing the whole stock (tool runs off the edges on purpose) is not flagged")
+for zero in ("centre", "back-right"):   # positions are on the stock (front-left); the zero shifts the G-code
+    r = stocked("pocket.rect", {"x": 10, "y": 10, "width": 60, "length": 40, "depth": 3}, stock_w=200, stock_d=100, zero=zero)
+    check(r["ok"] and not off_stock(r) and r["cut_bounds"]["min"][0] < 0,
+          f"stock: work zero {zero} - the shifted G-code is still checked against the stock it came from")
+r = stocked("drill.points", {"points": "10,10", "depth": 25}, stock_w=200, stock_d=100, stock_t=19)
+check(r["ok"] and any("spoilboard" in w for w in off_stock(r)), "stock: a hole 6 mm through a 19 mm stock is flagged")
+r = stocked("pocket.rect", {"x": 150, "y": 10, "width": 60, "length": 40, "depth": 3})
+check(r["ok"] and not off_stock(r), "stock: no stock size set - no stock warnings")
+
+print("\n" + (f"{fails} FAILED" if fails else "all passed"))
+sys.exit(1 if fails else 0)

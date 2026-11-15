@@ -1,0 +1,57 @@
+"""Build cheeseshop.html from this folder.
+
+    python build.py            -> out/cheeseshop.html
+    python build.py --test     -> also runs the op tests against the built page (needs Node.js)
+    python build.py --release  -> also copies it to ./cheeseshop.html (the ready-to-open page in the repo)
+    python build.py --install  -> also copies it next to this folder (the old one goes to out/previous.html)
+
+The generator engines are read from vendor/ (refresh it from their project folders with
+tools/sync_vendor.py); see README.md.
+"""
+import os
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+VENDOR = os.environ.get("CHEESESHOP_VENDOR") or os.path.join(HERE, "vendor")
+OUT = os.path.join(HERE, "out")
+ENG = os.path.join(OUT, "engines")
+
+
+def step(*args):
+    subprocess.run([sys.executable, *args], check=True)
+
+
+def main():
+    if os.path.isdir(ENG):
+        shutil.rmtree(ENG)
+    os.makedirs(ENG)
+    shutil.copy(os.path.join(HERE, "adapters", "csengine.js"), ENG)
+    step(os.path.join(HERE, "tools", "mk_boxes.py"), VENDOR, ENG)
+    step(os.path.join(HERE, "tools", "mk_groups.py"), VENDOR, os.path.join(HERE, "adapters"), ENG)
+    page = os.path.join(OUT, "cheeseshop.html")
+    step(os.path.join(HERE, "tools", "mk_html.py"), os.path.join(HERE, "base", "cheeseshop.base.html"),
+         page, os.path.join(HERE, "src"), ENG)
+    if shutil.which("node"):   # every script in the page must at least parse
+        subprocess.run(["node", os.path.join(HERE, "tests", "check_page.js"), page], check=True)
+    if "--test" in sys.argv:
+        x = os.path.join(OUT, "extracted")
+        if os.path.isdir(x):
+            shutil.rmtree(x)
+        step(os.path.join(HERE, "tools", "extract.py"), page, x)
+        env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        subprocess.run([sys.executable, os.path.join(HERE, "tests", "t_ops.py"), x], check=True, env=env)
+    if "--release" in sys.argv:
+        shutil.copy2(page, os.path.join(HERE, "cheeseshop.html"))
+        print("released", os.path.join(HERE, "cheeseshop.html"))
+    if "--install" in sys.argv:
+        live = os.path.join(os.path.dirname(HERE), "cheeseshop.html")
+        if os.path.exists(live):
+            shutil.copy2(live, os.path.join(OUT, "previous.html"))
+        shutil.copy2(page, live)
+        print("installed", live)
+
+
+if __name__ == "__main__":
+    main()
