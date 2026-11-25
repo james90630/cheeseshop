@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.3 (2026-11-25)
+
+- **Saves go into one folder**: the .nc download and job export write into a folder picked on the
+  first save and remembered after (Edge/Chrome's folder access; Edge may ask once a session to
+  allow it). Other browsers still download into their download folder.
+
 ## 0.3.2 (2026-11-15)
 
 - A circular pocket within half a tool radius of the bit's size (e.g. the M6 counterbore's 6.6 mm

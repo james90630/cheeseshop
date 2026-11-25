@@ -51,6 +51,10 @@ def main():
             shutil.copy2(live, os.path.join(OUT, "previous.html"))
         shutil.copy2(page, live)
         print("installed", live)
+        desk = os.path.join(os.path.expanduser("~"), "Desktop", "cheeseshop.html")
+        if os.path.exists(desk):   # the copy the author opens
+            shutil.copy2(page, desk)
+            print("installed", desk)
 
 
 if __name__ == "__main__":
