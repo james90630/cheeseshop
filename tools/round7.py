@@ -125,8 +125,9 @@ function renderScan() {
       controller: rapids through the stock, missing Z lifts, the spindle off, codes GRBL or FluidNC reject, arcs they refuse,
       bad feeds. It fixes what it can in a copy and checks each bit's feeds and speeds. Your file isn't changed.</div>
     <div class="filebox scanfile"><button class="ib solid" data-act="scanload">${SVG('<path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/>')}Load G-code</button>
-      <span class="fname">${scanFile ? `${esc(scanFile.name)} · ${scanFile.lines.toLocaleString()} lines` : "no file loaded (or drop one on the page)"}</span>
-      ${scanFile && scanFile.text !== SCAN_SAMPLE ? "" : `<button class="ib" data-act="scansample" title="Load an example file with the usual mistakes">Example</button>`}</div>
+      <span class="fname">${scanFile ? `${esc(scanFile.name)} · ${scanFile.lines.toLocaleString()} lines` : "no file loaded"}</span>
+      ${scanFile ? `<button class="ib del" data-act="scanclear" title="Clear: unload this file" aria-label="Clear the file">${SVG(IC.del)}</button>`
+        : `<button class="ib" data-act="scansample" title="Load an example file with the usual mistakes, to see what the scanner does">Example</button>`}</div>
     <div id="scanres"></div>
     <details class="scanset" ${scanSetOpen ? "open" : ""}><summary>Machine and stock</summary>
       <div class="f wide" title="The controller that will run the file: what it accepts decides what is an error">Controller${seg("scan.post", "text", SCAN_POSTS, o.post)}</div>
@@ -150,7 +151,7 @@ function renderScanRes() {
   if (!el) return;
   if (el.contains(document.activeElement) && document.activeElement.matches("input")) { scanPending = true; return; }   // after the field is left
   scanPending = false;
-  if (!scanFile) { el.innerHTML = ""; return; }
+  if (!scanFile) { el.innerHTML = `<div class="empty">Load a G-code file, or drop one anywhere on the page. It is read in this browser and never uploaded.<br>No file at hand? <b>Example</b> loads one with the usual mistakes.</div>`; return; }
   const R = result && result.ok && result.scan ? result : null;
   if (!R) { el.innerHTML = result && result.error ? `<div class="err">${esc(result.error)}</div>` : `<div class="help">Scanning…</div>`; return; }
   const S = R.scan, cls = S.errorsLeft ? "e" : S.warningsLeft ? "w" : "ok", pl = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -231,6 +232,12 @@ rep('''  if (a === "sec") { section = t.dataset.v; renderJob(); return; }''', ''
   if (a === "scanback") return setScan(false);
   if (a === "scanload") return $("#scanfile").click();
   if (a === "scansample") return loadScan("example.nc", SCAN_SAMPLE);
+  if (a === "scanclear") {   // back to an empty scanner
+    scanFile = null; scanOpts.tools = {}; scanOpts.fs = {}; codeStart = 0; sim = null; view.userMoved = false;
+    runId++; result = { ok: false, error: "" };
+    renderJob(); renderOutput();
+    return;
+  }
   if (a === "scandl") return scanSave();
   if (a === "scanline") return scanJump(+t.dataset.out);
   if (a === "scancopy") {
@@ -310,7 +317,8 @@ rep('''async function boot() {
     worker.onerror = e => { e.preventDefault(); scanInPage(); };
   } catch (e) { scanInPage(); }
   setStatus("ready", "Ready");
-  loadScan("example.nc", SCAN_SAMPLE);
+  result = { ok: false, error: "" };
+  renderJob(); renderOutput();
 }
 function scanInPage() {   // no worker: GScan is a plain script on this page
   const host = cheeseHost(m => setTimeout(() => onHost(m)));

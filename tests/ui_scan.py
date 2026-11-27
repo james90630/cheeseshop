@@ -4,8 +4,8 @@
 
 In Cheese Shop: the Scan button opens the scanner (before Python has loaded), the example file
 shows its problems, a fix can be switched off and on, a line link jumps to the G-code pane, and
-the preview draws the file. The scanner-only page (gscan.html) opens on the example by itself,
-with no network needed past the fonts."""
+the preview draws the file, and ✕ unloads it. The scanner-only page (gscan.html) opens empty and
+needs no network past the fonts."""
 import pathlib
 import sys
 from playwright.sync_api import sync_playwright
@@ -55,14 +55,22 @@ with sync_playwright() as pw:
         pg.goto((out / name).as_uri())
         if name == "cheeseshop.html":
             pg.click("#scanbtn")
-            pg.click('button[data-act="scansample"]')
+        else:
+            pg.wait_for_selector("#scanres .empty", timeout=60000)
+            check(pg.locator(".scansum").count() == 0 and pg.inner_text("#gcode").strip() == "", f"{name}: opens empty, no file loaded")
+        pg.click('button[data-act="scansample"]')
         scan_flow(pg, name)
+        pg.click('button[data-act="scanclear"]')
+        pg.wait_for_selector("#scanres .empty")
+        check(pg.inner_text("#gcode").strip() == "" and pg.locator(".scansum").count() == 0 and pg.locator('button[data-act="scansample"]').count() == 1,
+              f"{name}: ✕ clears the file, the results and the G-code")
         pg.screenshot(path=str(out / (name.replace(".html", "") + "-scan.png")))
         check(not errors, f"{name}: no page errors ({errors[:2]})")
         pg.close()
     # phone width: nothing wider than the screen
     pg = b.new_page(viewport={"width": 400, "height": 800})
     pg.goto((out / "gscan.html").as_uri())
+    pg.click('button[data-act="scansample"]')
     pg.wait_for_selector(".scansum", timeout=60000)
     w = pg.evaluate("document.documentElement.scrollWidth")
     check(w <= 400, f"gscan.html at 400 px: no sideways scroll ({w})")
