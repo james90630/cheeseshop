@@ -35,7 +35,7 @@ def read(*p):
     return open(os.path.join(*p), encoding="utf-8").read()
 
 
-rep('__version__ = "0.1.0"', '__version__ = "0.3.3"')   # keep in step with CHANGELOG.md
+rep('__version__ = "0.1.0"', '__version__ = "0.4.0"')   # keep in step with CHANGELOG.md
 # every module under src/cheeseshop replaces (or adds to) the base page's package
 root = os.path.join(py, "cheeseshop")
 for dirpath, _, names in sorted(os.walk(root)):
@@ -63,7 +63,7 @@ rep('''    case "choice": return `<div class="f wide" ${tip}>${lab}${seg(path, "
     case "longtext": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="5" spellcheck="false">${esc(val)}</textarea></label>`;
     case "file": case "image": {
       const has = val && typeof val === "object" && (val.text || val.data);
-      const info = !has ? "none loaded" : spec.type === "image" ? `${esc(val.name || "picture")} Â· ${val.w} Ã— ${val.h} px` : `${esc(val.name || "file")} Â· ${(val.text.length / 1024).toFixed(1)} KB`;
+      const info = !has ? "none loaded" : spec.type === "image" ? `${esc(val.name || "picture")} · ${val.w} × ${val.h} px` : `${esc(val.name || "file")} · ${(val.text.length / 1024).toFixed(1)} KB`;
       return `<div class="f wide" ${tip}>${lab}<span class="filebox"><button type="button" class="ib" data-act="loadfile" data-path="${path}" data-type="${spec.type}" data-accept="${esc(spec.accept || (spec.type === "image" ? "image/*" : ""))}">${SVG('<path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/>')}Load</button><span class="fname">${info}</span>${has ? `<button type="button" class="ib del" data-act="clearfile" data-path="${path}" title="Remove" aria-label="Remove">${SVG(IC.del)}</button>` : ""}</span></div>`;
     }''')
 rep('''  else if (type !== "text" && type !== "choice" && type !== "points") v = raw === "" ? "" : parseFloat(raw);''',
@@ -200,5 +200,6 @@ rep("""    for (let i = 1; i < sg.p.length; i++) {
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "round4.py"), encoding="utf-8").read())
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "round5.py"), encoding="utf-8").read())
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "round6.py"), encoding="utf-8").read())
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "round7.py"), encoding="utf-8").read())
 open(dst, "w", encoding="utf-8", newline="").write(s)
 print("wrote", dst, len(s))

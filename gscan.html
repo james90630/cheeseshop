@@ -1,0 +1,2510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>G-code Scanner</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧀</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;
+  --bg:#050505; --panel:#0b0b0b; --field:#111; --line:rgba(214,170,74,.22); --line-strong:rgba(214,170,74,.5);
+  --gold:#d9ab4a; --gold-hi:#f6e08a; --gold-lo:#9c7224;
+  --gold-grad:linear-gradient(135deg,#f6e08a 0%,#d9ab4a 38%,#f1d27a 62%,#9c7224 100%);
+  --run:#2ecc8f; --stop:#e5484d;
+  --text:#e4e4e4; --muted:#8c8c8c;
+  --ui:"Barlow",system-ui,sans-serif; --label:"Barlow Condensed","Arial Narrow",sans-serif; --mono:"JetBrains Mono",ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:15px/1.45 var(--ui);
+  padding:env(safe-area-inset-top,0) env(safe-area-inset-right,0) env(safe-area-inset-bottom,0) env(safe-area-inset-left,0)}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--gold-hi);outline-offset:1px}
+
+.shell{container-type:inline-size;height:100%;display:flex;flex-direction:column}
+.bar{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:1px solid var(--line)}
+.brand{font:700 26px/1 var(--label);letter-spacing:.01em;background:var(--gold-grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.tag{color:var(--muted);font-size:13px}
+.status{margin-left:auto;display:flex;align-items:center;gap:8px;font:600 14px var(--label);letter-spacing:.03em;color:var(--gold)}
+.status::before{content:"";width:9px;height:9px;border-radius:50%;background:currentColor}
+.status[data-state=loading]::before{animation:pulse 1.2s infinite}
+.status[data-state=ready]{color:var(--run)}
+.status[data-state=error]{color:var(--stop)}
+@keyframes pulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.status::before{animation:none!important}}
+
+.app{flex:1;min-height:0;display:grid;grid-template-columns:400px 1fr;grid-template-rows:minmax(0,3fr) minmax(0,2fr);grid-template-areas:"job view" "job code"}
+.pane{min-height:0;display:flex;flex-direction:column;border-color:var(--line)}
+.job{display:block;grid-area:job;border-right:1px solid var(--line);overflow:auto;padding:10px 10px 30px}
+.view{grid-area:view;border-bottom:1px solid var(--line)}
+.code{grid-area:code}
+.nav{display:none}
+
+/* section labels: gold gradient, sentence case */
+.h{display:flex;align-items:center;gap:6px;font:600 14px/1.2 var(--label);letter-spacing:.04em;text-transform:uppercase;margin:12px 0 6px;color:var(--gold)}
+.h:first-child{margin-top:0}
+.h .ib{margin-left:auto}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px 6px}
+label.f{display:flex;flex-direction:column;gap:1px;font-size:11px;color:var(--muted);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+label.f.wide{grid-column:1/-1}
+label.f .u{color:var(--gold-lo)}
+input,select,textarea{background:var(--field);border:1px solid #222;border-radius:4px;padding:4px 6px;width:100%;min-width:0;font-size:13.5px}
+.ib{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:28px;height:28px;padding:0 6px;background:none;border:1px solid #222;border-radius:4px;color:var(--muted);cursor:pointer;font:600 12.5px var(--label);letter-spacing:.03em;flex:none}
+.ib:hover:not(:disabled){color:var(--gold-hi);border-color:var(--line-strong);background:rgba(214,170,74,.08)}
+.ib:disabled{opacity:.3;cursor:default}
+.ib.del:hover:not(:disabled){color:var(--stop);border-color:var(--stop);background:none}
+.ib.on{color:var(--gold-hi);border-color:var(--line-strong);background:rgba(214,170,74,.15)}
+.ib.solid{background:var(--gold-grad);color:#050505;border-color:transparent}
+.ib svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.acts{display:flex;gap:4px;align-items:center}
+.jobrow{display:flex;gap:5px;align-items:center}
+.jobrow input{flex:1}
+.jobrow select{width:auto;max-width:130px}
+.more{margin-top:6px}
+.menu{display:grid;grid-template-columns:repeat(3,1fr) 40px;gap:4px;margin-bottom:10px}
+.menu .ib{height:34px;font-size:13.5px}
+.seg.pick{display:flex;flex-wrap:wrap;margin-top:2px}
+.seg.pick button{flex:1;padding:5px 8px;font-size:13px;white-space:nowrap}
+.seg.pick button+button{border-left:1px solid #222}
+div.f.wide{margin-bottom:6px}
+.step-h .seg.pick{flex:none;margin:0}
+.step-h .seg.pick button{flex:none;padding:3px 7px}
+.wide-btn{width:100%;margin-top:6px;height:32px}
+input::placeholder,textarea::placeholder{color:#555}
+.opbar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-bottom:8px}
+.opbar .ib{height:auto;padding:6px 4px;flex-direction:column;gap:2px;font-size:11.5px;line-height:1.1;text-align:center;white-space:normal}
+.opbar .ib svg{width:22px;height:22px;stroke-width:1.5;color:var(--gold)}
+input:hover,select:hover,textarea:hover{border-color:#333}
+input:focus,select:focus,textarea:focus{border-color:var(--gold);outline:none}
+input[type=checkbox]{width:auto;accent-color:var(--gold)}
+textarea{font:13px/1.4 var(--mono);resize:vertical;min-height:58px}
+.filebox{display:flex;align-items:center;gap:8px;min-width:0}
+.scanhead{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.scanintro{margin:0 0 8px}
+.scanfile{margin:0 0 8px}
+.scansum{border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin:4px 0 10px;display:grid;gap:4px;font-size:13px}
+.scansum .big{font:600 19px/1.1 var(--label);letter-spacing:.02em}
+.scansum.e{border-color:rgba(229,72,77,.55)} .scansum.e .big{color:var(--stop)}
+.scansum.w .big{color:var(--gold)}
+.scansum.ok{border-color:rgba(46,204,143,.5)} .scansum.ok .big{color:var(--run)}
+.scansum .acts{flex-wrap:wrap;margin-top:2px}
+.iss{border-left:3px solid #333;padding:3px 0 6px 8px;margin:3px 0 7px}
+.iss.error{border-color:var(--stop)} .iss.warn{border-color:var(--gold)} .iss.info{border-color:#444}
+.iss.done .t{color:var(--muted)}
+.iss-h{display:flex;align-items:center;gap:6px;min-width:0}
+.iss-h .sev{font:600 11px var(--label);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);min-width:52px}
+.iss.error .sev{color:var(--stop)} .iss.warn .sev{color:var(--gold)}
+.iss-h .t{flex:1;min-width:0;font-weight:500;font-size:13.5px}
+.iss-h .cnt{color:var(--muted);font:12px var(--mono)}
+.iss-h .fixb{height:24px}
+.iss-b{font-size:12.5px;color:var(--muted);margin-top:2px}
+.iss-b .x{color:#b5b5b5}
+.ln{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px}
+.lnk{background:none;border:1px solid #262626;border-radius:3px;color:var(--gold);font:11.5px/1.5 var(--mono);padding:0 5px;cursor:pointer}
+.lnk:hover{border-color:var(--line-strong);color:var(--gold-hi)}
+.fx{margin-top:3px} .fx b{color:var(--stop);font-weight:500}
+.fs{border:1px solid var(--line);border-radius:6px;padding:8px;margin:6px 0 8px}
+.fs-h{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.fs-h .tn{font:600 16px var(--label);color:var(--gold);min-width:26px}
+.fs-h label{display:flex;align-items:center;gap:3px;font-size:11.5px;color:var(--muted)}
+.fs-h input{width:62px}
+.fs-h .seg.pick{flex:1;margin:0;min-width:150px}
+.fs-src{font-size:11.5px;color:var(--muted);margin:4px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fstw{overflow-x:auto}
+.fst{border-collapse:collapse;width:100%;font:12px var(--mono);font-variant-numeric:tabular-nums}
+.fst th{font:600 11px var(--label);color:var(--muted);text-align:right;padding:2px 5px;letter-spacing:.03em}
+.fst td{text-align:right;padding:3px 5px;border-top:1px solid #1c1c1c;white-space:nowrap}
+.fst td:first-child,.fst th:first-child{text-align:left;font-family:var(--ui);color:var(--muted)}
+.fst td.warn{color:var(--stop)} .fst td.ok{color:var(--run)}
+.fst small{color:var(--muted)}
+.verdict{font-size:12.5px;margin:5px 0 3px} .verdict.warn{color:var(--stop)} .verdict.ok{color:var(--run)} .verdict.info{color:var(--muted)}
+.scanset{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
+.scanset summary{cursor:pointer;font:600 14px var(--label);letter-spacing:.04em;text-transform:uppercase;color:var(--gold);margin-bottom:6px}
+#scanbtn.on{color:var(--gold-hi);border-color:var(--line-strong);background:rgba(214,170,74,.15)}
+pre.g .chg{background:rgba(214,170,74,.13);color:var(--gold-hi)}
+pre.g .flash{outline:1px solid var(--gold-hi);background:rgba(214,170,74,.3)}
+.filebox .fname{color:var(--muted);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+label.chk{flex-direction:row;align-items:center;gap:8px;color:var(--text)}
+.help{font-size:11.5px;color:#666}
+
+.btn{background:transparent;border:1px solid var(--line-strong);color:var(--gold-hi);border-radius:4px;padding:6px 12px;cursor:pointer;font:600 14px var(--label);letter-spacing:.03em}
+.btn:hover{background:rgba(214,170,74,.1)}
+.btn.solid{background:var(--gold-grad);color:#050505;border-color:transparent}
+.btn.solid:hover{filter:brightness(1.08)}
+.btn.icon{padding:4px 8px;font-size:13px;color:var(--muted);border-color:#222}
+.btn.icon:hover{color:var(--gold-hi);border-color:var(--line-strong)}
+.btn.icon.del:hover{color:var(--stop);border-color:var(--stop)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+.tools{display:flex;flex-direction:column;gap:4px}
+.tool{display:grid;grid-template-columns:30px 1fr 60px 70px 46px 28px;gap:4px;align-items:center}
+.tool .tn{font:600 15px var(--label);color:var(--gold)}
+.tool2{display:grid;grid-template-columns:30px auto 64px 84px 84px;gap:4px;align-items:center;margin:-1px 0 6px;font-size:11px;color:var(--muted)}
+.tool2 label{display:flex;align-items:center;gap:3px}
+.tool2 .seg button{padding:2px 6px;font-size:11.5px}
+.tool-head{display:grid;grid-template-columns:30px 1fr 60px 70px 46px 28px;gap:4px;font-size:10.5px;color:#666}
+
+.steps{display:flex;flex-direction:column;gap:4px;counter-reset:s}
+.step{border:1px solid var(--line);border-radius:5px;background:var(--panel)}
+.step.off .step-h .name,.step.off .step-h .n,.step.off .step-h .si{opacity:.4}
+.step-h{display:flex;align-items:center;gap:6px;padding:4px 5px 4px 8px;cursor:pointer}
+.step-h .n{font:700 15px var(--label);color:var(--gold);min-width:14px}
+.step-h .si svg{width:16px;height:16px;stroke:var(--gold);fill:none;stroke-width:1.6;display:block}
+.step-h .name{font:600 14.5px var(--label);letter-spacing:.02em;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.step-h select{width:auto;padding:2px 4px;font-size:12.5px}
+.step-h .ib{min-width:24px;height:24px;padding:0 3px}
+.step-h .ib svg{width:14px;height:14px}
+.step-b{padding:6px 8px 8px;border-top:1px solid var(--line);display:none}
+.step.open .step-b{display:block}
+.step-b .desc{font-size:12.5px;color:var(--muted);margin:6px 0 10px}
+.step-b .tools-row{margin-top:10px}
+.add{display:flex;gap:8px;margin-top:10px}
+.add select{flex:1}
+.empty{border:1px dashed var(--line-strong);border-radius:6px;padding:16px;color:var(--muted);font-size:13.5px}
+
+.tb{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}
+.tb .title{font:600 16px var(--label);letter-spacing:.02em;color:var(--gold)}
+.seg{display:inline-flex;border:1px solid #222;border-radius:4px;overflow:hidden}
+.seg button{background:none;border:0;padding:4px 10px;color:var(--muted);cursor:pointer;font:600 13px var(--label);letter-spacing:.03em}
+.seg button[aria-pressed=true]{background:rgba(214,170,74,.15);color:var(--gold-hi)}
+.spacer{flex:1}
+.canvas-wrap{flex:1;min-height:0;position:relative;touch-action:none}
+canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
+canvas:active{cursor:grabbing}
+.stats{display:flex;gap:14px;flex-wrap:wrap;padding:5px 12px;border-top:1px solid var(--line);font-size:12px}
+.stat{display:flex;gap:5px;align-items:baseline}
+.stat b{font:500 12.5px var(--mono);color:var(--text)}
+.stat span{color:#666}
+.msgs{padding:0 12px 8px;font-size:13px}
+.msgs .err{color:var(--stop)}
+.msgs .warn{color:var(--gold)}
+.msgs .note{color:var(--muted)}
+pre.g{flex:1;margin:0;overflow:auto;padding:10px 12px;font:12.5px/1.5 var(--mono);color:#cfcfcf;white-space:pre}
+pre.g .c{color:#6b6b6b}
+pre.g .w{color:var(--gold)}
+
+/* 600–899: icon rail */
+@container (max-width:899px){
+  .app{grid-template-columns:76px 1fr;grid-template-rows:1fr;grid-template-areas:"nav main"}
+  .pane{grid-area:main;display:none;border:0}
+  .pane.active{display:flex}
+  .job.active{display:block}
+  .nav{grid-area:nav;display:flex;flex-direction:column;gap:4px;padding:10px 6px;border-right:1px solid var(--line)}
+  .nav button{background:none;border:1px solid transparent;border-radius:6px;color:var(--muted);padding:8px 2px;display:flex;flex-direction:column;align-items:center;gap:3px;font:600 12.5px var(--label);letter-spacing:.03em;cursor:pointer}
+  .nav button svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.6}
+  .nav button[aria-selected=true]{color:var(--gold-hi);border-color:var(--line-strong);background:rgba(214,170,74,.08)}
+}
+/* <600: bottom tabs */
+@container (max-width:599px){
+  .app{grid-template-columns:1fr;grid-template-rows:1fr auto;grid-template-areas:"main" "nav"}
+  .nav{flex-direction:row;border-right:0;border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom,0))}
+  .nav button{flex:1}
+  .tag{display:none}
+  .tool,.tool-head{grid-template-columns:28px 1fr 56px 64px 40px 28px}
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="bar">
+    <div class="brand">G-code Scanner</div><div class="tag">from Cheese Shop</div>
+    <div class="acts" id="proj"></div>
+    <div class="status" id="status" data-state="loading" role="status">Loading</div>
+  </header>
+
+  <main class="app">
+    <nav class="nav" role="tablist" aria-label="Panels">
+      <button role="tab" data-tab="job" aria-selected="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Scan</button>
+      <button role="tab" data-tab="view" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 4 4-7 5 9"/><rect x="2.5" y="3.5" width="19" height="17" rx="1.5"/></svg>Preview</button>
+      <button role="tab" data-tab="code" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>G-code</button>
+    </nav>
+
+    <section class="pane job active" id="pane-job" data-tab="job">
+      <div class="empty">Loading the operation library…</div>
+    </section>
+
+    <section class="pane view" id="pane-view" data-tab="view">
+      <div class="tb">
+        <span class="title">Preview</span>
+        <div class="seg" id="viewmode">
+          <button data-v="top" aria-pressed="true">Top</button><button data-v="side" aria-pressed="false">Side</button><button data-v="sim" aria-pressed="false" title="Simulated cut: the toolpaths replayed on a block, each with its tool's shape; red = a rapid through uncut material">Sim</button>
+        </div>
+        <span class="spacer"></span>
+        <button class="ib" id="zout" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+        <button class="ib" id="zin" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+        <button class="ib" id="fit" title="Fit to view (or double-click)" aria-label="Fit"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      </div>
+      <div class="canvas-wrap"><canvas id="cv" aria-label="Toolpath preview"></canvas></div>
+      <div class="stats" id="stats"></div>
+      <div class="msgs" id="msgs"></div>
+    </section>
+
+    <section class="pane code" id="pane-code" data-tab="code">
+      <div class="tb">
+        <span class="title">G-code</span>
+        <span class="spacer"></span>
+        <button class="ib" id="copy" title="Copy G-code" aria-label="Copy"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/></svg></button>
+        <button class="ib solid" id="dl" title="Download .nc"><svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 15V4M7 10l5 5 5-5"/></svg>.nc</button>
+      </div>
+      <pre class="g" id="gcode"></pre>
+    </section>
+  </main>
+</div>
+<input type="file" id="importer" accept=".json,application/json" hidden>
+<input type="file" id="paramfile" hidden>
+<input type="file" id="scanfile" accept=".nc,.gcode,.ngc,.tap,.cnc,.nc1,.txt,text/plain" hidden>
+
+
+<script data-engine="gscan.js">
+// ---- GScan: the G-code scanner ----
+// Reads a G-code file from any CAM, finds the mistakes that break bits or stop the controller
+// (rapids through the stock, missing Z lifts, spindle off, codes GRBL/FluidNC reject, arcs they
+// refuse, bad feeds), writes a corrected copy, and checks the feeds and speeds of each bit.
+//
+//   GScan.scan(text, opts) -> {ok, gcode, lines, notes, warnings, segments, bounds, cut_bounds,
+//                              time_s, feed_distance, scan: {issues, tools, changed, ...}}
+//
+// The result has the same preview fields as a Cheese Shop job (segments of rapid "r" / feed "f"
+// points, each with its tool [diameter, shape, angle]), so the page's Top/Side/Sim views show it.
+// Internally every length is in mm and Z is measured from the stock top (a file zeroed on the
+// spoilboard is shifted by the stock thickness); text written into the file is converted back to
+// the file's own units, offsets and distance mode.
+//
+// How fixes work: the file is read once and every problem found may queue an edit (lines inserted
+// before/after a line, a line replaced, words of a line changed, or a new feed for a line). The
+// writer then copies the file with the edits, keeping the modal state the original relied on
+// (motion mode, feed, G90/G91) intact around inserted lines. The corrected copy is read again to
+// report what is left and to draw the preview.
+var GScan = (function () {
+  "use strict";
+
+  // ---------------------------------------------------------------- feeds and speeds
+  // Chip loads: the usual published router figures, inch per tooth at 1/8, 1/4, 3/8, 1/2 inch.
+  // They assume a rigid machine; a hobby router flexes, so the advice aims at the low end and
+  // never above the machine's top feed. Depth limits are rules of thumb for a full-width slot.
+  var ANCH = [3.175, 6.35, 9.525, 12.7];
+  var MATERIALS = {   // id: [label, chip ranges, max depth per pass x diameter, plunge share of the feed]
+    softwood: ["Softwood", [[.003, .005], [.009, .011], [.015, .018], [.019, .021]], 1.0, .33],
+    hardwood: ["Hardwood", [[.002, .004], [.008, .010], [.013, .015], [.016, .018]], 0.5, .25],
+    plywood: ["Plywood", [[.003, .006], [.010, .012], [.015, .017], [.019, .021]], 0.75, .33],
+    mdf: ["MDF", [[.004, .007], [.013, .016], [.020, .023], [.024, .027]], 1.0, .33],
+    acrylic: ["Acrylic", [[.002, .004], [.006, .008], [.008, .010], [.010, .012]], 0.5, .25],
+    hdpe: ["HDPE / soft plastic", [[.003, .006], [.007, .010], [.010, .012], [.012, .016]], 0.75, .33],
+    aluminium: ["Aluminium", [[.0005, .001], [.001, .002], [.002, .003], [.003, .004]], 0.2, .2],
+  };
+
+  function chipRange(mat, d) {   // [lo, hi] mm per tooth for a cutting diameter d mm
+    var t = (MATERIALS[mat] || MATERIALS.softwood)[1], lo, hi;
+    d = Math.max(0.2, d);
+    if (d <= ANCH[0]) { lo = t[0][0] * d / ANCH[0]; hi = t[0][1] * d / ANCH[0]; }
+    else if (d >= ANCH[3]) { lo = t[3][0]; hi = t[3][1]; }
+    else for (var a = 0; a < 3; a++) if (d <= ANCH[a + 1]) {
+      var k = (d - ANCH[a]) / (ANCH[a + 1] - ANCH[a]);
+      lo = t[a][0] + (t[a + 1][0] - t[a][0]) * k; hi = t[a][1] + (t[a + 1][1] - t[a][1]) * k;
+      break;
+    }
+    return [lo * 25.4, hi * 25.4];
+  }
+
+  function cuttingDiameter(tool, depth) {   // a V-bit or ball cuts with less than its diameter when shallow
+    var d = tool.d;
+    depth = Math.max(0, depth || 0);
+    if (tool.type === "vbit" && tool.angle > 0) return Math.max(0.3, Math.min(d, 2 * depth * Math.tan(tool.angle * Math.PI / 360)));
+    if (tool.type === "ball" && depth < d / 2) { var r = d / 2; return Math.max(0.3, 2 * Math.sqrt(Math.max(0, r * r - (r - depth) * (r - depth)))); }
+    return d;
+  }
+
+  function recommend(tool, rpm, o, depth) {
+    var m = MATERIALS[o.material] || MATERIALS.softwood;
+    var deff = cuttingDiameter(tool, depth == null ? tool.d : depth), cr = chipRange(o.material, deff);
+    var z = Math.max(1, Math.round(tool.flutes || 2));
+    var r = Math.min(Math.max(rpm || tool.rpm || 18000, o.rpm_min), o.rpm_max);
+    var f = r * z * cr[0], capped = false;
+    if (f > o.max_feed) {   // the machine can't feed that fast: slow the spindle to keep the chip
+      r = Math.min(Math.max(o.max_feed / (z * cr[0]), o.rpm_min), o.rpm_max);
+      f = Math.min(o.max_feed, r * z * cr[0]);
+      capped = true;
+    }
+    var doc = tool.type === "flat" || tool.type === "drill" ? tool.d * m[2] * (tool.d < 3 ? 0.5 : 1) : null;
+    return { rpm: Math.round(r / 100) * 100, feed: Math.round(f), plunge: Math.max(20, Math.round(Math.min(f * m[3], o.max_feed / 3))),
+             chip: cr, deff: deff, doc: doc, capped: capped, flutes: z };
+  }
+
+  function verdict(chip, cr) {
+    if (!(chip > 0)) return ["info", "no cutting moves found"];
+    if (chip < 0.5 * cr[0]) return ["warn", "rubbing: the bit scrapes instead of cutting, dulls fast and can burn the wood"];
+    if (chip < cr[0]) return ["ok", "light: fine on a light machine; feed faster if you see burning"];
+    if (chip <= cr[1] * 1.15) return ["ok", "good"];
+    return ["warn", "heavy: over the usual maximum; the bit can break or the machine skip steps"];
+  }
+
+  // ---------------------------------------------------------------- the checks
+  // id: [severity, title, what it means, fix label (null: no automatic fix), fix on by default]
+  var CHECKS = {
+    rapid_cut: ["error", "Rapids through the stock", "G0 moves sideways below the stock top through wood that hasn't been cut. At rapid speed that snaps bits and drags the work.", "Lift to safe Z, move, feed back down", true],
+    rapid_plunge: ["error", "Rapid plunges into the stock", "G0 goes down below the stock top into uncut wood instead of feeding in.", "Plunge at the plunge feed", true],
+    start_xy: ["warn", "XY moves with the Z height unknown", "The first sideways move (or the first after a tool change) comes before any Z move, so the bit travels at whatever height it was left, maybe touching the stock or clamps.", "Lift to safe Z first", true],
+    rapid_skim: ["warn", "Rapids skimming the stock top", "G0 moves sideways less than 0.5 mm above the stock. A high spot, a chip or a warped board and the bit drags.", "Lift to the clearance height", true],
+    low_travel: ["info", "Travel moves below safe Z", "Sideways rapids lower than your safe Z. Fine over flat stock; not over clamps.", "Raise them to safe Z", false],
+    rapid_cleared: ["info", "Rapids at depth inside cut areas", "G0 moves below the stock top, but only through space this file has already cut. Usually fine.", null, false],
+    rapid_into_cut: ["info", "Rapids down into cut areas", "G0 goes below the stock top into a pocket this file already cut (to just above the last pass). Usually fine.", null, false],
+    spindle_off: ["error", "Cutting with the spindle off", "Feed moves go into the stock before any M3, after an M5, or with S0.", "Start the spindle (M3) first", true],
+    spinup: ["warn", "No spin-up pause after M3", "The bit reaches the stock moments after the spindle is switched on, before it is up to speed.", "Pause after M3 (G4)", true],
+    m4: ["warn", "Spindle reversed (M4)", "M4 runs the spindle counter-clockwise. Router bits cut clockwise: in reverse they rub, burn and can snap.", "Use M3", true],
+    rpm_range: ["warn", "Spindle speed outside its range", "S asks for more or less than the spindle's rpm range in the settings.", "Clamp to the range", false],
+    no_feed: ["error", "Feed moves with no feed rate", "G1/G2/G3 before any F word: GRBL stops with error 22 (undefined feed rate).", "Add the recommended feed", true],
+    plunge_fast: ["warn", "Plunging at the cutting feed", "Straight-down feed moves into the stock at much more than this bit's plunge rate. A bit plunges far worse than it cuts sideways.", "Plunge at the plunge feed", true],
+    feed_max: ["info", "Feeds over the machine's top speed", "The controller caps them at the axis limits, so the job runs slower than written.", "Cap at the top feed", false],
+    air_feed: ["info", "Feed moves in the air", "G1 moves entirely above the stock: slow travel that could be a rapid.", "Rapid instead", false],
+    slow_retract: ["info", "Slow straight retracts", "G1 moves straight up, at the cutting feed, out of the cut. A rapid up the bit's own hole is safe and quicker.", "Rapid instead", false],
+    arc_radius: ["error", "Arcs the controller rejects", "The arc's end is not the same distance from its centre as its start (rounding in the CAM). GRBL and FluidNC stop with error 33.", "Recompute the centres", true],
+    arc_r: ["error", "R arcs too small for their ends", "The radius is less than half the distance between the arc's ends: no such arc exists.", "Use the smallest radius that fits", true],
+    arc_full_r: ["error", "Full circles written with R", "A circle that starts and ends at the same point can't be given by a radius; the controller rejects it.", null, false],
+    canned: ["error", "Drilling cycles (G81-G89)", "GRBL and FluidNC have no canned drilling cycles; they stop with error 20.", "Write them out as moves", true],
+    m6: ["error", "M6 tool change", "GRBL rejects M6 (error 20). FluidNC only stops on M6 when a tool-change routine is set up in its config.", "Pause with M0 instead", true],
+    tc_low: ["warn", "Tool change with the bit low", "The program stops for a tool change without lifting the bit first.", "Lift to safe Z first", true],
+    pause_low: ["warn", "Pause with the bit in the stock", "M0/M1 stops the program while the bit is below the stock top.", "Lift during the pause", true],
+    end_low: ["warn", "Program ends with the bit low", "M2/M30 ends the job with the bit near or in the stock.", "Lift to safe Z at the end", true],
+    no_end: ["info", "No program end", "The file stops without M2/M30, so the spindle can be left running.", "Add spindle off, lift and M30", true],
+    unsupported: ["error", "Codes the controller doesn't know", "Commands this controller rejects (error 20). Some are harmless settings from other machines and can be removed.", "Remove the harmless ones", true],
+    comp: ["error", "Cutter compensation (G41/G42)", "GRBL and FluidNC don't offset the path by the bit radius. Post the file again with compensation done in the computer (CAM).", null, false],
+    words: ["error", "Letters the controller doesn't know", "Words like O (program number), H (length offset) or D (radius offset) that GRBL rejects.", "Remove them", true],
+    rotary: ["warn", "Rotary axis words (A/B/C)", "The file moves a 4th axis. A 3-axis machine rejects these.", null, false],
+    syntax: ["error", "Lines the controller can't read", "Malformed numbers, a letter twice on one line, two motion commands on one line, or expressions.", null, false],
+    comment: ["error", "Broken comments", "Nested or unclosed parentheses: the controller reads the rest of the comment as code.", "Repair them", true],
+    nonascii: ["error", "Non-ASCII characters", "Letters like – ’ ° Ø in comments. GRBL and FluidNC read bytes above 127 as real-time commands (feed and spindle overrides, safety door) when streamed.", "Replace with plain text", true],
+    units_missing: ["warn", "No units (G20/G21)", "The file doesn't say mm or inches, so it runs in whatever the last job left set.", "Add G21 (mm) at the top", true],
+    dist_missing: ["warn", "No G90 at the start", "The file doesn't set absolute positioning, so a G91 left from before would make every move relative.", "Add G90 at the top", true],
+    units_guess: ["warn", "Sizes look like the wrong units", "The numbers fit inches better than mm (or the other way round).", null, false],
+    deep: ["warn", "Cuts into the spoilboard", "Cuts go deeper than the stock thickness in the settings.", null, false],
+    nocut: ["warn", "Nothing cuts below Z0", "No feed move goes below Z0. If Z0 is the spoilboard, set Z0 to bottom in the settings; otherwise this is an air cut.", null, false],
+    g92: ["warn", "G92 offsets", "G92 offsets stay in force after the program ends and shift the next job.", "Clear them at the end (G92.1)", false],
+    g28: ["warn", "G28/G30 with positions", "G28 X.. Y.. Z.. first rapids to that point in work coordinates (often down to Z0), then to the stored position.", null, false],
+    g53: ["info", "Machine-coordinate moves (G53)", "These go to machine positions; they need a homed machine.", null, false],
+    wcs: ["info", "Work offsets", "The file changes or sets work offsets (G54-G59, G10); the preview draws everything in one.", null, false],
+    dwell_long: ["warn", "Very long pauses (G4)", "G4 P is in seconds on GRBL, FluidNC and LinuxCNC. Values like P1000 look like milliseconds.", "Read them as milliseconds", false],
+  };
+  var SEVRANK = { error: 0, warn: 1, info: 2 };
+
+  // ---------------------------------------------------------------- text helpers
+  var TOK = /[A-Z][-+]?(?:\d+\.?\d*|\.\d+)/g;
+  var LINE_OK = /^(?:[A-Z][-+]?(?:\d+\.?\d*|\.\d+))*$/;
+
+  function splitComments(s) {   // [code, comment segments, problem]
+    if (s.indexOf("(") < 0 && s.indexOf(";") < 0 && s.indexOf(")") < 0) return [s, null, null];
+    var code = "", coms = [], prob = null, i = 0, n = s.length;
+    while (i < n) {
+      var c = s[i];
+      if (c === "(") {
+        var d = 0, j = i;
+        for (; j < n; j++) {
+          if (s[j] === "(") { if (++d > 1) prob = prob || "nested"; }
+          else if (s[j] === ")" && --d === 0) break;
+        }
+        if (j >= n) { coms.push(s.slice(i)); prob = "unclosed"; break; }
+        coms.push(s.slice(i, j + 1)); i = j + 1; continue;
+      }
+      if (c === ";") { coms.push(s.slice(i)); break; }
+      if (c === ")") { prob = prob || "stray"; i++; continue; }
+      code += c; i++;
+    }
+    return [code, coms, prob];
+  }
+
+  function repairComments(s) {
+    var p = splitComments(s), code = p[0].trim();
+    var coms = (p[1] || []).map(function (c) {
+      if (c[0] === ";") return c;
+      var inner = c.slice(1, c.endsWith(")") && p[2] !== "unclosed" ? -1 : undefined);
+      return "(" + inner.replace(/\(/g, "[").replace(/\)/g, "]") + ")";
+    });
+    return code + (code && coms.length ? " " : "") + coms.join(" ");
+  }
+
+  var ASCII = { "–": "-", "—": "-", "‒": "-", "−": "-", "‐": "-", "‘": "'", "’": "'", "′": "'", "“": '"', "”": '"', "″": '"',
+                "°": "deg", "º": "deg", "×": "x", "Ø": "D", "ø": "D", "⌀": "D", "µ": "u", "μ": "u", "…": "...", "½": "1/2",
+                "¼": "1/4", "¾": "3/4", "²": "2", "³": "3", "±": "+/-", " ": " ", "﻿": "", "​": "" };
+  function toAscii(s) {
+    var out = "";
+    for (var k = 0; k < s.length; k++) {
+      var c = s[k];
+      if (c.charCodeAt(0) < 128) { out += c; continue; }
+      if (ASCII[c] !== undefined) { out += ASCII[c]; continue; }
+      var n = c.normalize ? c.normalize("NFKD").replace(/[^\x00-\x7f]/g, "") : "";
+      out += n || "?";
+    }
+    return out;
+  }
+  // bytes GRBL / FluidNC treat as real-time commands when they arrive over the serial line
+  var REALTIME = { 0x84: "safety door", 0x85: "jog cancel", 0x90: "feed 100%", 0x91: "feed +10%", 0x92: "feed -10%",
+                   0x93: "feed +1%", 0x94: "feed -1%", 0x95: "rapid 100%", 0x96: "rapid 50%", 0x97: "rapid 25%",
+                   0x99: "spindle 100%", 0x9A: "spindle +10%", 0x9B: "spindle -10%", 0x9C: "spindle +1%",
+                   0x9D: "spindle -1%", 0x9E: "spindle stop", 0xA0: "coolant toggle", 0xA1: "mist toggle" };
+  function realtimeHits(s) {
+    var hits = [];
+    var b = typeof TextEncoder !== "undefined" ? new TextEncoder().encode(s) : [];
+    for (var k = 0; k < b.length; k++) if (REALTIME[b[k]] && hits.indexOf(REALTIME[b[k]]) < 0) hits.push(REALTIME[b[k]]);
+    return hits;
+  }
+
+  function num(v, dec) {
+    var s = v.toFixed(dec);
+    if (s.indexOf(".") >= 0) s = s.replace(/0+$/, "").replace(/\.$/, "");
+    return s === "-0" ? "0" : s;
+  }
+  function gword(c) { return c % 10 ? "G" + (c / 10).toFixed(1) : "G" + c / 10; }
+  function canon(t) {   // "G01" -> "G1", "M06" -> "M6", "X1.50" -> "X1.50"
+    var L = t[0];
+    return L === "G" || L === "M" ? L + String(parseFloat(t.slice(1))) : t;
+  }
+  function tokens(code) { return code.toUpperCase().replace(/\s+/g, "").match(TOK) || []; }
+
+  // a line rewritten from its words: e = {pre: [], post: [], del: ["H", "M6", "G43"], set: {F: "300"}, swap: {M4: "M3"}}
+  function rebuild(raw, e) {
+    var p = splitComments(raw), t = tokens(p[0]);
+    if (e.del) t = t.filter(function (w) { var c = canon(w); return e.del.indexOf(w[0]) < 0 && e.del.indexOf(c) < 0; });
+    if (e.swap) t = t.map(function (w) { return e.swap[canon(w)] || w; });
+    var post = (e.post || []).slice();
+    if (e.set) Object.keys(e.set).forEach(function (L) {
+      var k = t.findIndex(function (w) { return w[0] === L; });
+      if (k >= 0) t[k] = L + e.set[L]; else post.push(L + e.set[L]);
+    });
+    var lead = t.length && t[0][0] === "N" ? [t.shift()] : [];
+    t = lead.concat(e.pre || [], t, post);
+    var com = p[1] && p[1].length ? p[1].join(" ") : "";
+    return t.join(" ") + (t.length && com ? " " : "") + com;
+  }
+
+  // the state a written line leaves behind: motion mode, distance mode and feed
+  function light(st, text) {
+    var t = tokens(splitComments(text)[0]);
+    for (var k = 0; k < t.length; k++) {
+      var w = t[k], v = parseFloat(w.slice(1));
+      if (w[0] === "G") {
+        var g = Math.round(v * 10);
+        if (MOTION[g]) st.mot = g;
+        else if (g === 900) st.abs = 1;
+        else if (g === 910) st.abs = 0;
+      } else if (w[0] === "F") st.f = v;
+    }
+  }
+
+  // ---------------------------------------------------------------- controller tables
+  var MOTION = {}; [0, 10, 20, 30, 382, 383, 384, 385, 800, 730, 810, 820, 830, 840, 850, 860, 870, 880, 890].forEach(function (g) { MOTION[g] = 1; });
+  var CANNED = { 730: 1, 810: 1, 820: 1, 830: 1, 850: 1, 890: 1 };       // ones that can be written out
+  var CANNED_OTHER = { 840: 1, 860: 1, 870: 1, 880: 1 };                  // tapping / boring: can't
+  var set = function (a) { var o = {}; a.forEach(function (x) { o[x] = 1; }); return o; };
+  var GRBL_G = set([0, 10, 20, 30, 40, 100, 170, 180, 190, 200, 210, 280, 281, 300, 301, 382, 383, 384, 385, 400, 431, 490,
+                    530, 540, 550, 560, 570, 580, 590, 610, 800, 900, 910, 911, 920, 921, 930, 940]);
+  var REMOVABLE_G = set([640, 641, 611, 150, 970, 980, 990, 430, 491, 50]);
+  var GRBL_M = set([0, 1, 2, 30, 3, 4, 5, 8, 9, 56]);
+  var FLUID_M = set([0, 1, 2, 30, 3, 4, 5, 6, 7, 8, 9, 56, 62, 63, 64, 65, 66, 67, 68]);
+  var REMOVABLE_M = set([7, 48, 49, 50, 51, 52, 53]);
+
+  var DEFAULTS = { post: "grbl", z0: "top", stock_t: 0, safe_z: 5, clear: 1, spindle: "gcode", dwell: 3,
+                   rpm_min: 8000, rpm_max: 24000, max_feed: 3000, material: "softwood", tools: {}, fix: {}, fs: {}, job_tools: {} };
+  function options(o) {
+    var r = {};
+    Object.keys(DEFAULTS).forEach(function (k) { r[k] = o && o[k] !== undefined && o[k] !== "" ? o[k] : DEFAULTS[k]; });
+    ["stock_t", "safe_z", "clear", "dwell", "rpm_min", "rpm_max", "max_feed"].forEach(function (k) { r[k] = +r[k] || 0; });
+    r.safe_z = Math.max(r.safe_z, 0.5); r.clear = Math.max(0.2, Math.min(r.clear, r.safe_z));
+    r.max_feed = r.max_feed > 0 ? r.max_feed : 3000; r.rpm_max = Math.max(r.rpm_max, r.rpm_min + 1);
+    r.grblLike = r.post !== "linuxcnc";
+    r.manualTc = r.post === "grbl" || r.post === "fluidnc";   // tool changes by hand: Z is re-zeroed
+    return r;
+  }
+  function fixOn(o, id) { var c = CHECKS[id]; return !!(c && c[3] && (o.fix[id] !== undefined ? o.fix[id] : c[4])); }
+
+  // ---------------------------------------------------------------- one read of a file
+  var F_EXPMOT = 1, F_EXPF = 2, F_EXPDIST = 4, F_AXES = 8, F_NEEDMOT = 16, F_FEED = 32;
+
+  function Pass(text, o, fixing, known, preview) {
+    var src = text.replace(/\r\n?/g, "\n").split("\n");
+    if (src.length && src[src.length - 1] === "") src.pop();
+    this.src = src; this.o = o; this.fixing = fixing; this.preview = preview;
+    var n = src.length;
+    this.lMot = new Int16Array(n); this.lF = new Float64Array(n); this.lAbs = new Uint8Array(n); this.lFl = new Uint8Array(n);
+    this.before = new Map(); this.after = new Map(); this.repl = new Map(); this.wed = new Map(); this.fover = new Map();
+    this.rawFix = new Map(); this.tail = []; this.found = {};
+    // modal state
+    this.unit = 1; this.inch = false; this.unitsSet = false; this.distSet = false; this.unitsAtMotion = null;
+    this.abs = 1; this.arcAbs = false; this.plane = 170; this.mot = 0; this.fRaw = 0; this.inverse = false;
+    this.spin = 0; this.rpm = 0; this.spinFlagged = false; this.spunUp = true; this.m3Line = -1; this.sinceM3 = 1e9;
+    this.tSel = null; this.tool = "0"; this.cyc = null; this.retract = 980;
+    this.zshift = o.z0 === "bottom" && o.stock_t > 0 ? o.stock_t : 0;
+    this.off = [0, 0, -this.zshift];
+    this.x = null; this.y = null; this.z = null; this.zmax = o.safe_z;
+    this.ended = false; this.firstCode = -1; this.firstMotion = -1; this.cutAny = false; this.feedAny = false;
+    this.lastTc = -99; this.lastTcT = null; this.afterTc = false; this.wcsUsed = {};
+    this.time = 0; this.dist = 0; this.zminCut = 0;
+    this.map = new Map(); this.fmap = new Map(); this.stamps = {};
+    this.tools = {};    // per tool key: stats
+    this.tinfo = known ? JSON.parse(JSON.stringify(known)) : {};   // tool details found in comments
+    this.recCache = {};
+    this.fsLines = []; this.sLines = [];
+    var t = text;
+    this.tcMode = /^[^(;\n]*?M0*6(?![\d.])/im.test(t) ? "m6" : /^[^(;\n]*?T\d/im.test(t) ? "t" : "comment";
+    // preview
+    this.segs = []; this.seg = null; this.bmin = [Infinity, Infinity, Infinity]; this.bmax = [-Infinity, -Infinity, -Infinity];
+    this.cmin = [Infinity, Infinity, Infinity]; this.cmax = [-Infinity, -Infinity, -Infinity];
+  }
+  var P = Pass.prototype;
+
+  P.issue = function (id, i, fixed, extra) {
+    var f = this.found[id] || (this.found[id] = { n: 0, fixed: 0, lines: [], sev: null, extra: null });
+    f.n++;
+    if (fixed) f.fixed++;
+    if (f.lines.length < 12 && (!f.lines.length || f.lines[f.lines.length - 1] !== i)) f.lines.push(i);
+    if (extra && !f.extra) f.extra = extra;
+  };
+  P.can = function (id) { return this.fixing && fixOn(this.o, id); };
+  P.ins = function (map, i, lines) { var a = map.get(i); if (a) a.push.apply(a, lines); else map.set(i, lines.slice()); };
+  P.replace = function (i, lines) { if (this.repl.has(i)) return false; this.repl.set(i, lines); return true; };
+  P.edit = function (i, e) {
+    var w = this.wed.get(i);
+    if (!w) { this.wed.set(i, e); return; }
+    ["pre", "post", "del"].forEach(function (k) { if (e[k]) w[k] = (w[k] || []).concat(e[k]); });
+    ["set", "swap"].forEach(function (k) { if (e[k]) w[k] = Object.assign(w[k] || {}, e[k]); });
+  };
+  // internal -> file text
+  P.fz = function (z) { return num((z - this.off[2]) / this.unit, this.inch ? 4 : 3); };
+  P.fxy = function (a, v) { return num((v - this.off[a]) / this.unit, this.inch ? 4 : 3); };
+  P.ff = function (f) { return num(f / this.unit, this.inch ? 2 : 0) || "1"; };
+  P.raw = function (i) { return this.rawFix.has(i) ? this.rawFix.get(i) : this.src[i]; };
+
+  P.toolOf = function (key) {   // the bit: your settings, then the file's comments, then the Cheese Shop job, then a 1/4" flat
+    var u = this.o.tools[key] || {}, c = this.tinfo[key] || {}, j = this.o.job_tools[key] || {};
+    var unitK = this.unitsAtMotion === "in" ? 25.4 : 1;
+    var cd = c.d != null ? (c.dUnit === "file" ? c.d * unitK : c.d) : null;
+    var t = {
+      d: +u.d > 0 ? +u.d : cd > 0 ? cd : +j.diameter > 0 ? +j.diameter : 6.35,
+      flutes: +u.flutes > 0 ? +u.flutes : c.flutes > 0 ? c.flutes : 2,
+      type: u.type || c.type || j.type || "flat",
+      angle: +u.angle > 0 ? +u.angle : c.angle > 0 ? c.angle : +j.angle > 0 ? +j.angle : 0,
+      rpm: +u.rpm > 0 ? +u.rpm : +j.rpm > 0 ? +j.rpm : 0,
+    };
+    if (t.type === "vbit" && !t.angle) t.angle = 60;
+    t.src = +u.d > 0 ? "yours" : cd > 0 ? "file" : +j.diameter > 0 ? "job" : "default";
+    return t;
+  };
+  P.rec = function () {
+    var r = this.rpm > 0 ? this.rpm : 0, k = this.tool + "|" + r;
+    if (!this.recCache[k]) { var t = this.toolOf(this.tool); this.recCache[k] = recommend(t, r || t.rpm, this.o); }
+    return this.recCache[k];
+  };
+  P.stats = function () {
+    var k = this.tool;
+    return this.tools[k] || (this.tools[k] = { cutT: 0, fh: new Map(), rh: new Map(), ph: new Map(), pT: 0, doc: new Map(), zmin: 0, first: -1, fmax: 0 });
+  };
+
+  // ---- two cut maps in 1 mm cells (0 = untouched stock top): `map` holds the deepest Z the bit
+  // centre reached (for depth per pass), `fmap` the deepest Z the whole bit cut, with its shape
+  // (for "does this rapid pass through wood or through air")
+  var CELL = 1;
+  function key(x, y) { return Math.floor(x / CELL) * 65536 + Math.floor(y / CELL); }
+  P.depth = function (x, y) { var v = this.fmap.get(key(x, y)); return v === undefined ? 0 : v; };
+  P.stamp = function () {   // cells a little inside the bit's edge, and how far above the tip each is
+    var t = this.toolOf(this.tool), k = this.tool + "|" + t.d + t.type + t.angle;
+    if (this.stamps[k]) return this.stamps[k];
+    var R = t.d / 2 * 0.9, n = Math.ceil(R / CELL), out = [];
+    for (var j = -n; j <= n; j++) for (var i = -n; i <= n; i++) {
+      var r = Math.hypot(i, j) * CELL;
+      if (r > R) continue;
+      var dz = t.type === "ball" ? t.d / 2 - Math.sqrt(t.d * t.d / 4 - r * r) : t.type === "vbit" && t.angle > 0 ? r / Math.tan(t.angle * Math.PI / 360) : 0;
+      out.push(i * 65536 + j, dz);
+    }
+    return (this.stamps[k] = out);
+  };
+  P.cleared = function (x0, y0, z0, x1, y1, z1) {   // does this rapid stay in space already cut?
+    var L = Math.hypot(x1 - x0, y1 - y0), n = Math.max(1, Math.ceil(L / (CELL / 2)));
+    for (var s = 0; s <= n; s++) {
+      var t = s / n, z = z0 + (z1 - z0) * t;
+      if (z < -1e-6 && this.depth(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t) > z + 0.05) return false;
+    }
+    return true;
+  };
+  P.mark = function (x0, y0, z0, x1, y1, z1, st) {
+    var L = Math.hypot(x1 - x0, y1 - y0), n = Math.max(1, Math.ceil(L / (CELL / 2))), M = this.map, side = L > 1e-6;
+    for (var s = 0; s <= n; s++) {
+      var t = s / n, z = z0 + (z1 - z0) * t;
+      if (z >= 0) continue;
+      var x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t, k = key(x, y), v = M.get(k);
+      if (side && s > 0) {   // depth of this pass: below the deepest cut so far here or right next to it
+        var prev = v === undefined ? 0 : v;
+        [k + 1, k - 1, k + 65536, k - 65536].forEach(function (q) { var w = M.get(q); if (w !== undefined && w < prev) prev = w; });
+        if (z < prev - 0.01) { var d = Math.round((prev - z) * 10) / 10; st.doc.set(d, (st.doc.get(d) || 0) + 1); }
+      }
+      if (v === undefined || z < v) M.set(k, z);
+      if (k !== this.lastStampK || z < this.lastStampZ - 0.05) {   // stamp the bit when it reaches a new cell or goes deeper
+        var S = this.stamp(), F = this.fmap;
+        for (var q = 0; q < S.length; q += 2) { var kk = k + S[q], vv = z + S[q + 1], cv = F.get(kk); if (cv === undefined || vv < cv) F.set(kk, vv); }
+        this.lastStampK = k; this.lastStampZ = z;
+      }
+    }
+  };
+
+  // ---- preview segments
+  P.pt = function (kind, x, y, z) {
+    var t = this.curTool || (this.curTool = this.toolShape());
+    if (!this.preview) {}
+    else if (!this.seg || this.seg.k !== kind || this.seg.tk !== t) {
+      this.seg = { k: kind, t: t, tk: t, p: [] };
+      var lx = this.px, ly = this.py, lz = this.pz;
+      this.seg.p.push(lx == null ? NaN : lx, ly == null ? NaN : ly, lz == null ? NaN : lz);
+      this.segs.push(this.seg);
+    }
+    if (this.preview) this.seg.p.push(x == null ? NaN : x, y == null ? NaN : y, z == null ? NaN : z);
+    this.px = x; this.py = y; this.pz = z;
+    if (x != null && y != null && z != null) {
+      var b0 = this.bmin, b1 = this.bmax;
+      if (x < b0[0]) b0[0] = x; if (y < b0[1]) b0[1] = y; if (z < b0[2]) b0[2] = z;
+      if (x > b1[0]) b1[0] = x; if (y > b1[1]) b1[1] = y; if (z > b1[2]) b1[2] = z;
+      if (kind === "f") {
+        var c0 = this.cmin, c1 = this.cmax;
+        if (x < c0[0]) c0[0] = x; if (y < c0[1]) c0[1] = y; if (z < c0[2]) c0[2] = z;
+        if (x > c1[0]) c1[0] = x; if (y > c1[1]) c1[1] = y; if (z > c1[2]) c1[2] = z;
+      }
+    }
+  };
+  P.toolShape = function () { var t = this.toolOf(this.tool); return [t.d, t.type === "drill" ? "flat" : t.type, t.angle]; };
+
+  P.switchTool = function (k) { k = String(k); if (k !== this.tool) { this.tool = k; this.curTool = null; } };
+
+  // ---------------------------------------------------------------- moves
+  P.rapid = function (i, x1, y1, z1, nofix) {
+    var o = this.o, x0 = this.x, y0 = this.y, z0 = this.z;
+    var xyMoved = differ(x0, x1) || differ(y0, y1);
+    if (xyMoved) {
+      if (z0 == null && (z1 == null || z1 < o.safe_z - 1e-6)) {
+        var fx = !nofix && this.can("start_xy");
+        if (fx) this.ins(this.before, i, [(this.abs ? "" : "G90 ") + "G0 Z" + this.fz(o.safe_z)]);
+        this.issue("start_xy", i, fx);
+        if (this.afterTc && !o.manualTc && this.found.start_xy.n === 1) this.found.start_xy.sev = "info";
+      } else if (z0 != null && z1 != null && x0 != null && y0 != null && x1 != null && y1 != null) {
+        var zmin = Math.min(z0, z1);
+        if (zmin < -1e-6) {
+          if (this.cleared(x0, y0, z0, x1, y1, z1)) this.issue("rapid_cleared", i);
+          else this.issue("rapid_cut", i, !nofix && this.can("rapid_cut") && this.liftReplace(i, o.safe_z, z1));
+        } else if (zmin < 0.5 - 1e-6) {
+          if (!this.cleared(x0, y0, zmin - 0.5, x1, y1, zmin - 0.5)) this.issue("rapid_skim", i, !nofix && this.can("rapid_skim") && this.liftReplace(i, o.clear, z1));
+        }
+        else if (zmin < o.safe_z - 1e-6 && !nofix) this.issue("low_travel", i, !nofix && this.can("low_travel") && this.liftReplace(i, o.safe_z, z1));
+      }
+    } else if (z1 != null && (z0 == null ? z1 < -1e-6 : z1 < z0 - 1e-6) && z1 < -1e-6 && x1 != null && y1 != null) {
+      if (z0 == null) z0 = this.zmax;   // from an unknown height: it comes from above
+      if (this.depth(x1, y1) <= z1 + 0.05) { if (!nofix) this.issue("rapid_into_cut", i); }
+      else {
+        var ok = false;
+        if (!nofix && this.can("rapid_plunge")) {
+          var L = [], rest = rebuild(this.raw(i), { del: ["Z", "G0", "G90", "G91"] });
+          if (rest && /[A-Z]\d/i.test(splitComments(rest)[0])) L.push(rest);
+          var pf = this.abs ? "" : "G90 ";
+          if (z0 > o.clear + 1e-6) L.push(pf + "G0 Z" + this.fz(o.clear)), pf = "";
+          L.push(pf + "G1 Z" + this.fz(z1) + " F" + this.ff(this.plungeFeed()));
+          ok = this.replace(i, L);
+        }
+        this.issue("rapid_plunge", i, ok);
+      }
+    }
+    if (z1 != null && z1 > this.zmax) this.zmax = z1;
+    var d = x0 != null && y0 != null && z0 != null && x1 != null && y1 != null && z1 != null ? Math.hypot(x1 - x0, y1 - y0, z1 - z0) : 0;
+    this.time += d / o.max_feed * 60; this.sinceM3 += d / o.max_feed * 60;
+    this.pt("r", x1, y1, z1);
+    this.x = x1; this.y = y1; this.z = z1;
+    if (z1 != null) this.afterTc = false;
+  };
+  function differ(a, b) { return a == null ? b != null : b == null ? false : Math.abs(a - b) > 1e-6; }
+
+  P.plungeFeed = function () {   // for fixes: this bit's plunge rate, never faster than the file's own feed
+    var r = this.rec().plunge, f = this.fRaw * this.unit;
+    return f > 0 ? Math.min(r, f) : r;
+  };
+
+  // replace a sideways rapid (line i) with: lift, the same move, back down to where it ended
+  P.liftReplace = function (i, lift, z1) {
+    var o = this.o, rel = !this.abs, L = [];
+    L.push((rel ? "G90 " : "") + "G0 Z" + this.fz(lift));
+    L.push(rebuild(this.raw(i), { del: ["Z", "G0", "G1", "G90", "G91"], pre: rel ? ["G91", "G0"] : ["G0"] }));
+    var pf = rel ? "G90 " : "";
+    if (z1 >= -1e-6) { if (z1 < lift - 1e-6) L.push(pf + "G0 Z" + this.fz(z1)); }
+    else {
+      if (o.clear < lift - 1e-6) L.push(pf + "G0 Z" + this.fz(o.clear)), pf = "";
+      L.push(pf + "G1 Z" + this.fz(z1) + " F" + this.ff(this.plungeFeed()));
+    }
+    return this.replace(i, L);
+  };
+
+  P.feed = function (i, x1, y1, z1, f, how) {   // how: {arc, nofix, len (inverse time)}
+    var o = this.o, x0 = this.x, y0 = this.y, z0 = this.z;
+    this.feedAny = true;
+    if (x0 == null || y0 == null || z0 == null || x1 == null || y1 == null || z1 == null) {
+      this.pt("f", x1, y1, z1); this.x = x1; this.y = y1; this.z = z1;
+      return;
+    }
+    var L = Math.hypot(x1 - x0, y1 - y0), D = Math.hypot(L, z1 - z0);
+    if (!(f > 0)) {
+      var rr = this.rec(), nf = L > 1e-6 ? rr.feed : rr.plunge;
+      if (!this.noFeedFlag) {
+        var fx = !how.nofix && this.can("no_feed");
+        if (fx) { var fs = this.ff(nf); this.fover.set(i, fs); this.fRaw = +fs; }   // later lines then carry this feed, as the copy does
+        this.issue("no_feed", i, fx);
+        this.noFeedFlag = true;
+      }
+      f = nf;
+    }
+    if (f > o.max_feed * 1.02 && !how.arcSub) {
+      var fm = !how.nofix && this.can("feed_max");
+      if (fm) this.fover.set(i, this.ff(Math.min(o.max_feed, +this.fover.get(i) * this.unit || 1e9)));
+      this.issue("feed_max", i, fm);
+    }
+    var zmin = Math.min(z0, z1), st = this.stats(), t = D / f * 60;
+    if (st.first < 0) st.first = i;
+    if (L < 1e-6 && z1 > z0 + 1e-6) {   // straight up
+      if (!how.nofix && !how.arc && z0 < 0.5) {
+        var rf = this.can("slow_retract") && this.replace(i, [rebuild(this.raw(i), { del: ["G1", "G01"], pre: ["G0"] })]);
+        this.issue("slow_retract", i, rf);
+      }
+    } else if (zmin < -1e-6) {
+      this.cutAny = true;
+      if (zmin < this.zminCut) this.zminCut = zmin;
+      if (zmin < st.zmin) st.zmin = zmin;
+      if (o.spindle === "gcode") {
+        if (!this.spin || this.rpm <= 0) {
+          if (!this.spinFlagged) {
+            var sf = this.can("spindle_off");
+            if (sf) {
+              var tr = this.toolOf(this.tool), rpm = Math.round(this.rpm > 0 ? this.rpm : tr.rpm || this.rec().rpm);
+              this.ins(this.before, i, ["M3 S" + rpm, "G4 P" + num(o.dwell, 1)]);
+            }
+            this.issue("spindle_off", i, sf);
+            this.spinFlagged = true;
+          }
+        } else if (!this.spunUp) {
+          if (this.sinceM3 < o.dwell - 0.05) {
+            var sp = this.can("spinup") && this.m3Line >= 0;
+            if (sp) this.ins(this.after, this.m3Line, ["G4 P" + num(o.dwell, 1)]);
+            this.issue("spinup", this.m3Line >= 0 ? this.m3Line : i, sp);
+          }
+          this.spunUp = true;
+        }
+      }
+      if (L < 1e-6 && z1 < z0) {   // straight down into the stock
+        st.pT += t; st.ph.set(f, (st.ph.get(f) || 0) + t);
+        var pr = this.rec().plunge;
+        if (f > pr * 1.25 + 1 && this.depth(x1, y1) > z1 + 0.05 && !how.arcSub) {
+          var pfx = !how.nofix && this.can("plunge_fast");
+          if (pfx) { var cur = this.fover.get(i); this.fover.set(i, this.ff(Math.min(pr, cur ? +cur * this.unit : 1e9))); }
+          this.issue("plunge_fast", i, pfx);
+        }
+        if (this.fixing && !how.nofix) this.fsLines.push([i, this.tool, "p", this.fRaw, this.unit]);
+      } else if (L >= 1e-6) {
+        st.cutT += t; st.fh.set(f, (st.fh.get(f) || 0) + t);
+        var rk = this.rpm > 0 ? this.rpm : 0; st.rh.set(rk, (st.rh.get(rk) || 0) + t);
+        if (f > st.fmax) st.fmax = f;
+        if (this.fixing && !how.nofix && !how.arcSub) this.fsLines.push([i, this.tool, "c", this.fRaw, this.unit]);
+      }
+      this.mark(x0, y0, z0, x1, y1, z1, st);
+      if (o.stock_t > 0 && zmin < -o.stock_t - 0.5) this.issue("deep", i, false, num(-zmin - o.stock_t, 1) + " mm below the stock");
+    } else if (!how.nofix && !how.arc) {
+      if (L >= 1e-6 && zmin >= o.clear - 1e-6 && D > 0.5) {
+        var af = this.can("air_feed") && this.replace(i, [rebuild(this.raw(i), { del: ["G1", "G01"], pre: ["G0"] })]);
+        this.issue("air_feed", i, af);
+      }
+    }
+    this.time += t; this.sinceM3 += t; this.dist += D;
+    this.pt("f", x1, y1, z1);
+    this.x = x1; this.y = y1; this.z = z1;
+    this.afterTc = false;
+  };
+
+  // ---------------------------------------------------------------- arcs
+  P.arcMove = function (i, cw, w, tg, fl) {
+    var o = this.o, s = [this.x, this.y, this.z], e = tg, u = this.unit;
+    if (s[0] == null || s[1] == null || s[2] == null || e[0] == null || e[1] == null || e[2] == null) return this.feed(i, e[0], e[1], e[2], this.feedMM(0), { arc: true });
+    var ax = this.plane === 170 ? [0, 1, 2] : this.plane === 180 ? [2, 0, 1] : [1, 2, 0], a = ax[0], b = ax[1], c = ax[2];
+    var OL = ["I", "J", "K"], ca, cb, inch = this.inch;
+    if (w.R !== undefined) {
+      var r = w.R * u, da = e[a] - s[a], db = e[b] - s[b], d = Math.hypot(da, db);
+      if (d < 1e-9) { this.issue("arc_full_r", i); return this.feed(i, e[0], e[1], e[2], this.feedMM(0), { arc: true }); }
+      var h2 = 4 * r * r - d * d;
+      if (h2 < 0) {
+        var fixable = Math.abs(r) >= d / 2 * 0.98 || d / 2 - Math.abs(r) < 0.02;
+        var fx = fixable && this.can("arc_r");
+        if (fx) { var sgn = r < 0 ? -1 : 1, need = Math.ceil(d / 2 / u * (inch ? 1e5 : 1e4) + 1) / (inch ? 1e5 : 1e4); this.edit(i, { set: { R: num(sgn * need, inch ? 5 : 4) } }); }
+        this.issue("arc_r", i, fx);
+        h2 = 0;
+      }
+      var hd = -Math.sqrt(h2) / d;   // the centre as GRBL finds it
+      if (!cw) hd = -hd;
+      if (r < 0) hd = -hd;
+      ca = s[a] + 0.5 * (da - db * hd); cb = s[b] + 0.5 * (db + da * hd);
+    } else {
+      var hasA = w[OL[a]] !== undefined, hasB = w[OL[b]] !== undefined;
+      if (!hasA && !hasB) { this.issue("syntax", i, false, "arc with no centre (I/J/K) or radius (R)"); return this.feed(i, e[0], e[1], e[2], this.feedMM(0), { arc: true }); }
+      var oa = (w[OL[a]] || 0) * u, ob = (w[OL[b]] || 0) * u;
+      if (this.arcAbs) { ca = oa + this.off[a]; cb = ob + this.off[b]; } else { ca = s[a] + oa; cb = s[b] + ob; }
+      var r0 = Math.hypot(s[a] - ca, s[b] - cb), r1 = Math.hypot(e[a] - ca, e[b] - cb), dr = Math.abs(r1 - r0);
+      var bad = dr > 0.005 && (dr > 0.5 || dr > 0.001 * r0);   // GRBL's rule; LinuxCNC's default is about as loose
+      if (bad) {
+        var ma = (s[a] + e[a]) / 2, mb = (s[b] + e[b]) / 2, ea = e[a] - s[a], eb = e[b] - s[b], el = Math.hypot(ea, eb);
+        var fx2 = el > 1e-9 && this.can("arc_radius");
+        if (fx2) {   // move the centre to the nearest point that is equally far from both ends
+          var ua = -eb / el, ub = ea / el, tt = (ca - ma) * ua + (cb - mb) * ub;
+          ca = ma + tt * ua; cb = mb + tt * ub;
+          var dec = inch ? 5 : 4, S = {};
+          S[OL[a]] = num(((this.arcAbs ? ca - this.off[a] : ca - s[a])) / u, dec);
+          S[OL[b]] = num(((this.arcAbs ? cb - this.off[b] : cb - s[b])) / u, dec);
+          this.edit(i, { set: S });
+        }
+        this.issue("arc_radius", i, fx2, num(dr, 3) + " mm");
+      }
+    }
+    var rr = Math.hypot(s[a] - ca, s[b] - cb), a0 = Math.atan2(s[b] - cb, s[a] - ca), a1 = Math.atan2(e[b] - cb, e[a] - ca);
+    var sw = a1 - a0;
+    if (cw) { while (sw >= -1e-12) sw -= 2 * Math.PI; } else { while (sw <= 1e-12) sw += 2 * Math.PI; }
+    var turns = Math.max(1, Math.round(w.P || 1));
+    if (turns > 1) sw += (cw ? -1 : 1) * 2 * Math.PI * (turns - 1);
+    var n = Math.max(2, Math.ceil(Math.abs(sw) * 180 / Math.PI / 6)), len = Math.abs(sw) * rr, f = this.feedMM(Math.hypot(len, e[c] - s[c]));
+    for (var k = 1; k <= n; k++) {
+      var q = [0, 0, 0];
+      if (k === n) q = e.slice();
+      else {
+        var an = a0 + sw * k / n;
+        q[a] = ca + rr * Math.cos(an); q[b] = cb + rr * Math.sin(an); q[c] = s[c] + (e[c] - s[c]) * k / n;
+      }
+      this.feed(i, q[0], q[1], q[2], f, { arc: true, arcSub: k > 1 });
+    }
+  };
+  P.feedMM = function (len) { return this.inverse ? (len > 0 && this.fRaw > 0 ? len * this.fRaw : 0) : this.fRaw * this.unit; };
+
+  // ---------------------------------------------------------------- drilling cycles
+  P.canned = function (i, g, w, entering) {
+    var o = this.o, u = this.unit, cy = this.cyc;
+    if (this.z == null) this.z = this.zmax;   // Z unknown (after a tool change): a cycle comes down from above
+    if (entering || !cy) cy = this.cyc = { init: this.z, r: null, zb: null, q: null, p: null };
+    if (w.R !== undefined) cy.r = w.R; if (w.Z !== undefined) cy.zb = w.Z; if (w.Q !== undefined) cy.q = w.Q; if (w.P !== undefined) cy.p = w.P;
+    if (cy.r == null || cy.zb == null || this.z == null) { this.issue("syntax", i, false, "drilling cycle without R or Z"); return; }
+    var x = this.x, y = this.y;
+    if (this.abs) { if (w.X !== undefined) x = w.X * u + this.off[0]; if (w.Y !== undefined) y = w.Y * u + this.off[1]; }
+    else { if (w.X !== undefined) x = (x || 0) + w.X * u; if (w.Y !== undefined) y = (y || 0) + w.Y * u; }
+    var R = this.abs ? cy.r * u + this.off[2] : (cy.init != null ? cy.init : this.z) + cy.r * u;
+    var Zb = this.abs ? cy.zb * u + this.off[2] : R + cy.zb * u;
+    var top = this.retract === 980 && cy.init != null ? Math.max(cy.init, R) : R;
+    var q = cy.q ? Math.abs(cy.q) * u : 0, f = this.fRaw * u, moves = [];
+    if (this.z < R) moves.push(["r", this.x, this.y, R]);
+    moves.push(["r", x, y, Math.max(this.z, R)]);
+    if (Math.max(this.z, R) > R) moves.push(["r", x, y, R]);
+    if ((g === 830 || g === 730) && q > 0) {
+      var dd = R;
+      while (dd > Zb + 1e-6) {
+        var nd = Math.max(Zb, dd - q);
+        moves.push(["f", x, y, nd]);
+        if (nd > Zb + 1e-6) {
+          if (g === 830) { moves.push(["r", x, y, R]); moves.push(["r", x, y, nd + 0.25]); }
+          else moves.push(["r", x, y, nd + 0.25]);
+        }
+        dd = nd;
+      }
+    } else moves.push(["f", x, y, Zb]);
+    if (g === 820 || g === 890) moves.push(["d", cy.p || 0]);
+    if (g === 850 || g === 890) moves.push(["f", x, y, R]);
+    moves.push(["r", x, y, top]);
+    var exp = CANNED[g] && o.grblLike;
+    if (exp) {
+      var fx = this.can("canned"), Lines = [], first = true, wroteF = false, me = this;
+      var pre = function () { var p = first && !me.abs ? "G90 " : ""; first = false; return p; };
+      moves.forEach(function (m) {
+        if (m[0] === "d") { if (m[1] > 0) Lines.push("G4 P" + num(m[1] > 100 ? m[1] / 1000 : m[1], 3)); return; }
+        var words = [];
+        if (m[1] != null && m[2] != null && (differ(me._ex, m[1]) || differ(me._ey, m[2]))) words.push("X" + me.fxy(0, m[1]), "Y" + me.fxy(1, m[2]));
+        words.push("Z" + me.fz(m[3]));
+        me._ex = m[1]; me._ey = m[2];
+        if (m[0] === "f" && !wroteF) { words.push("F" + me.ff(f || me.rec().plunge)); wroteF = true; }
+        Lines.push(pre() + (m[0] === "r" ? "G0 " : "G1 ") + words.join(" "));
+      });
+      this._ex = undefined;
+      var keep = rebuild(this.raw(i), { del: ["G73", "G81", "G82", "G83", "G85", "G89", "G98", "G99", "X", "Y", "Z", "R", "Q", "P", "L", "F", "G90", "G91"] });
+      if (keep && /[A-Z]\d/.test(splitComments(keep)[0])) Lines.unshift(keep);
+      var ok = fx && this.replace(i, Lines);
+      this.issue("canned", i, ok);
+    } else if (CANNED_OTHER[g] && o.grblLike) this.issue("unsupported", i, false, gword(g));
+    var me2 = this;
+    moves.forEach(function (m) {
+      if (m[0] === "d") { me2.time += m[1]; return; }
+      if (m[0] === "r") me2.rapid(i, m[1], m[2], m[3], true); else me2.feed(i, m[1], m[2], m[3], f, { nofix: true });
+    });
+  };
+
+  // ---------------------------------------------------------------- comments: tool details
+  P.comment = function (i, coms) {
+    var c = coms.join(" "), m, n = null;
+    if ((m = /\bT\s*(\d+)\b/i.exec(c))) n = m[1];
+    var tc = /\b(tool|change|bit|cutter|swap|load)\b/i.test(c);
+    if (tc) { this.lastTc = i; this.lastTcT = n; }
+    if (this.tcMode === "comment" && tc && n != null && !/\bD\s*=/i.test(c) && this.firstMotion >= 0) this.switchTool(n);
+    if (n == null && i - this.lastTcLine <= 3) n = this.tool;
+    if (n == null) return;
+    var info = this.tinfo[n] || (this.tinfo[n] = {}), d = null, du = "mm";
+    if ((m = /\bD\s*=\s*([\d.]+)/i.exec(c))) { d = +m[1]; du = "file"; }
+    else if ((m = /(?:Ø|⌀|\bDIA(?:METER)?\b[:=\s]*)\s*([\d.]+)\s*(mm|in\b|")?/i.exec(c))) { d = +m[1]; du = m[2] && m[2] !== "mm" ? "in" : m[2] ? "mm" : "file"; }
+    else if ((m = /(\d+)\s*\/\s*(\d+)\s*(?:"|in\b|inch)/i.exec(c))) { d = m[1] / m[2]; du = "in"; }
+    else if ((m = /([\d.]+)\s*mm\b/i.exec(c))) { d = +m[1]; du = "mm"; }
+    else if ((m = /\bD([\d.]+)\b/.exec(c))) { d = +m[1]; du = "file"; }
+    else if ((m = /\b([\d.]+)\s*(?:"|in\b|inch)/i.exec(c))) { d = +m[1]; du = "in"; }
+    if (d > 0 && info.d == null) { info.d = du === "in" ? d * 25.4 : d; info.dUnit = du === "file" ? "file" : "mm"; }
+    var type = /ball/i.test(c) ? "ball" : /v[- ]?bit|vbit|chamfer|engrav|v[- ]?groove|\bV\d{2,3}\b|countersink/i.test(c) ? "vbit" : /drill/i.test(c) ? "drill"
+      : /flat|end ?mill|square|up ?cut|down ?cut|compression|spiral|bull/i.test(c) ? "flat" : null;
+    if (type && !info.type) info.type = type;
+    var ang = null;
+    if ((m = /TAPER\s*=\s*([\d.]+)/i.exec(c))) ang = 2 * m[1];
+    else if ((m = /(\d+(?:\.\d+)?)\s*(?:deg\b|°|º)/i.exec(c))) ang = +m[1];
+    else if ((m = /\bV(\d{2,3})\b/.exec(c))) ang = +m[1];
+    if (ang > 0 && ang < 180 && !info.angle) info.angle = ang;
+    if ((m = /(\d)\s*-?\s*(?:flutes?|fl\b)/i.exec(c)) && !info.flutes) info.flutes = +m[1];
+    if (!info.label) info.label = c.replace(/^[(;\s]+|[)\s]+$/g, "").slice(0, 80);
+  };
+
+  // ---------------------------------------------------------------- one line
+  P.line = function (i) {
+    var o = this.o, s = this.src[i];
+    this.lMot[i] = this.mot; this.lF[i] = this.fRaw; this.lAbs[i] = this.abs;
+    if (s.length && !/^[\x00-\x7f]*$/.test(s)) {
+      var hits = o.grblLike ? realtimeHits(s) : [];
+      var fx = this.can("nonascii");
+      if (fx) this.rawFix.set(i, toAscii(s));
+      this.issue("nonascii", i, fx, hits.length ? "here they would act as: " + hits.join(", ") : null);
+      if (!o.grblLike && this.found.nonascii.n === 1) this.found.nonascii.sev = "info";
+    }
+    var sp = splitComments(s), code = sp[0];
+    if (sp[1]) this.comment(i, sp[1]);
+    if (sp[2]) {
+      var cf = this.can("comment");
+      if (cf) this.rawFix.set(i, repairComments(this.raw(i)));
+      this.issue("comment", i, cf);
+    }
+    var up = code.toUpperCase().replace(/\s+/g, "");
+    if (!up || up === "%") return;
+    if (up[0] === "/") up = up.slice(1);
+    if (this.firstCode < 0) this.firstCode = i;
+    if (/[#\[\]=<>]/.test(up)) { this.issue("syntax", i, false, o.grblLike ? "expressions or parameters (#, [ ])" : null); if (!o.grblLike && this.found.syntax.n === 1) this.found.syntax.sev = "info"; return; }
+    if (!LINE_OK.test(up)) { this.issue("syntax", i, false, "can't read: " + up.slice(0, 40)); return; }
+    var toks = up.match(TOK) || [], gs = [], ms = [], w = {}, bad = null, dropL = [];
+    for (var k = 0; k < toks.length; k++) {
+      var L = toks[k][0], v = parseFloat(toks[k].slice(1));
+      if (L === "G") gs.push(Math.round(v * 10));
+      else if (L === "M") ms.push(Math.round(v));
+      else if (L === "N") continue;
+      else { if (w[L] !== undefined) bad = L + " twice"; w[L] = v; }
+    }
+    var nm = gs.filter(function (g) { return MOTION[g]; });
+    if (nm.length > 1) bad = "two motion commands (" + nm.map(gword).join(" ") + ")";
+    if (bad) { this.issue("syntax", i, false, bad); return; }
+    var fl = 0;
+    if (o.grblLike) {   // letters and codes the controller doesn't know
+      var hasG43 = gs.indexOf(430) >= 0, hasComp = gs.indexOf(410) >= 0 || gs.indexOf(420) >= 0;
+      for (var L2 in w) {
+        if ("XYZIJKRFSTPLN".indexOf(L2) >= 0) continue;
+        if (L2 === "Q" && (nm.length ? CANNED[nm[0]] || CANNED_OTHER[nm[0]] : CANNED[this.mot] || CANNED_OTHER[this.mot])) continue;
+        if (L2 === "A" || L2 === "B" || L2 === "C") { this.issue("rotary", i); continue; }
+        if (L2 === "D" && hasComp) continue;
+        if (L2 === "H" && hasG43) continue;
+        dropL.push(L2);
+      }
+      if (dropL.length) { var wf = this.can("words"); if (wf) this.edit(i, { del: dropL }); this.issue("words", i, wf, dropL.join(" ")); }
+      var badG = [], remG = [], badM = [], remM = [], mset = o.post === "grbl" ? GRBL_M : FLUID_M;
+      gs.forEach(function (g) {
+        if (GRBL_G[g] || CANNED[g] || CANNED_OTHER[g]) return;
+        if (g === 410 || g === 420) return;
+        (REMOVABLE_G[g] ? remG : badG).push(g);
+      });
+      ms.forEach(function (m) { if (!mset[m] && m !== 6) (REMOVABLE_M[m] ? remM : badM).push(m); });
+      if (hasComp) this.issue("comp", i);
+      if (badG.length || remG.length || badM.length || remM.length) {
+        var all = badG.concat(remG).map(gword).concat(badM.concat(remM).map(function (m) { return "M" + m; }));
+        var uf = !badG.length && !badM.length && this.can("unsupported");
+        if (uf) this.edit(i, { del: remG.map(gword).concat(remM.map(function (m) { return "M" + m; }), hasG43 ? ["H"] : []) });
+        this.issue("unsupported", i, uf, all.join(" "));
+      }
+    }
+    // ---- modal state, in the order a controller applies it
+    if (gs.indexOf(930) >= 0) this.inverse = true;
+    if (gs.indexOf(940) >= 0) this.inverse = false;
+    for (var gi = 0; gi < gs.length; gi++) {
+      var g = gs[gi];
+      if (g === 200 || g === 210) { this.inch = g === 200; this.unit = this.inch ? 25.4 : 1; this.unitsSet = true; }
+    }
+    if (w.F !== undefined) { this.fRaw = w.F; fl |= F_EXPF; this.noFeedFlag = false; }
+    if (w.S !== undefined) {
+      this.rpm = w.S;
+      if (w.S > 0 && (w.S < o.rpm_min * 0.98 || w.S > o.rpm_max * 1.02)) {
+        var rf = this.can("rpm_range");
+        if (rf) this.edit(i, { set: { S: String(Math.round(Math.min(Math.max(w.S, o.rpm_min), o.rpm_max))) } });
+        this.issue("rpm_range", i, rf, "S" + w.S);
+      }
+      if (this.fixing) this.sLines.push([i, this.tool]);
+    }
+    if (w.T !== undefined) { this.tSel = String(Math.round(w.T)); if (this.tcMode === "t") this.switchTool(this.tSel); }
+    if (ms.indexOf(6) >= 0) this.toolChange(i, ms, w);
+    if (ms.indexOf(3) >= 0 || ms.indexOf(4) >= 0) {
+      if (ms.indexOf(4) >= 0) { var m4 = this.can("m4"); if (m4) this.edit(i, { swap: { M4: "M3" } }); this.issue("m4", i, m4); }
+      this.spin = 1; this.spinFlagged = false; this.spunUp = false; this.m3Line = i; this.sinceM3 = 0;
+      if (this.fixing) this.sLines.push([i, this.tool, "m3"]);
+    }
+    if (ms.indexOf(5) >= 0) { this.spin = 0; this.spinFlagged = false; this.spunUp = true; }
+    if (gs.indexOf(40) >= 0) {   // dwell
+      var p = w.P || 0;
+      if (p > 60) {
+        var df = this.can("dwell_long");
+        if (df) this.edit(i, { set: { P: num(p / 1000, 3) } });
+        this.issue("dwell_long", i, df, "P" + p);
+        if (df) p = p / 1000;
+      }
+      this.time += p; this.sinceM3 += p;
+    }
+    for (gi = 0; gi < gs.length; gi++) {
+      g = gs[gi];
+      if (g === 170 || g === 180 || g === 190) this.plane = g;
+      else if (g >= 540 && g <= 590 && g % 10 === 0) { this.wcsUsed[g] = 1; if (Object.keys(this.wcsUsed).length === 2) this.issue("wcs", i, false, "more than one of G54-G59"); }
+      else if (g === 900 || g === 910) { this.abs = g === 900 ? 1 : 0; this.distSet = true; fl |= F_EXPDIST; }
+      else if (g === 901) this.arcAbs = true;
+      else if (g === 911) this.arcAbs = false;
+      else if (g === 980 || g === 990) this.retract = g;
+    }
+    if (nm.length) { this.mot = nm[0]; fl |= F_EXPMOT; if (nm[0] === 800) this.cyc = null; }
+    var hasAx = w.X !== undefined || w.Y !== undefined || w.Z !== undefined;
+    if (hasAx) fl |= F_AXES;
+    var nonmodal = gs.indexOf(920) >= 0 ? 920 : gs.indexOf(921) >= 0 ? 921 : gs.indexOf(100) >= 0 ? 100 : gs.indexOf(280) >= 0 ? 280 : gs.indexOf(300) >= 0 ? 300
+      : gs.indexOf(281) >= 0 || gs.indexOf(301) >= 0 ? 281 : 0;
+    var u = this.unit, cur = [this.x, this.y, this.z], AX = ["X", "Y", "Z"], me = this;
+    if (nonmodal === 920 || (nonmodal === 100 && w.L === 20)) {   // G92 / G10 L20: the current point gets these coordinates
+      AX.forEach(function (A, a) {
+        if (w[A] === undefined) return;
+        if (cur[a] != null) me.off[a] = cur[a] - w[A] * u;
+        else { if (a === 2) me.z = w[A] * u + me.off[2]; else if (a === 0) me.x = w[A] * u + me.off[0]; else me.y = w[A] * u + me.off[1]; }
+      });
+      if (nonmodal === 920) {
+        this.issue("g92", i);
+        if (!this.g92Fixed && this.can("g92")) { this.g92Fixed = true; this.found.g92.fixed++; this.g92Tail = true; }
+      } else this.issue("wcs", i, false, "G10 L20 sets a work offset");
+    } else if (nonmodal === 921) this.off = [0, 0, -this.zshift];
+    else if (nonmodal === 100) this.issue("wcs", i, false, "G10 sets a work offset");
+    else if (nonmodal === 280 || nonmodal === 300) {
+      if (hasAx && this.abs) this.issue("g28", i);
+      if (hasAx) {   // the intermediate point first
+        var tg = this.target(w);
+        this.rapid(i, tg[0], tg[1], tg[2], true);
+      }
+      var zh = this.zmax;
+      if (!hasAx || w.Z !== undefined) this.rapid(i, this.x, this.y, zh, true);
+      if (!hasAx || w.X !== undefined || w.Y !== undefined) { this.x = null; this.y = null; this.seg = null; }
+    } else if (hasAx && gs.indexOf(530) >= 0) {   // G53: machine coordinates, assumed to be up and away
+      this.issue("g53", i);
+      if (w.Z !== undefined) this.rapid(i, this.x, this.y, this.zmax, true);
+      if (w.X !== undefined || w.Y !== undefined) { this.x = null; this.y = null; this.seg = null; }
+    } else if (hasAx || (nm.length && (CANNED[this.mot] || CANNED_OTHER[this.mot]))) {
+      if (!nm.length) fl |= F_NEEDMOT;
+      var mt = this.mot;
+      if (this.firstMotion < 0) this.firstMotion = i, this.unitsAtMotion = this.inch ? "in" : "mm", this.firstMotionChecks(i);
+      if (mt === 0 || mt === 10) {
+        var t = this.target(w);
+        if (mt === 0) this.rapid(i, t[0], t[1], t[2], false);
+        else { fl |= F_FEED; var dd = this.x != null && t[0] != null ? Math.hypot(t[0] - this.x, t[1] - this.y, t[2] - this.z) : 0; this.feed(i, t[0], t[1], t[2], this.feedMM(dd), {}); }
+      } else if (mt === 20 || mt === 30) { fl |= F_FEED; this.arcMove(i, mt === 20, w, this.target(w), fl); }
+      else if (CANNED[mt] || CANNED_OTHER[mt]) { fl |= F_FEED; this.canned(i, mt, w, nm.length > 0); }
+      else if (mt >= 382 && mt <= 385) { var tp = this.target(w); this.feed(i, tp[0], tp[1], tp[2], this.feedMM(0), { nofix: true }); if (w.Z !== undefined) this.z = null; if (w.X !== undefined) this.x = null; if (w.Y !== undefined) this.y = null; }
+      else this.issue("syntax", i, false, "axis words with no motion mode (after G80)");
+    }
+    if (ms.indexOf(0) >= 0 || ms.indexOf(1) >= 0) this.pause(i);
+    if (ms.indexOf(2) >= 0 || ms.indexOf(30) >= 0) {
+      if (this.z != null && this.z < o.safe_z - 1e-6) {
+        var ef = this.can("end_low");
+        if (ef) this.ins(this.before, i, [(this.abs ? "" : "G90 ") + "G0 Z" + this.fz(o.safe_z)]);
+        this.issue("end_low", i, ef);
+        if (ef) this.z = o.safe_z;
+      }
+      this.ended = true; this.endLine = i;
+    }
+    this.lMot[i] = this.mot; this.lF[i] = this.fRaw; this.lAbs[i] = this.abs; this.lFl[i] = fl;
+  };
+
+  P.target = function (w) {
+    var u = this.unit, t = [this.x, this.y, this.z], AX = ["X", "Y", "Z"];
+    for (var a = 0; a < 3; a++) {
+      var v = w[AX[a]];
+      if (v === undefined) continue;
+      t[a] = this.abs ? v * u + this.off[a] : t[a] == null ? null : t[a] + v * u;
+    }
+    return t;
+  };
+
+  P.firstMotionChecks = function (i) {
+    if (!this.unitsSet) this.issue("units_missing", i, this.can("units_missing"));
+    if (!this.distSet) {
+      var df = this.can("dist_missing");
+      if (df) this.ins(this.before, this.firstCode, ["G90"]);
+      this.issue("dist_missing", i, df);
+    }
+  };
+
+  P.toolChange = function (i, ms, w) {
+    var o = this.o, n = this.tSel != null ? this.tSel : w.T !== undefined ? String(w.T) : this.tool;
+    if (o.manualTc) {
+      var fx = this.can("m6");
+      if (fx) {
+        var t = this.toolOf(n), L = [], rest = rebuild(this.raw(i), { del: ["M6"] });
+        if (rest && /[A-Z]\d/.test(splitComments(rest)[0])) L.push(rest);
+        if (o.spindle === "gcode") L.push("M5");
+        L.push((this.abs ? "" : "G90 ") + "G0 Z" + this.fz(o.safe_z));
+        L.push("(Change to T" + n + " D" + num(t.d, 3) + " " + t.type + "; zero Z, then resume)");
+        L.push("M0");
+        fx = this.replace(i, L);
+      }
+      this.issue("m6", i, fx);
+      if (o.post === "fluidnc" && this.found.m6.n === 1) this.found.m6.sev = "warn";
+      if (!fx && this.z != null && this.z < o.safe_z - 1e-6) this.tcLow(i);
+      if (fx) this.spin = 0;
+    } else if (this.z != null && this.z < o.safe_z - 1e-6) this.tcLow(i);
+    this.switchTool(n);
+    this.z = null; this.afterTc = true; this.lastTcLine = i;
+  };
+  P.tcLow = function (i) {
+    var f = this.can("tc_low");
+    if (f) this.ins(this.before, i, [(this.abs ? "" : "G90 ") + "G0 Z" + this.fz(this.o.safe_z)]);
+    this.issue("tc_low", i, f);
+  };
+  P.pause = function (i) {
+    var o = this.o, tc = i - this.lastTc <= 4;
+    if (this.z != null && this.z < -1e-6) {
+      var f = this.can("pause_low");
+      if (f) {
+        var pf = this.abs ? "" : "G90 ";
+        this.ins(this.before, i, [pf + "G0 Z" + this.fz(o.safe_z)]);
+        this.ins(this.after, i, [pf + "G0 Z" + this.fz(o.clear), "G1 Z" + this.fz(this.z) + " F" + this.ff(this.plungeFeed())]);
+      }
+      this.issue("pause_low", i, f);
+    }
+    if (tc) {   // a pause for a tool change: the bit (and Z zero) can change
+      if (this.tcMode !== "m6" && this.lastTcT != null) this.switchTool(this.lastTcT);
+      this.z = null; this.afterTc = true; this.lastTcLine = i;
+    }
+  };
+
+  P.finish = function () {
+    var o = this.o, n = this.src.length;
+    if (!this.ended && this.firstMotion >= 0) {
+      var f = this.can("no_end");
+      if (f) {
+        var L = [];
+        if (this.spin && o.spindle === "gcode") L.push("M5");
+        if (this.z == null || this.z < o.safe_z - 1e-6) L.push((this.abs ? "" : "G90 ") + "G0 Z" + this.fz(o.safe_z));
+        L.push("M30");
+        var last = n - 1;
+        while (last >= 0 && !this.src[last].trim()) last--;
+        if (last >= 0 && this.src[last].trim() === "%") this.ins(this.before, last, L); else this.tail = this.tail.concat(L);
+      }
+      this.issue("no_end", n - 1, f);
+    }
+    if (this.g92Tail) { if (this.ended) this.ins(this.before, this.endLine, ["G92.1"]); else this.tail.push("G92.1"); }
+    // units: G21 only when the sizes don't look like inches
+    var bx = this.cmax[0] - this.cmin[0], by = this.cmax[1] - this.cmin[1], ext = Math.max(bx, by), fmax = 0;
+    for (var k in this.tools) fmax = Math.max(fmax, this.tools[k].fmax);
+    var looksInch = isFinite(ext) && ext > 0 && ext < 30 && fmax > 0 && fmax < 150;
+    var looksMM = this.inch && isFinite(ext) && ext > 100 * 25.4;
+    var um = this.found.units_missing;
+    if (um) {
+      if (um.fixed && !looksInch) this.ins(this.before, this.firstCode, ["G21"]);
+      else um.fixed = 0;
+    }
+    if ((looksInch && !this.inch) || looksMM) this.issue("units_guess", this.firstMotion, false, looksMM ? "the file says inches; the moves span " + num(ext / 25.4, 0) + " inches" : "the moves span only " + num(ext, 1) + " mm with feeds up to " + num(fmax, 0) + " mm/min");
+    if (this.feedAny && !this.cutAny) this.issue("nocut", this.firstMotion >= 0 ? this.firstMotion : 0);
+  };
+
+  P.read = function () {
+    for (var i = 0; i < this.src.length; i++) this.line(i);
+    this.finish();
+    return this;
+  };
+
+  // ---------------------------------------------------------------- feeds-and-speeds report
+  function weightedMedian(h) {
+    var a = [], tot = 0;
+    h.forEach(function (t, f) { a.push([f, t]); tot += t; });
+    if (!tot) return 0;
+    a.sort(function (p, q) { return p[0] - q[0]; });
+    var acc = 0;
+    for (var k = 0; k < a.length; k++) { acc += a[k][1]; if (acc >= tot / 2) return a[k][0]; }
+    return a[a.length - 1][0];
+  }
+  function topKey(h) { var best = null, bt = -1; h.forEach(function (t, k) { if (t > bt) { bt = t; best = k; } }); return best; }
+
+  P.toolReport = function () {
+    var o = this.o, me = this, out = [];
+    Object.keys(this.tools).sort(function (a, b) { return a - b; }).forEach(function (k) {
+      var st = me.tools[k], t = me.toolOf(k);
+      var fileRpm = topKey(st.rh), rpm = fileRpm > 0 ? fileRpm : t.rpm || 18000;
+      var rpmSrc = fileRpm > 0 ? "file" : o.spindle === "manual" ? "dial" : t.rpm ? "tool" : "assumed";
+      var depth = -st.zmin, rec = recommend(t, rpm, o, t.type === "vbit" || t.type === "ball" ? depth : null);
+      var cut = weightedMedian(st.fh), plunge = weightedMedian(st.ph);
+      var chip = cut > 0 ? cut / (rpm * rec.flutes) : 0, v = verdict(chip, rec.chip);
+      var docs = [], cnt = 0, docMax = 0;
+      st.doc.forEach(function (c, d) { docs.push([d, c]); });
+      docs.sort(function (a, b) { return b[0] - a[0]; });
+      for (var j = 0; j < docs.length; j++) { cnt += docs[j][1]; if (cnt >= 6) { docMax = docs[j][0]; break; } }
+      var notes = [];
+      if (rec.capped) notes.push("Your top feed (" + o.max_feed + " mm/min) is the limit for this bit: run the spindle at about " + rec.rpm + " rpm to keep a proper chip.");
+      if (rec.doc && docMax > rec.doc * 1.3) notes.push("Passes up to " + num(docMax, 1) + " mm deep. For this bit in " + MATERIALS[o.material][0].toLowerCase() + " keep a full-width pass to about " + num(rec.doc, 1) + " mm.");
+      if (plunge > rec.plunge * 1.25) notes.push("Plunges at " + num(plunge, 0) + " mm/min; about " + rec.plunge + " suits this bit.");
+      if (t.type === "vbit" || t.type === "ball") notes.push("Chip load worked out for the " + num(rec.deff, 2) + " mm this bit cuts with at " + num(depth, 2) + " mm deep.");
+      if (rpm < o.rpm_min || rpm > o.rpm_max) notes.push("The file runs the spindle at " + rpm + " rpm, outside its " + o.rpm_min + "-" + o.rpm_max + " range.");
+      out.push({ key: k, d: t.d, flutes: rec.flutes, type: t.type, angle: t.angle, src: t.src, label: (me.tinfo[k] || {}).label || "",
+                 rpm: rpm, rpmSrc: rpmSrc, cut: cut, cutMax: st.fmax, plunge: plunge, cutTime: st.cutT, chip: chip,
+                 verdict: v, rec: rec, docMax: docMax, zmin: st.zmin, notes: notes, apply: !!o.fs[k] });
+    });
+    return out;
+  };
+
+  // changes asked for in the feeds-and-speeds cards: new rpm, feeds scaled to the advice
+  P.applyFeeds = function (rep) {
+    var me = this, o = this.o, byKey = {};
+    rep.forEach(function (r) { if (r.apply && r.cut > 0) byKey[r.key] = r; });
+    if (!Object.keys(byKey).length) return;
+    this.fsLines.forEach(function (e) {
+      var r = byKey[e[1]];
+      if (!r) return;
+      var k = Math.min(r.rec.feed / r.cut, o.max_feed / Math.max(r.cut, r.cutMax)), fmm = e[3] * e[4] * k;
+      if (e[2] === "p") fmm = Math.min(fmm, r.rec.plunge);
+      fmm = Math.max(1, Math.min(o.max_feed, fmm));
+      var cur = me.fover.get(e[0]), v = fmm / e[4];
+      if (cur != null) v = Math.min(v, +cur);
+      me.fover.set(e[0], num(v, e[4] > 1 ? 2 : 0));
+    });
+    if (o.spindle === "gcode") this.sLines.forEach(function (e) {
+      var r = byKey[e[1]];
+      if (r) me.edit(e[0], { set: { S: String(r.rec.rpm) } });
+    });
+    rep.forEach(function (r) { if (byKey[r.key]) r.applied = true; });
+  };
+
+  // ---------------------------------------------------------------- the corrected copy
+  P.write = function () {
+    var n = this.src.length, out = [], changed = [], omap = new Int32Array(n), st = { mot: 0, f: 0, abs: 1 };
+    var lMot = this.lMot, lF = this.lF, lAbs = this.lAbs, lFl = this.lFl;
+    var put = function (t) { changed.push(out.length); out.push(t); light(st, t); };
+    for (var i = 0; i < n; i++) {
+      var b = this.before.get(i);
+      if (b) b.forEach(put);
+      omap[i] = out.length;
+      var r = this.repl.get(i);
+      if (r) r.forEach(put);
+      else {
+        var fl = lFl[i], e = this.wed.get(i), fo = this.fover.get(i), raw = this.raw(i), mod = this.rawFix.has(i) || !!e;
+        var pre = [], post = [], setF = null;
+        if (fl & F_NEEDMOT && st.mot !== lMot[i]) pre.push(gword(lMot[i]));
+        if (fl & F_AXES && !(fl & F_EXPDIST) && st.abs !== lAbs[i]) pre.push(lAbs[i] ? "G90" : "G91");
+        if (fl & F_FEED) {
+          var want = fo != null ? +fo : lF[i];
+          if (fl & F_EXPF) { if (fo != null && Math.abs(want - lF[i]) > 1e-9) setF = fo; }
+          else if (Math.abs(st.f - want) > 1e-9) post.push("F" + (fo != null ? fo : num(want, 4)));
+        }
+        if (pre.length || post.length || setF != null) {
+          e = Object.assign({}, e || {});
+          e.pre = pre.concat(e.pre || []); e.post = (e.post || []).concat(post);
+          if (setF != null) e.set = Object.assign({}, e.set || {}, { F: setF });
+          mod = true;
+        }
+        var text = e ? rebuild(raw, e) : raw;
+        if (mod) { if (text.trim()) { changed.push(out.length); out.push(text); } }
+        else out.push(text);
+        if (fl & F_EXPMOT || pre.length && pre[0][0] === "G" && MOTION[Math.round(parseFloat(pre[0].slice(1)) * 10)]) st.mot = lMot[i];
+        if (fl & F_EXPDIST || pre.indexOf("G90") >= 0 || pre.indexOf("G91") >= 0) st.abs = lAbs[i];
+        if (fl & F_EXPF) st.f = setF != null ? +setF : lF[i];
+        else if (post.length) st.f = +post[0].slice(1);
+        if (e && e.set && e.set.F && !(fl & F_EXPF)) st.f = +e.set.F;
+      }
+      var a = this.after.get(i);
+      if (a) a.forEach(put);
+    }
+    this.tail.forEach(put);
+    return { text: out.join("\n") + "\n", lines: out.length, changed: changed, omap: omap };
+  };
+
+  // ---------------------------------------------------------------- the whole scan
+  function issueList(pass, after, omap, o) {
+    var list = [];
+    Object.keys(pass.found).forEach(function (id) {
+      var f = pass.found[id], c = CHECKS[id], left = after ? (after.found[id] ? after.found[id].n : 0) : f.n - f.fixed;
+      list.push({ id: id, sev: f.sev || c[0], title: c[1], why: c[2], fix: c[3], on: fixOn(o, id), n: f.n, fixed: f.fixed,
+                  left: left, extra: f.extra, lines: f.lines.map(function (l) { return [l + 1, omap ? omap[l] + 1 : l + 1]; }) });
+    });
+    if (after) Object.keys(after.found).forEach(function (id) {   // problems the fixes themselves left (should be none)
+      if (pass.found[id]) return;
+      var f = after.found[id], c = CHECKS[id];
+      list.push({ id: id, sev: f.sev || c[0], title: c[1], why: c[2], fix: null, on: false, n: 0, fixed: 0, left: f.n, extra: "after the fixes",
+                  lines: f.lines.map(function (l) { return [null, l + 1]; }) });
+    });
+    list.sort(function (a, b) { return SEVRANK[a.sev] - SEVRANK[b.sev] || (a.lines[0] ? a.lines[0][1] : 0) - (b.lines[0] ? b.lines[0][1] : 0); });
+    return list;
+  }
+  function bounds(mn, mx) {
+    if (!isFinite(mn[0])) return null;
+    var r = function (v) { return Math.round(v * 1e4) / 1e4; };
+    return { min: mn.map(r), max: mx.map(r) };
+  }
+
+  function scan(text, opts) {
+    var o = options(opts || {});
+    if (!text || !text.trim()) return { ok: false, error: "The file is empty." };
+    var p1 = new Pass(text, o, true, null, false).read();
+    var rep = p1.toolReport();
+    p1.applyFeeds(rep);
+    var edits = p1.before.size + p1.after.size + p1.repl.size + p1.wed.size + p1.fover.size + p1.rawFix.size + p1.tail.length;
+    var w = edits ? p1.write() : { text: text.replace(/\r\n?/g, "\n").replace(/\n?$/, "\n"), lines: p1.src.length, changed: [], omap: null };
+    var p2 = new Pass(w.text, o, false, p1.tinfo, true).read();   // the corrected copy, read again: what's left, and the preview
+    if (!edits) p2.found = p1.found;
+    var issues = issueList(p1, edits ? p2 : null, w.omap, o);
+    var count = function (sev, key) { return issues.filter(function (x) { return x.sev === sev; }).reduce(function (s, x) { return s + (key === "left" ? (x.left > 0 ? 1 : 0) : 1); }, 0); };
+    var segs = p2.segs.map(function (sg) { return { k: sg.k, t: sg.t, p: sg.p }; });
+    var notes = [];
+    var e0 = count("error"), w0 = count("warn"), e1 = count("error", "left"), w1 = count("warn", "left");
+    notes.push(e0 + w0 ? `${e0} error${e0 === 1 ? "" : "s"} and ${w0} warning${w0 === 1 ? "" : "s"} found; after the fixes ${e1} error${e1 === 1 ? "" : "s"} and ${w1} warning${w1 === 1 ? "" : "s"} are left.` : "No errors or warnings found.");
+    if (w.changed.length) notes.push(`${w.changed.length} line${w.changed.length === 1 ? "" : "s"} added or changed (highlighted in the G-code).`);
+    if (o.z0 === "bottom" && p1.zshift) notes.push(`Z0 is on the spoilboard: the preview measures Z from the stock top (${o.stock_t} mm up).`);
+    return {
+      ok: true, gcode: w.text, lines: w.lines, warnings: [], notes: notes,
+      segments: segs, bounds: bounds(p2.bmin, p2.bmax), cut_bounds: bounds(p2.cmin, p2.cmax),
+      time_s: Math.round(p2.time * 10) / 10, feed_distance: Math.round(p2.dist * 100) / 100,
+      scan: { linesIn: p1.src.length, units: p1.unitsAtMotion || (p1.inch ? "in" : "mm"), issues: issues, tools: rep,
+              changed: w.changed.slice(0, 50000), timeBefore: Math.round(p1.time), timeAfter: Math.round(p2.time),
+              errors: e0, warnings: w0, errorsLeft: e1, warningsLeft: w1, material: o.material },
+    };
+  }
+
+  return { scan: scan, CHECKS: CHECKS, MATERIALS: MATERIALS, DEFAULTS: DEFAULTS, recommend: recommend, chipRange: chipRange };
+})();
+if (typeof module !== "undefined" && module.exports) module.exports = GScan;
+</script>
+
+<script>
+/* output-folder.js — the common save rule for the browser tools in
+   Documents\Projects: each tool saves into the "output" folder inside its own
+   project folder, never into Downloads or onto the Desktop.
+
+   OutputFolder.save(tool, folderHint, name, data, mime)
+     tool        a short key ('phone-stand'); the chosen folder is remembered per tool
+     folderHint  the folder to pick, shown on the first save
+                 ('Documents\\Projects\\CNC\\phone-stand\\output')
+     name, data  the file name and its contents (text or Blob)
+   Returns a promise of a message to show, or null if the user cancelled.
+
+   The first save asks for the folder once (Edge/Chrome's folder dialog). The
+   choice is kept in the browser (IndexedDB), and later saves go straight
+   there; Edge may ask once per session to allow editing it. Browsers without
+   folder access get an ordinary download instead.
+
+   OutputFolder.forget(tool) makes the next save ask again.
+   Copy this file next to a tool's page and load it with <script src>; it is
+   the same file in every tool (the master is Documents\Projects\output-folder.js). */
+(function () {
+  'use strict';
+  const DB = 'output-folders', STORE = 'dirs';
+
+  function db() {
+    return new Promise((ok, fail) => {
+      const r = indexedDB.open(DB, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => fail(r.error);
+    });
+  }
+  async function getDir(tool) {
+    try {
+      const d = await db();
+      return await new Promise(ok => {
+        const q = d.transaction(STORE).objectStore(STORE).get(tool);
+        q.onsuccess = () => ok(q.result || null);
+        q.onerror = () => ok(null);
+      });
+    } catch (e) { return null; }
+  }
+  async function putDir(tool, handle) {
+    try {
+      const d = await db();
+      await new Promise(ok => {
+        const t = d.transaction(STORE, 'readwrite');
+        if (handle) t.objectStore(STORE).put(handle, tool); else t.objectStore(STORE).delete(tool);
+        t.oncomplete = ok; t.onerror = ok;
+      });
+    } catch (e) { /* the folder just isn't remembered */ }
+  }
+
+  function download(name, data, mime) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type: mime || 'text/plain' }));
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  async function folder(tool, folderHint) {
+    let dir = await getDir(tool);
+    if (dir) {
+      let perm = await dir.queryPermission({ mode: 'readwrite' });
+      if (perm !== 'granted') perm = await dir.requestPermission({ mode: 'readwrite' });
+      if (perm === 'granted') return dir;
+    }
+    // a banner while the folder dialog is open (an alert() here could use up
+    // the click that the browser requires before it opens the dialog)
+    const b = document.createElement('div');
+    b.textContent = 'Choose where this tool saves its files: pick ' + folderHint +
+                    ' (asked once; later saves go straight there)';
+    b.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:99999;padding:12px 16px;background:#fd4;' +
+      'color:#111;font:bold 14px system-ui,sans-serif;text-align:center';
+    document.body.appendChild(b);
+    try {
+      dir = await window.showDirectoryPicker({ id: tool.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32),
+                                               mode: 'readwrite', startIn: 'documents' });
+    } finally {
+      b.remove();
+    }
+    await putDir(tool, dir);
+    return dir;
+  }
+
+  // saves run one after another, so several files from one click ask for the
+  // folder only once
+  let queue = Promise.resolve();
+  function save(tool, folderHint, name, data, mime) {
+    const next = queue.then(() => saveNow(tool, folderHint, name, data, mime));
+    queue = next.catch(() => null);
+    return next;
+  }
+
+  async function saveNow(tool, folderHint, name, data, mime) {
+    if (!window.showDirectoryPicker) {
+      download(name, data, mime);
+      return `${name} went to the browser's download folder (use Edge to save into ${folderHint})`;
+    }
+    try {
+      const dir = await folder(tool, folderHint);
+      const fh = await dir.getFileHandle(name, { create: true });
+      const w = await fh.createWritable();
+      await w.write(data);
+      await w.close();
+      return `Saved ${dir.name}\\${name}`;
+    } catch (e) {
+      if (e && e.name === 'AbortError') return null;        // dialog cancelled
+      await putDir(tool, null);                             // ask again next time
+      download(name, data, mime);
+      return `Couldn't save into the output folder (${e && e.message}); ${name} was downloaded instead`;
+    }
+  }
+
+  // a short notice in the corner (for tools without a status line of their own)
+  function toast(msg) {
+    if (!msg) return;
+    const t = document.createElement('div');
+    t.textContent = msg;
+    t.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;max-width:420px;padding:10px 14px;' +
+      'background:#223;color:#eef;border:1px solid #556;border-radius:6px;font:13px system-ui,sans-serif;' +
+      'box-shadow:0 2px 10px rgba(0,0,0,.4)';
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), 5000);
+  }
+
+  // save + toast: a drop-in for a tool's old download(name, text, type)
+  function saveAndTell(tool, folderHint, name, data, mime) {
+    return save(tool, folderHint, name, data, mime).then(m => { toast(m); return m; });
+  }
+
+  // the output folder itself (asks the first time), for tools that make
+  // their own subfolders; rejects with AbortError if the dialog is cancelled
+  function dir(tool, folderHint) {
+    const next = queue.then(() => folder(tool, folderHint));
+    queue = next.catch(() => null);
+    return next;
+  }
+
+  window.OutputFolder = { save, saveAndTell, dir, toast, forget: tool => putDir(tool, null), download };
+})();
+</script>
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const uid = () => Math.random().toString(36).slice(2, 10);
+
+// the job is kept in this browser (autosave) and comes back on the next visit; Export/Import
+// moves it between browsers
+const blankJob = (post = "grbl") => ({ name: "Untitled job", units: "mm", post, direction: "climb", safe_z: 5, clearance: 1, rapid_rate: 3000,
+  tools: { "1": { name: "1/4 flat end mill", diameter: 6.35, rpm: 18000, center_cut: true, type: "flat", angle: 0, feed: 1000, plunge: 300 } }, steps: [] });
+const SAVE_KEY = "cheeseshop.job.v1";
+let saveFailed = false;
+function restoreJob() {
+  try { const j = JSON.parse(localStorage.getItem(SAVE_KEY) || "null"); return j && Array.isArray(j.steps) && j.tools ? j : null; }
+  catch (e) { return null; }
+}
+
+let api = null, OPS = [], OPMAP = {}, POSTS = [], result = null;
+let job = normalize(restoreJob() || blankJob());
+const open = new Set();
+
+function normalize(j) { (j.steps || []).forEach(s => { s.id ||= uid(); s.params ||= {}; if (s.enabled === undefined) s.enabled = true; }); j.tools ||= {}; return j; }
+function save() {
+  try { localStorage.setItem(SCAN_KEY, JSON.stringify(Object.assign({}, scanOpts, { tools: {}, fs: {} }))); } catch (e) {}
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(job)); saveFailed = false; }
+  catch (e) { saveFailed = true; }   // storage off or full (a big picture): shown in the output pane
+}
+
+function setStatus(state, text) { const s = $("#status"); s.dataset.state = state; s.textContent = text; }
+
+/* ---------- Python ---------- */
+
+// Runs the Python library: inside a Web Worker (so the page never freezes while a job is
+// computed), or in the page itself if workers aren't available. Results come back with the
+// preview points as flat Float32Arrays (x, y, z per point), transferred
+// rather than copied.
+function cheeseHost(post) {
+  let api = null;
+  return async function (m) {
+    if (m.type === "init") {
+      try {
+        const py = await loadPyodide();
+        for (const [p, text] of m.files) {
+          const path = "/home/pyodide/" + p;
+          py.FS.mkdirTree(path.slice(0, path.lastIndexOf("/")));
+          py.FS.writeFile(path, text);
+        }
+        py.runPython("import sys, importlib\nif '/home/pyodide' not in sys.path: sys.path.insert(0, '/home/pyodide')\nimportlib.invalidate_caches()");
+        api = py.pyimport("cheeseshop.api");
+        post({ type: "ready", meta: api.list_ops_json() });
+      } catch (err) { post({ type: "error", error: String(err && err.message || err) }); }
+    } else if (m.type === "scan") {
+      const t0 = performance.now(), transfer = [];
+      let r;
+      try { r = GScan.scan(m.text, JSON.parse(m.opts)); }
+      catch (err) { r = { ok: false, error: String(err && err.message || err) }; }
+      if (r.ok && r.segments) r.segments = r.segments.map(sg => {
+        const a = new Float32Array(sg.p);
+        transfer.push(a.buffer);
+        return { k: sg.k, t: sg.t, p: a };
+      });
+      post({ type: "result", id: m.id, ms: performance.now() - t0, result: r }, transfer);
+    } else if (m.type === "run") {
+      const t0 = performance.now(), transfer = [];
+      let r;
+      try { r = JSON.parse(api.run_job_json(m.job, m.post)); }
+      catch (err) { r = { ok: false, error: String(err && err.message || err) }; }
+      if (r.ok && r.segments) r.segments = r.segments.map(sg => {   // points arrive flat: x, y, z, x, y, z ...
+        const a = new Float32Array(sg.p);
+        transfer.push(a.buffer);
+        return { k: sg.k, t: sg.t, p: a };
+      });
+      post({ type: "result", id: m.id, ms: performance.now() - t0, result: r }, transfer);
+    }
+  };
+}
+const PYODIDE = "";   // never loaded here
+let worker = null, runId = 0, busy = false, queued = false, alive = false;
+const pyFiles = () => [...document.querySelectorAll('script[type="text/x-python"]')].map(b => [b.dataset.path, b.textContent.replace(/^\n/, "")]);
+const engineCode = () => [...document.querySelectorAll("script[data-engine]")].map(b => b.textContent).join("\n;\n");
+function bootFailed(msg) {
+  setStatus("error", "Python failed to load");
+  $("#pane-job").innerHTML = `<div class="empty" style="color:var(--stop)">${esc(msg)}</div>`;
+}
+function onHost(m) {
+  if (m.type === "alive") { alive = true; return; }
+  if (m.type === "ready") {
+    const meta = JSON.parse(m.meta);
+    OPS = meta.ops; POSTS = meta.posts;
+    OPS.forEach(o => OPMAP[o.id] = o);
+    api = true;
+    setStatus("ready", "Ready");
+    renderJob(); run();
+  } else if (m.type === "error") {
+    bootFailed(m.error.includes("loadPyodide") ? "Couldn't reach the Pyodide CDN. Connect to the internet once; your browser caches it afterwards." : m.error);
+  } else if (m.type === "result") {
+    busy = false;
+    lastRunMs = m.ms;
+    if (m.id === runId) { result = m.result; renderOutput(); }
+    if (queued) { queued = false; run(); } else setStatus(api || SCAN_ONLY ? "ready" : "loading", api || SCAN_ONLY ? "Ready" : "Loading Python");
+  }
+}
+function bootScanOnly() {
+  try {
+    const src = "postMessage({ type: 'alive' });\n" + engineCode() + "\n" + cheeseHost.toString() +
+      "\nconst host = cheeseHost((m, t) => postMessage(m, t || []));\nself.onmessage = e => host(e.data);";
+    worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+    worker.onmessage = e => onHost(e.data);
+    worker.onerror = e => { e.preventDefault(); scanInPage(); };
+  } catch (e) { scanInPage(); }
+  setStatus("ready", "Ready");
+  loadScan("example.nc", SCAN_SAMPLE);
+}
+function scanInPage() {   // no worker: GScan is a plain script on this page
+  const host = cheeseHost(m => setTimeout(() => onHost(m)));
+  worker = { postMessage: m => host(m) };
+  busy = false; run();
+}
+async function boot() {
+  if (SCAN_ONLY) return bootScanOnly();
+  const files = pyFiles();
+  if (!files.length) return bootFailed("No Python bundle found in this page.");
+  try {   // normal case: the library runs in a worker built from this page's own scripts
+    const src = "postMessage({ type: 'alive' });\n" + engineCode() + "\n" + cheeseHost.toString() +
+      `\nimportScripts(${JSON.stringify(PYODIDE)});\nconst host = cheeseHost((m, t) => postMessage(m, t || []));\nself.onmessage = e => host(e.data);`;
+    worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+    worker.onmessage = e => onHost(e.data);
+    worker.onerror = e => { e.preventDefault(); worker = null; bootInPage(files); };
+    worker.postMessage({ type: "init", files });
+    // a browser that won't start the worker (some lock down file:// pages) gets the page fallback
+    setTimeout(() => { if (!alive && worker && worker.terminate) { worker.terminate(); bootInPage(files); } }, 4000);
+  } catch (e) { bootInPage(files); }
+}
+function bootInPage(files) {   // fallback: same host, on the page (it freezes while computing)
+  (0, eval)(engineCode());
+  const s = document.createElement("script");
+  s.src = PYODIDE;
+  s.onload = () => {
+    const host = cheeseHost(m => setTimeout(() => onHost(m)));
+    worker = { postMessage: m => host(m) };
+    worker.postMessage({ type: "init", files });
+  };
+  s.onerror = () => bootFailed("Couldn't reach the Pyodide CDN. Connect to the internet once; your browser caches it afterwards.");
+  document.head.appendChild(s);
+}
+
+let timer = 0;
+// rerun once typing pauses; after a slow run (a big relief or V-carve) wait longer, so the
+// form stays responsive while you type
+let lastRunMs = 0;
+function schedule() { save(); clearTimeout(timer); timer = setTimeout(run, Math.min(1500, Math.max(200, 1.5 * lastRunMs))); }
+function run() {   // one run at a time; edits made meanwhile are run once it's back
+  if (scanOn) return runScan();
+  if (!api) return;
+  if (busy) { queued = true; return; }
+  busy = true;
+  runId++;
+  setStatus("loading", "Working…");
+  worker.postMessage({ type: "run", id: runId, job: JSON.stringify(job), post: job.post || "grbl" });
+}
+
+/* ---------- Job pane ---------- */
+const UNIT = t => ({ mmv: "mm", mmf: "mm/min", length: job.units === "in" ? "in" : "mm", feed: job.units === "in" ? "in/min" : "mm/min", rpm: "rpm", percent: "%", angle: "°", time: "s" }[t] || "");
+
+function field(spec, key, value, path) {
+  const val = value ?? spec.default ?? "";
+  const lab = `<span>${esc(spec.label || key)}${UNIT(spec.type) ? ` <span class="u">${UNIT(spec.type)}</span>` : ""}</span>`;
+  const tip = `title="${esc((spec.label || key) + (spec.help ? ": " + spec.help : ""))}"`;
+  const d = `data-path="${path}" data-type="${spec.type}"`;
+  switch (spec.type) {
+    case "bool": return `<div class="f wide" ${tip}>${lab}${seg(path, "bool", [[true, "On"], [false, "Off"]], !!val)}</div>`;
+    case "choice":
+      // a long list (phones, patterns) would be a wall of buttons: a drop-down instead
+      if (spec.options.length > 8) return `<label class="f wide" ${tip}>${lab}<select ${d}>${spec.options.map(o => `<option${String(o) === String(val) ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`;
+      return `<div class="f wide" ${tip}>${lab}${seg(path, "choice", spec.options.map(o => [o, o]), val)}</div>`;
+    case "longtext": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="5" spellcheck="false">${esc(val)}</textarea></label>`;
+    case "file": case "image": {
+      const has = val && typeof val === "object" && (val.text || val.data);
+      const info = !has ? "none loaded" : spec.type === "image" ? `${esc(val.name || "picture")} · ${val.w} × ${val.h} px` : `${esc(val.name || "file")} · ${(val.text.length / 1024).toFixed(1)} KB`;
+      return `<div class="f wide" ${tip}>${lab}<span class="filebox"><button type="button" class="ib" data-act="loadfile" data-path="${path}" data-type="${spec.type}" data-accept="${esc(spec.accept || (spec.type === "image" ? "image/*" : ""))}">${SVG('<path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/>')}Load</button><span class="fname">${info}</span>${has ? `<button type="button" class="ib del" data-act="clearfile" data-path="${path}" title="Remove" aria-label="Remove">${SVG(IC.del)}</button>` : ""}</span></div>`;
+    }
+    case "points": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="2" placeholder="x,y; x,y">${esc(Array.isArray(val) ? val.map(p => p.join(",")).join("; ") : val)}</textarea></label>`;
+    case "text": return `<label class="f wide" ${tip}>${lab}<input ${d} value="${esc(val)}"></label>`;
+    default: {
+      const step = spec.type === "int" ? 1 : "any";
+      const mm = `${spec.min != null ? `min="${spec.min}"` : ""} ${spec.max != null ? `max="${spec.max}"` : ""}`;
+      return `<label class="f" ${tip}>${lab}<input type="number" inputmode="decimal" step="${step}" ${mm} ${d} value="${esc(val)}"></label>`;
+    }
+  }
+}
+
+// a field with "when": {other: [values]} only shows while each other field has one of those values
+function shown(spec, vals, all) {
+  return !spec.when || Object.entries(spec.when).every(([k, ok]) => {
+    const v = vals[k] ?? all[k]?.default;
+    return ok.some(o => String(o) === String(v));
+  });
+}
+
+// a row of buttons that sets job[path]; replaces every <select>
+function seg(path, type, opts, cur) {
+  return `<span class="seg pick">${opts.map(([v, lab]) => `<button type="button" data-act="pick" data-path="${path}" data-type="${type}" data-v="${esc(v)}" aria-pressed="${String(v) === String(cur)}">${esc(lab)}</button>`).join("")}</span>`;
+}
+const toolSeg = (i, sel) => seg(`steps.${i}.tool`, "int", Object.keys(job.tools).sort((a, b) => a - b).map(n => [n, "T" + n]), sel);
+const POSTSHORT = { grbl: "GRBL", fluidnc: "FluidNC", fluidnc_m6: "FluidNC M6", linuxcnc: "LinuxCNC" };
+
+const SVG = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const OPICON = {
+  "facing.zigzag": '<path d="M3 5h18v4.5H3V14h18v4.5H3"/>',
+  "pocket.rect": '<rect x="3" y="5" width="18" height="14" rx="1.5"/><rect x="8" y="9.5" width="8" height="5" rx="1"/>',
+  "pocket.circle": '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/>',
+  "drill.points": '<circle cx="5.5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="18.5" cy="12" r="2.2"/>',
+  "profile.rect": '<rect x="3" y="5" width="18" height="14" rx="1.5" stroke-dasharray="4 2.5"/>',
+  "slot.line": '<rect x="2.5" y="9" width="19" height="6" rx="3"/>',
+  "drill.boltcircle": '<circle cx="12" cy="12" r="8" stroke-dasharray="2 3" opacity=".5"/><circle cx="12" cy="4" r="1.8"/><circle cx="19" cy="16" r="1.8"/><circle cx="5" cy="16" r="1.8"/>',
+  "drill.grill": '<circle cx="12" cy="12" r="9.5" opacity=".5"/><circle cx="8" cy="9" r="1.2"/><circle cx="12" cy="9" r="1.2"/><circle cx="16" cy="9" r="1.2"/><circle cx="10" cy="12.5" r="1.2"/><circle cx="14" cy="12.5" r="1.2"/><circle cx="8" cy="16" r="1.2"/><circle cx="12" cy="16" r="1.2"/><circle cx="16" cy="16" r="1.2"/>',
+  "pocket.counterbore": '<path d="M3 5h5v6h3v9M21 5h-5v6h-3v9"/>',
+  "path.arc": '<path d="M4 18A9 9 0 0 1 20 10"/>',
+  "engrave.bezel": '<circle cx="12" cy="12" r="6"/><path d="M12 2v3M22 12h-3M12 22v-3M2 12h3M19 5l-1.5 1.5M5 19l1.5-1.5M19 19l-1.5-1.5M5 5l1.5 1.5"/>',
+  "engrave.ruler": '<path d="M3 16h18M4 16V8M8 16v-4M12 16V9M16 16v-4M20 16V8"/>',
+  "surface.dome": '<path d="M3 18h18M5 18a7 7 0 0 1 14 0"/><path d="M8.5 18a3.5 4 0 0 1 7 0" opacity=".5"/>',
+  "test.grid": '<path d="M4 4h16v16H4zM4 9.3h16M4 14.7h16M9.3 4v16M14.7 4v16"/>',
+  "drill.grid": '<circle cx="6" cy="6" r="1.8"/><circle cx="12" cy="6" r="1.8"/><circle cx="18" cy="6" r="1.8"/><circle cx="6" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18" cy="12" r="1.8"/><circle cx="6" cy="18" r="1.8"/><circle cx="12" cy="18" r="1.8"/><circle cx="18" cy="18" r="1.8"/>',
+  "stand.phone": '<rect x="8" y="2.5" width="8" height="14" rx="1.5" transform="rotate(12 12 10)"/><path d="M3 21h18M5 21l1.5-4h11l1.5 4"/>',
+  "stand.landscape": '<rect x="2" y="6" width="7" height="13" rx="1"/><path d="M5 10v5"/><rect x="9" y="9" width="13" height="7" rx="1.5" transform="rotate(-8 9 16)"/><path d="M1 21h22"/>',
+  "box.panels": '<path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/>',
+  "box.vmitre": '<path d="M3 7h18v10H3zM3 7l4 4h10l4-4M3 17l4-4h10l4 4M7 11v2M17 11v2"/>',
+  "relief.image": '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 17l5-5 4 4 3-3 6 6"/><circle cx="15.5" cy="9" r="1.6"/>',
+  "vcarve.design": '<path d="M4 5l8 14 8-14"/><path d="M8.5 5L12 11.5 15.5 5" opacity=".5"/>',
+  "box.speaker": '<rect x="5" y="2.5" width="14" height="19" rx="1.5"/><circle cx="12" cy="9" r="3.5"/><circle cx="12" cy="9" r="1"/><circle cx="12" cy="17" r="1.8"/>',
+  "frame.scroll": '<rect x="2.5" y="4.5" width="19" height="15" rx="1"/><rect x="6.5" y="8.5" width="11" height="7"/><circle cx="4.5" cy="6.5" r="1"/><circle cx="19.5" cy="6.5" r="1"/><circle cx="4.5" cy="17.5" r="1"/><circle cx="19.5" cy="17.5" r="1"/>',
+};
+const opIcon = id => SVG(OPICON[id] || '<path d="M12 5v14M5 12h14"/>');
+const IC = {
+  up: '<path d="M6 15l6-6 6 6"/>', down: '<path d="M6 9l6 6 6-6"/>',
+  dup: '<rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/>',
+  reset: '<path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v5h5"/>', del: '<path d="M6 6l12 12M18 6L6 18"/>',
+  eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/>',
+  eyeoff: '<path d="M3 3l18 18M10.6 5.6A10 10 0 0 1 12 5.5c6.4 0 10 6.5 10 6.5a17 17 0 0 1-3 3.7M6.4 6.5A17 17 0 0 0 2 12s3.6 6.5 10 6.5a9.6 9.6 0 0 0 4.3-1"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+};
+const ib = (act, i, icon, tip, extra = "") => `<button class="ib ${extra}" data-act="${act}" data-i="${i}" title="${tip}" aria-label="${tip}">${SVG(IC[icon])}</button>`;
+let section = job.steps.length ? "ops" : "stock";
+
+/* ---------- G-code scanner ---------- */
+const SCAN_ONLY = true;   // the scanner-only page (tools/mk_scanner.py) sets this
+const SCAN_KEY = "cheeseshop.scan.v1";
+const SCAN_POSTS = [["grbl", "GRBL"], ["fluidnc", "FluidNC"], ["fluidnc_m6", "FluidNC M6"], ["linuxcnc", "LinuxCNC"]];
+const SCAN_MATERIALS = [["softwood", "Softwood"], ["hardwood", "Hardwood"], ["plywood", "Plywood"], ["mdf", "MDF"], ["acrylic", "Acrylic"], ["hdpe", "HDPE"], ["aluminium", "Aluminium"]];
+const SEV_LABEL = { error: "Error", warn: "Warning", info: "Note" };
+// an example with the usual mistakes, marked as one, for a first look
+const SCAN_SAMPLE = `(EXAMPLE FILE - a small pocket and three holes, with the usual mistakes)
+(T1 D=6.35 CR=0. - ZMIN=-3. - flat end mill)
+(T2 D=3.175 - drill)
+O1001
+(2D Pocket – roughing)
+G90 G94 G17
+T1 M6
+S18000 M3
+G0 X20 Y20
+G0 Z-1
+G1 X60 F1500
+G1 Y40
+G1 X20
+G1 Y20
+G0 X25 Y25
+G1 Z-3 F1500
+G1 X55
+G2 X60 Y30 I0 J5.03
+G1 Y35
+G1 X25
+G1 Y25
+G0 Z0.3
+G0 X80 Y20
+T2 M6
+S12000 M3
+G0 X80 Y20
+G81 X80 Y20 Z-6 R2 F200
+X80 Y30
+X80 Y40
+G80
+G0 Z15
+`;
+let scanOn = SCAN_ONLY, scanFile = null, scanSetOpen = false, scanPending = false, codeStart = 0;
+let scanOpts = (() => { try { return JSON.parse(localStorage.getItem(SCAN_KEY) || "null"); } catch (e) { return null; } })() || {};
+(function scanDefaults() {
+  const d = { post: job.post || "fluidnc", z0: "top", stock_t: +job.stock_t || 0, safe_z: job.safe_z ?? 5, clear: job.clearance ?? 1,
+              spindle: "gcode", dwell: 3, rpm_min: 8000, rpm_max: 24000, max_feed: job.rapid_rate || 3000, material: "softwood" };
+  for (const k in d) if (scanOpts[k] === undefined || scanOpts[k] === "") scanOpts[k] = d[k];
+  scanOpts.tools = {}; scanOpts.fs = {}; scanOpts.fix ||= {};   // bits and applied advice belong to one file
+})();
+const scanPayload = () => JSON.stringify(Object.assign({}, scanOpts, { job_tools: SCAN_ONLY ? {} : job.tools }));
+
+function runScan() {
+  if (!scanFile) { result = { ok: false, error: "" }; renderOutput(); return; }
+  if (!worker) return;
+  if (busy) { queued = true; return; }
+  busy = true; runId++;
+  setStatus("loading", "Scanning…");
+  worker.postMessage({ type: "scan", id: runId, text: scanFile.text, opts: scanPayload() });
+}
+function setScan(on) {
+  scanOn = on; runId++;
+  result = { ok: false, error: "" }; sim = null; view.userMoved = false; codeStart = 0;
+  $("#scanbtn")?.classList.toggle("on", on);
+  const nb = document.querySelector('.nav button[data-tab="job"]');
+  if (nb && nb.lastChild) nb.lastChild.textContent = on ? "Scan" : "Job";
+  renderJob(); renderOutput(); run();
+}
+function loadScan(name, text) {
+  scanFile = { name, text, lines: text.split("\n").length };
+  scanOpts.tools = {}; scanOpts.fs = {}; codeStart = 0; sim = null; view.userMoved = false;
+  if (!scanOn) return setScan(true);
+  renderJob(); run();
+}
+const scanName = () => (scanFile?.name || "file.nc").replace(/(\.[^.]+)?$/, m => "-fixed" + (m || ".nc"));
+function scanSave() { if (result?.ok && result.scan) download(scanName(), result.gcode, "text/plain"); }
+
+function renderScan() {
+  const o = scanOpts, num = (label, key, type, help, step) => field({ type, label, help, step }, "", o[key], "scan." + key);
+  $("#pane-job").innerHTML = `
+    <div class="scanhead">${SCAN_ONLY ? "" : `<button class="ib" data-act="scanback" title="Back to the job">${SVG('<path d="M15 6l-6 6 6 6"/>')}Job</button>`}
+      <span class="h" style="margin:0">Scan G-code</span></div>
+    <div class="desc help scanintro">Load a G-code file from any CAM program. The scanner finds what breaks bits or stops the
+      controller: rapids through the stock, missing Z lifts, the spindle off, codes GRBL or FluidNC reject, arcs they refuse,
+      bad feeds. It fixes what it can in a copy and checks each bit's feeds and speeds. Your file isn't changed.</div>
+    <div class="filebox scanfile"><button class="ib solid" data-act="scanload">${SVG('<path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/>')}Load G-code</button>
+      <span class="fname">${scanFile ? `${esc(scanFile.name)} · ${scanFile.lines.toLocaleString()} lines` : "no file loaded (or drop one on the page)"}</span>
+      ${scanFile && scanFile.text !== SCAN_SAMPLE ? "" : `<button class="ib" data-act="scansample" title="Load an example file with the usual mistakes">Example</button>`}</div>
+    <div id="scanres"></div>
+    <details class="scanset" ${scanSetOpen ? "open" : ""}><summary>Machine and stock</summary>
+      <div class="f wide" title="The controller that will run the file: what it accepts decides what is an error">Controller${seg("scan.post", "text", SCAN_POSTS, o.post)}</div>
+      <div class="f wide" title="Where Z0 was set: the checks measure everything from the stock top">Z0 is on the${seg("scan.z0", "text", [["top", "Stock top"], ["bottom", "Spoilboard"]], o.z0)}</div>
+      <div class="f wide" title="By hand: a router switched on by hand (no spindle checks)">Spindle${seg("scan.spindle", "text", [["gcode", "Run by the G-code (M3/S)"], ["manual", "Switched by hand"]], o.spindle)}</div>
+      <div class="grid">
+        ${num("Stock thickness", "stock_t", "mmv", "for the spoilboard check, and needed when Z0 is on the spoilboard; 0 = not set")}
+        ${num("Safe Z", "safe_z", "mmv", "the height the fixes lift to")}
+        ${num("Clearance", "clear", "mmv", "above the stock top, where fixes start a plunge")}
+        ${num("Top feed", "max_feed", "mmf", "the fastest your machine moves; caps the suggested feeds")}
+        ${num("Spindle min", "rpm_min", "rpm", "lowest rpm the spindle runs")}
+        ${num("Spindle max", "rpm_max", "rpm", "highest rpm the spindle runs")}
+        ${num("Spin-up", "dwell", "time", "pause after M3 before cutting")}
+      </div>
+    </details>`;
+  renderScanRes();
+}
+
+function renderScanRes() {
+  const el = $("#scanres");
+  if (!el) return;
+  if (el.contains(document.activeElement) && document.activeElement.matches("input")) { scanPending = true; return; }   // after the field is left
+  scanPending = false;
+  if (!scanFile) { el.innerHTML = ""; return; }
+  const R = result && result.ok && result.scan ? result : null;
+  if (!R) { el.innerHTML = result && result.error ? `<div class="err">${esc(result.error)}</div>` : `<div class="help">Scanning…</div>`; return; }
+  const S = R.scan, cls = S.errorsLeft ? "e" : S.warningsLeft ? "w" : "ok", pl = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const sum = `<div class="scansum ${cls}">
+      <div class="big">${S.errors + S.warnings ? `${pl(S.errors, "error")} · ${pl(S.warnings, "warning")}${cls === "ok" ? " fixed" : ""}` : "No errors or warnings"}</div>
+      <div>${S.errors + S.warnings ? `After the fixes: ${pl(S.errorsLeft, "error")}, ${pl(S.warningsLeft, "warning")} left.` : "The file looks fine for this controller."}
+        ${S.changed.length ? ` ${pl(S.changed.length, "line")} added or changed.` : ""}</div>
+      <div class="help">${S.linesIn.toLocaleString()} lines in, ${R.lines.toLocaleString()} out · run time about ${fmtTime(S.timeBefore)}${S.timeAfter !== S.timeBefore ? ` → ${fmtTime(S.timeAfter)}` : ""} · file in ${S.units === "in" ? "inches" : "mm"}</div>
+      <div class="acts"><button class="ib solid" data-act="scandl">${SVG('<path d="M4 15v5h16v-5M12 15V4M7 10l5 5 5-5"/>')}Save the fixed file</button>
+        <button class="ib" data-act="scancopy">${SVG('<rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/>')}Copy</button></div>
+    </div>`;
+  const iss = S.issues.map(i => `<div class="iss ${i.sev}${i.left ? "" : " done"}">
+      <div class="iss-h"><span class="sev">${SEV_LABEL[i.sev]}</span><span class="t">${esc(i.title)}</span><span class="cnt">${i.n > 1 ? i.n + "×" : ""}</span>
+        ${i.fix ? `<button class="ib fixb ${i.on ? "on" : ""}" data-act="scanfix" data-id="${i.id}" aria-pressed="${i.on}" title="${i.on ? "Fix is on; click to leave these lines as they are" : "Click to fix these lines"}">${i.on ? "Fixed" : "Fix"}</button>` : ""}</div>
+      <div class="iss-b">${esc(i.why)}${i.extra ? ` <span class="x">(${esc(i.extra)})</span>` : ""}
+        <div class="ln">${i.lines.map(([a, b]) => `<button class="lnk" data-act="scanline" data-out="${b}" title="${a ? `line ${a} in your file, ${b} in the fixed one` : `line ${b} in the fixed file`}">${a ?? b}</button>`).join("")}${i.n > i.lines.length ? "<span>…</span>" : ""}</div>
+        <div class="fx">${i.fix ? (i.on ? `Fix: ${esc(i.fix)}${i.fixed && i.fixed < i.n ? ` (${i.fixed} of ${i.n})` : ""}.` : `Fix off: ${esc(i.fix)}.`) : "No automatic fix."}${i.left ? ` <b>${i.left} left</b>` : ""}</div>
+      </div></div>`).join("");
+  const tools = S.tools.map(t => {
+    const p = `scan.tools.${t.key}`, r = t.rec, src = { yours: "your setting", file: "from the file's comments", job: "from this job's tools", default: "not in the file: assumed, set it here" }[t.src];
+    return `<div class="fs">
+      <div class="fs-h"><span class="tn">${t.key === "0" ? "Bit" : "T" + esc(t.key)}</span>
+        <label title="Diameter">Ø<input type="number" step="any" min="0.1" inputmode="decimal" data-path="${p}.d" data-type="number" value="${+t.d.toFixed(3)}" aria-label="diameter mm">mm</label>
+        <label title="Flutes (cutting edges)">fl<input type="number" step="1" min="1" max="8" inputmode="numeric" data-path="${p}.flutes" data-type="int" value="${t.flutes}" aria-label="flutes"></label>
+        ${seg(`${p}.type`, "text", [["flat", "Flat"], ["ball", "Ball"], ["vbit", "V"], ["drill", "Drill"]], t.type)}
+        ${t.type === "vbit" ? `<label title="Included angle">∠<input type="number" step="any" min="1" max="179" data-path="${p}.angle" data-type="number" value="${t.angle}" aria-label="V angle"></label>` : ""}</div>
+      <div class="fs-src">Size ${src}${t.label ? `: <span title="${esc(t.label)}">${esc(t.label.slice(0, 60))}</span>` : ""}</div>
+      <div class="fstw"><table class="fst"><tr><th></th><th>rpm</th><th>feed</th><th>plunge</th><th>chip mm/tooth</th></tr>
+        <tr><td>File</td><td>${Math.round(t.rpm)}${t.rpmSrc === "file" ? "" : "*"}</td><td>${t.cut ? Math.round(t.cut) : "–"}${t.cutMax > t.cut * 1.05 ? `<small> to ${Math.round(t.cutMax)}</small>` : ""}</td><td>${t.plunge ? Math.round(t.plunge) : "–"}</td><td class="${t.verdict[0]}">${t.chip ? t.chip.toFixed(3) : "–"}</td></tr>
+        <tr><td>Suggested</td><td>${r.rpm}</td><td>${r.feed}</td><td>${r.plunge}</td><td>${r.chip[0].toFixed(3)} to ${r.chip[1].toFixed(3)}</td></tr></table></div>
+      <div class="verdict ${t.verdict[0]}">Chip load ${esc(t.verdict[1])}.</div>
+      ${t.rpmSrc !== "file" ? `<div class="help">* no S in the file: ${t.rpmSrc === "dial" ? "the router's dial setting" : "the rpm below"} is assumed. ${SCAN_ONLY ? "" : ""}</div>` : ""}
+      ${r.doc ? `<div class="help">Depth per pass: ${t.docMax ? `up to ${t.docMax.toFixed(1)} mm in the file` : "no side cuts measured"}; about ${r.doc.toFixed(1)} mm for a full-width pass in ${esc(SCAN_MATERIALS.find(m => m[0] === scanOpts.material)?.[1].toLowerCase() || "")}.</div>` : ""}
+      ${t.notes.map(n => `<div class="help">${esc(n)}</div>`).join("")}
+      ${t.cut > 0 ? `<button class="ib wide-btn ${t.apply ? "on" : ""}" data-act="scanfs" data-k="${esc(t.key)}" aria-pressed="${t.apply}">${t.apply ? "Applied to the fixed file (click to undo)" : `Apply ${scanOpts.spindle === "gcode" ? r.rpm + " rpm and " : ""}these feeds to the fixed file`}</button>` : ""}
+    </div>`;
+  }).join("");
+  el.innerHTML = sum + `<div class="h">Problems</div>` + (iss || `<div class="help">None found.</div>`) +
+    `<div class="h">Feeds and speeds</div>
+     <div class="f wide" title="The material the file cuts: sets the chip load and depth advice">Material${seg("scan.material", "text", SCAN_MATERIALS, scanOpts.material)}</div>
+     ${tools || `<div class="help">No cutting moves found.</div>`}
+     <div class="help">Chip loads are the usual router figures for a rigid machine; the advice aims at the low end and stays under your top feed. Air-cut a new file first.</div>`;
+}
+
+// jump to a line of the corrected file in the G-code pane
+function scanJump(n) {
+  if (!result?.ok) return;
+  const lines = result.gcode.split("\n");
+  if (n - 1 < codeStart || n - 1 >= codeStart + 6000) { codeStart = Math.max(0, n - 1000); showCode(lines); }
+  const nav = $(".nav");
+  if (nav && getComputedStyle(nav).display !== "none") nav.querySelector('button[data-tab="code"]')?.click();
+  const el = $(`#gcode [data-l="${n}"]`);
+  if (!el) return;
+  el.scrollIntoView({ block: "center" });
+  el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1600);
+}
+
+function renderJob() {
+  if (scanOn) return renderScan();
+  const last = job.steps.length - 1;
+  const steps = job.steps.map((s, i) => {
+    const op = OPMAP[s.op];
+    const isOpen = open.has(s.id);
+    if (!op) return `<div class="step"><div class="step-h"><span class="n">${i + 1}</span><span class="name" style="color:var(--stop)">Unknown ${esc(s.op)}</span>${ib("del", i, "del", "Delete step", "del")}</div></div>`;
+    const fields = Object.entries(op.params).filter(([, spec]) => shown(spec, s.params, op.params))
+      .map(([k, spec]) => spec.stock && +job.stock_t > 0
+        ? field(Object.assign({}, spec, { label: spec.label + " (Stock)", help: "the job's stock thickness, shared with the Stock step and every operation that uses one" }), k, job.stock_t, "stock_t")
+        : field(spec, k, s.params[k], `steps.${i}.params.${k}`)).join("");
+    return `<div class="step ${isOpen ? "open" : ""} ${s.enabled ? "" : "off"}" data-id="${s.id}">
+      <div class="step-h" data-act="toggle" data-i="${i}" title="${esc(op.description || "")}">
+        <span class="n">${i + 1}</span><span class="si">${opIcon(s.op)}</span><span class="name">${esc(op.name)}</span>
+        ${toolSeg(i, s.tool)}
+        <span class="acts">
+          ${ib("en", i, s.enabled ? "eye" : "eyeoff", s.enabled ? "Skip this step" : "Include this step", s.enabled ? "" : "on")}
+          ${ib("up", i, "up", "Move up")}${ib("down", i, "down", "Move down")}
+          ${ib("dup", i, "dup", "Duplicate")}${ib("reset", i, "reset", "Reset to defaults")}
+          ${ib("del", i, "del", "Delete", "del")}
+        </span>
+      </div>
+      <div class="step-b"><div class="grid">${fields}</div></div></div>`;
+  }).join("").replace(/data-act="up" data-i="0"/, '$& disabled').replace(new RegExp(`data-act="down" data-i="${last}"`), '$& disabled');
+
+  const tools = Object.keys(job.tools).sort((a, b) => a - b).map(n => {
+    const t = job.tools[n];
+    return `<div class="tool"><span class="tn">T${n}</span>
+      <input data-path="tools.${n}.name" data-type="text" value="${esc(t.name)}" aria-label="T${n} name">
+      <input type="number" step="any" min="0.01" inputmode="decimal" data-path="tools.${n}.diameter" data-type="number" value="${t.diameter}" aria-label="T${n} diameter" title="Diameter">
+      <input type="number" step="100" min="0" inputmode="numeric" data-path="tools.${n}.rpm" data-type="number" value="${t.rpm}" aria-label="T${n} rpm" title="Spindle rpm">
+      <button class="ib ${t.center_cut !== false ? "on" : ""}" data-act="pick" data-path="tools.${n}.center_cut" data-type="bool" data-v="${t.center_cut === false}" title="${t.center_cut !== false ? "Center-cutting: can plunge straight down. Click if it can't." : "Not center-cutting: operations on auto will ramp or helix in. Click if it can plunge."}" aria-label="T${n} can plunge">${SVG('<path d="M12 3v14M7 12l5 5 5-5M5 21h14"/>')}</button>
+      <button class="ib del" data-act="deltool" data-n="${n}" title="Delete T${n}" aria-label="Delete T${n}">${SVG(IC.del)}</button></div>
+      <div class="tool2"><span></span>${seg(`tools.${n}.type`, "text", [["flat", "Flat"], ["ball", "Ball"], ["vbit", "V-bit"], ["drill", "Drill"]], t.type || "flat")}
+      ${(t.type || "flat") === "vbit" ? `<label title="Included angle">∠<input type="number" step="any" min="1" max="179" data-path="tools.${n}.angle" data-type="number" value="${t.angle || ""}" placeholder="60" aria-label="T${n} angle"></label>` : "<span></span>"}
+      <label title="Feed, used by operations whose feed is 0">F<input type="number" step="any" min="1" data-path="tools.${n}.feed" data-type="number" value="${t.feed ?? 1000}" aria-label="T${n} feed"></label>
+      <label title="Plunge feed, used by operations whose plunge is 0">Fz<input type="number" step="any" min="1" data-path="tools.${n}.plunge" data-type="number" value="${t.plunge ?? 300}" aria-label="T${n} plunge"></label></div>`;
+  }).join("");
+
+  const stockSet = +job.stock_w > 0 && +job.stock_d > 0;
+  const tabs = [["stock", "1 Stock", '<path d="M3 8l9-4 9 4-9 4zM3 8v8l9 4 9-4V8M12 12v8"/>'],
+                ["tools", `2 Tools ${Object.keys(job.tools).length}`, '<path d="M9 3h6v4l-1 1v9l-2 4-2-4V8L9 7z"/>'],
+                ["ops", `3 Operations ${job.steps.length}`, '<path d="M4 6h16M4 12h16M4 18h10"/>'],
+                ["setup", "Machine", IC.gear]];
+  const next = (k, lab) => `<button class="ib solid wide-btn" data-act="sec" data-v="${k}">${lab} →</button>`;
+  const body = {
+    stock: `
+      <div class="desc help" style="margin:0 0 8px">The block you are cutting. Its size places the work zero, draws the
+        stock in the preview and warns when a cut runs off it; its thickness fills every operation that asks for one.</div>
+      <label class="f wide">Job name<input data-path="name" data-type="text" value="${esc(job.name || "")}"></label>
+      <div class="grid" style="margin-top:6px">
+        ${field({ type: "length", label: "Width (X)", help: "0 = not set" }, "", job.stock_w ?? 0, "stock_w")}
+        ${field({ type: "length", label: "Depth (Y)", help: "0 = not set" }, "", job.stock_d ?? 0, "stock_d")}
+        ${field({ type: "length", label: "Thickness", help: "used by every operation that asks for one; 0 = each sets its own" }, "", job.stock_t ?? 0, "stock_t")}
+      </div>
+      <div class="f wide" title="Where the machine's X0 Y0 is on the stock. Anything but front-left needs the width and depth.">Work zero${seg("zero", "text", [["front-left", "Front-left"], ["centre", "Centre"], ["back-left", "Back-left"], ["front-right", "Front-right"], ["back-right", "Back-right"]], job.zero || "front-left")}</div>
+      <div class="help">Z0 = the top of the stock.</div>
+      ${next("tools", "Next: tools")}`,
+    setup: `
+      <div class="f wide">Machine${seg("post", "text", POSTS.map(p => [p.name, POSTSHORT[p.name] || p.label]), job.post)}</div>
+      <div class="f wide" title="inches: every number, including the defaults, is read as inches; check each field">Units${seg("units", "text", [["mm", "Millimeters"], ["in", "Inches"]], job.units === "in" ? "in" : "mm")}</div>
+      <div class="f wide" title="Default for every operation set to auto. Climb: better finish, needs a rigid machine with no backlash. Conventional: safer on belt-driven or loose machines.">Cut direction${seg("direction", "text", [["climb", "Climb"], ["conventional", "Conventional"]], job.direction || "climb")}</div>
+      <div class="grid" style="margin-top:6px">
+        ${field({ type: "length", label: "Safe Z" }, "", job.safe_z, "safe_z")}
+        ${field({ type: "length", label: "Clearance", help: "above stock top" }, "", job.clearance, "clearance")}
+        ${field({ type: "feed", label: "Rapid", help: "for time estimates" }, "", job.rapid_rate, "rapid_rate")}
+      </div>`,
+    tools: `
+      <div class="tool-head"><span></span><span>Name</span><span>Ø ${UNIT("length")}</span><span>rpm</span><span title="Center-cutting (can plunge)">Plunge</span><span></span></div>
+      <div class="tools">${tools}</div>
+      <button class="ib wide-btn" data-act="addtool">${SVG(IC.plus)}Add tool</button>
+      ${next("ops", "Next: operations")}`,
+    ops: `
+      <div class="opbar">${OPS.map(o => `<button class="ib" data-act="add" data-op="${o.id}" title="${esc(o.description || o.name)}">${opIcon(o.id)}${esc(o.name)}</button>`).join("")}</div>
+      ${stockSet ? "" : `<div class="help" style="display:flex;align-items:center;gap:8px;margin-bottom:6px">No stock size yet: set it to see the block in the preview and catch cuts that run off it. <button class="ib" data-act="sec" data-v="stock">Stock</button></div>`}
+      <div class="steps">${steps || `<div class="empty">Tap an operation above.</div>`}</div>`,
+  };
+  $("#pane-job").innerHTML = `
+    <div class="menu">${tabs.map(([k, lab, ic]) => `<button class="ib ${section === k ? "on" : ""}" data-act="sec" data-v="${k}" title="${k === "setup" ? "Machine: post-processor, units, cut direction, heights" : lab}">${SVG(ic)}${k === "setup" ? "" : lab}</button>`).join("")}</div>
+    ${body[section]}`;
+}
+
+const MEM_KEY = "cheeseshop.opmem.v1";
+const MEM_SKIP = new Set(["file", "image"]);      // big or file-bound: not carried to new steps
+let opMem = (() => { try { return JSON.parse(localStorage.getItem(MEM_KEY) || "{}") || {}; } catch (e) { return {}; } })();
+function memSave() { try { localStorage.setItem(MEM_KEY, JSON.stringify(opMem)); } catch (e) {} }
+function remember(s) {
+  const op = OPMAP[s.op];
+  if (!op) return;
+  const params = {};
+  for (const [k, v] of Object.entries(s.params || {})) if (!MEM_SKIP.has(op.params[k]?.type)) params[k] = v;
+  opMem[s.op] = { params, tool: s.tool };
+  memSave();
+}
+function recall(opId) {
+  const m = opMem[opId];
+  return m ? { params: structuredClone(m.params || {}), tool: job.tools[m.tool] ? +m.tool : null } : { params: {}, tool: null };
+}
+function setPath(path, raw, type, el) {
+  const keys = path.split(".");
+  let o = job;
+  if (keys[0] === "scan") { keys.shift(); o = scanOpts; }
+  for (let i = 0; i < keys.length - 1; i++) o = o[keys[i]] ??= {};
+  let v = raw;
+  if (type === "bool") v = el.checked;
+  else if (type === "int") v = raw === "" ? "" : parseInt(raw, 10);
+  else if (!["text", "longtext", "choice", "points"].includes(type)) v = raw === "" ? "" : parseFloat(raw);
+  o[keys.at(-1)] = v;
+  if (keys[0] === "steps" && (keys[2] === "params" || keys[2] === "tool") && job.steps[+keys[1]]) remember(job.steps[+keys[1]]);
+}
+
+$("#pane-job").addEventListener("input", e => {
+  const el = e.target;
+  if (!el.dataset.path) return;
+  setPath(el.dataset.path, el.value, el.dataset.type, el);
+  if (el.tagName === "SELECT") renderJob();   // other fields may show or hide with it
+  if (/^stock_/.test(el.dataset.path)) { sim = null; if (!view.userMoved) fit(); draw(); }
+  if (el.dataset.path.endsWith(".enabled")) el.closest(".step").classList.toggle("off", !el.checked);
+  schedule();
+});
+function onAct(e) {
+  const t = e.target.closest("[data-act]");
+  if (!t || t.disabled || e.target.matches("select,input,textarea")) return;
+  const i = +t.dataset.i, a = t.dataset.act, S = job.steps;
+  if (a === "toggle") { const id = S[i].id; open.has(id) ? open.delete(id) : open.add(id); t.parentElement.classList.toggle("open"); return; }
+  if (a === "sec") { section = t.dataset.v; renderJob(); return; }
+  if (a === "scan") return setScan(!scanOn);
+  if (a === "scanback") return setScan(false);
+  if (a === "scanload") return $("#scanfile").click();
+  if (a === "scansample") return loadScan("example.nc", SCAN_SAMPLE);
+  if (a === "scandl") return scanSave();
+  if (a === "scanline") return scanJump(+t.dataset.out);
+  if (a === "scancopy") {
+    if (!result?.ok) return;
+    navigator.clipboard.writeText(result.gcode).then(() => { t.classList.add("on"); setTimeout(() => t.classList.remove("on"), 1400); },
+      () => { scanJump(1); const r = document.createRange(); r.selectNodeContents($("#gcode")); getSelection().removeAllRanges(); getSelection().addRange(r); });
+    return;
+  }
+  if (a === "scanfix" || a === "scanfs") {
+    const on = t.getAttribute("aria-pressed") !== "true";
+    if (a === "scanfix") scanOpts.fix[t.dataset.id] = on; else scanOpts.fs[t.dataset.k] = on;
+    t.setAttribute("aria-pressed", on); t.classList.toggle("on", on);
+    return schedule();
+  }
+  if (a === "pick") {
+    const v = t.dataset.type === "bool" ? t.dataset.v === "true" : t.dataset.v;
+    setPath(t.dataset.path, v, t.dataset.type === "bool" ? "text" : t.dataset.type, t);
+  }
+  if (a === "loadfile") { fileTarget = { path: t.dataset.path, type: t.dataset.type }; $("#paramfile").accept = t.dataset.accept || ""; $("#paramfile").click(); return; }
+  if (a === "clearfile") setPath(t.dataset.path, "", "text", t);
+  if (a === "en") S[i].enabled = !S[i].enabled;
+  if (a === "add") {
+    const m = recall(t.dataset.op);
+    const ns = { id: uid(), op: t.dataset.op, tool: m.tool || +Object.keys(job.tools)[0] || 1, enabled: true, params: m.params };
+    S.push(ns); open.clear(); open.add(ns.id);
+  }
+  if (a === "del") S.splice(i, 1);
+  if (a === "up") [S[i - 1], S[i]] = [S[i], S[i - 1]];
+  if (a === "down") [S[i + 1], S[i]] = [S[i], S[i + 1]];
+  if (a === "dup") { const c = structuredClone(S[i]); c.id = uid(); S.splice(i + 1, 0, c); open.add(c.id); }
+  if (a === "reset") { S[i].params = {}; delete opMem[S[i].op]; memSave(); }
+  if (a === "addtool") { const n = Math.max(0, ...Object.keys(job.tools).map(Number)) + 1; job.tools[n] = { name: `Tool ${n}`, diameter: 3.175, rpm: 18000, type: "flat", angle: 0, feed: 1000, plunge: 300 }; }
+  if (a === "deltool") {
+    const n = t.dataset.n;
+    if (job.steps.some(s => +s.tool === +n)) { alert(`T${n} is used by an operation. Change those steps first.`); return; }
+    delete job.tools[n];
+  }
+  if (a === "export") return exportJob();
+  if (a === "import") return $("#importer").click();
+  if (a === "new") {
+    if (!confirm("Start a new job? The current job is replaced.")) return;
+    job = normalize(blankJob(job.post || "grbl"));
+    open.clear();
+    section = "stock";
+  }
+  renderJob(); schedule();
+}
+// clicking into a field highlights its contents so typing replaces them;
+// a second click places the cursor for a partial edit
+let justFocused = null;
+$("#pane-job").addEventListener("focusin", e => {
+  const el = e.target;
+  if (!el.matches("input:not([type=checkbox]),textarea") || !el.dataset.path) return;
+  el.dataset.prev = el.value; el.select(); justFocused = el;
+});
+$("#pane-job").addEventListener("mouseup", e => {
+  if (e.target === justFocused) { e.preventDefault(); justFocused = null; }  // keep the highlight after the focusing click
+});
+$("#pane-job").addEventListener("focusout", e => {
+  const el = e.target;
+  if (el.dataset.prev === undefined) return;
+  if (el.value === "") { el.value = el.dataset.prev; setPath(el.dataset.path, el.value, el.dataset.type, el); schedule(); }
+  delete el.dataset.prev;
+  if (justFocused === el) justFocused = null;
+});
+$("#pane-job").addEventListener("keydown", e => {
+  const el = e.target;
+  if (e.key === "Enter" && el.matches("input")) el.blur();
+  if (e.key === "Escape" && el.dataset.prev !== undefined) {
+    el.value = el.dataset.prev; setPath(el.dataset.path, el.value, el.dataset.type, el); schedule(); el.blur();
+  }
+});
+$("#pane-job").addEventListener("click", onAct);
+$("#pane-job").addEventListener("toggle", e => { if (e.target.matches?.(".scanset")) scanSetOpen = e.target.open; }, true);
+$("#pane-job").addEventListener("focusout", () => setTimeout(() => { if (scanPending) renderScanRes(); }));
+$("#scanfile").addEventListener("change", async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (f) loadScan(f.name, await f.text());
+});
+// drop a G-code file anywhere on the page to scan it
+document.addEventListener("dragover", e => { if ([...(e.dataTransfer?.types || [])].includes("Files")) e.preventDefault(); });
+document.addEventListener("drop", async e => {
+  const f = e.dataTransfer?.files?.[0];
+  if (!f || /\.(json|svg|dxf|png|jpe?g|gif|webp)$/i.test(f.name)) return;
+  e.preventDefault();
+  loadScan(f.name, await f.text());
+});
+$("#proj").addEventListener("click", onAct);
+
+// Saves go into one folder picked on the first save and remembered after
+// (Documents\Projects\Cheese Shop\output on the author's PC); browsers
+// without folder access download instead.
+let dlCap = null;
+if (window.claude && window.claude.use) window.claude.use("downloads").then(d => { dlCap = d; }, () => {});
+function download(name, text, type) {
+  if (dlCap) {   // in a Claude artifact: .nc isn't a type it hands out, .txt is
+    const fn = name + ".txt";
+    return dlCap.save({ filename: fn, data: text }).then(
+      () => OutputFolder.toast(`Saved ${fn}: rename it to .nc if your sender wants that`),
+      e => { if (e && e.code !== "declined") OutputFolder.toast("Couldn't save the file here: use Copy and paste it into a file"); });
+  }
+  if (window.claude && window.claude.use) return OutputFolder.toast("Saving isn't available here: use Copy and paste it into a file");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: type || "text/plain" }));
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+const slug = () => (job.name || "job").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "job";
+function exportJob() { const { ...j } = job; download(slug() + ".json", JSON.stringify({ ...j, steps: j.steps.map(({ id, ...s }) => s) }, null, 2), "application/json"); }
+// file and picture fields: a file is kept in the job as text; a picture as greyscale, at most
+// IMG_MAX px on its longer side (transparency on white), base64 - so jobs export whole
+const IMG_MAX = 600;
+let fileTarget = null;
+async function readParamFile(f, type) {
+  if (type !== "image") {
+    const text = await f.text(), out = { name: f.name, text };
+    if (/\.svg$/i.test(f.name) || /<svg[\s>]/i.test(text.slice(0, 2000))) {
+      if (typeof CSEngine === "undefined" || !CSEngine.importShapes)   // the V-carve importer, on the page
+        (0, eval)(["csengine.js", "vcarve.js"].map(n => document.querySelector(`script[data-engine="${n}"]`).textContent).join("\n;\n"));
+      out.shapes = CSEngine.importShapes(f.name, text);
+      if (!out.shapes.paths.length) throw new Error("no shapes found in it");
+    }
+    return out;
+  }
+  const bmp = await createImageBitmap(f);
+  const k = Math.min(1, IMG_MAX / Math.max(bmp.width, bmp.height));
+  const w = Math.max(8, Math.round(bmp.width * k)), h = Math.max(8, Math.round(bmp.height * k));
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, w, h); g.imageSmoothingQuality = "high"; g.drawImage(bmp, 0, 0, w, h);
+  const px = g.getImageData(0, 0, w, h).data;
+  let bin = "";
+  for (let i = 0, p = 0; i < w * h; i++, p += 4) bin += String.fromCharCode(Math.round(0.2126 * px[p] + 0.7152 * px[p + 1] + 0.0722 * px[p + 2]));
+  return { name: f.name, w, h, data: btoa(bin) };
+}
+$("#paramfile").addEventListener("change", async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f || !fileTarget) return;
+  const { path, type } = fileTarget; fileTarget = null;
+  try { setPath(path, await readParamFile(f, type), "text"); renderJob(); schedule(); }
+  catch (err) { alert(`Couldn't read ${f.name}: ${err.message}`); }
+});
+$("#importer").addEventListener("change", async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { job = normalize(JSON.parse(await f.text())); open.clear(); section = job.steps.length ? "ops" : "stock"; renderJob(); schedule(); }
+  catch (err) { alert("That file isn't a valid job: " + err.message); }
+  e.target.value = "";
+});
+
+/* ---------- Output ---------- */
+function fmtTime(s) { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), r = s % 60; return h ? `${h}h ${m}m` : m ? `${m}m ${r}s` : `${r}s`; }
+function rng(b, i) { return b ? `${+b.min[i].toFixed(2)} to ${+b.max[i].toFixed(2)}` : "–"; }
+
+function renderOutput() { renderOutput0(); if (scanOn) renderScanRes(); }
+function renderOutput0() {
+  const m = $("#msgs"), st = $("#stats"), g = $("#gcode");
+  if (!result.ok) {
+    const empty = scanOn ? !scanFile || !result.error : !job.steps.some(s => s.enabled);
+    m.innerHTML = empty ? `<div style="color:var(--muted)">${scanOn ? (scanFile ? "" : "Load a G-code file to scan it.") : "Add an operation to start."}</div>` : `<div class="err">${esc(result.error)}</div>`;
+    if (empty) { st.innerHTML = ""; g.innerHTML = ""; draw(); }
+    $("#cv").style.opacity = .35;
+    return;
+  }
+  $("#cv").style.opacity = 1;
+  m.innerHTML = (saveFailed ? `<div class="warn">This job is too big for the browser to keep (or storage is off) - use Export to save it.</div>` : "") +
+    (result.notes || []).map(n => `<div class="note">${esc(n)}</div>`).join("") +
+    result.warnings.map(w => `<div class="warn">${esc(w)}</div>`).join("");
+  const b = result.cut_bounds || result.bounds;
+  st.innerHTML = [["Lines", result.lines], ["Cycle time", "~" + fmtTime(result.time_s)], ["X cut", rng(b, 0)], ["Y cut", rng(b, 1)], ["Z cut", rng(b, 2)]]
+    .map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${k}</span></div>`).join("");
+  showCode(result.gcode.split("\n"));
+  if (!view.userMoved) fit();
+  draw();
+}
+
+// the G-code pane shows 6000 lines at a time (from codeStart); scanned files mark the lines the fixes changed
+function showCode(lines) {
+  const g = $("#gcode"), N = 6000, chg = scanOn && result.scan ? new Set(result.scan.changed) : null;
+  if (lines.length && lines[lines.length - 1] === "") lines.pop();
+  const a = lines.length > N ? Math.min(codeStart, lines.length - N) : 0, b = Math.min(lines.length, a + N);
+  const fmt = l => l.startsWith("(") || l === "%" ? `<span class="c">${esc(l)}</span>` : l.startsWith("M0") ? `<span class="w">${esc(l)}</span>` : esc(l);
+  const out = a > 0 ? [`<span class="c">(… ${a} lines above)</span>`] : [];
+  for (let k = a; k < b; k++) out.push(chg ? `<span data-l="${k + 1}"${chg.has(k) ? ' class="chg"' : ""}>${fmt(lines[k])}</span>` : fmt(lines[k]));
+  if (b < lines.length) out.push(`<span class="c">(… ${lines.length - b} more lines in the download)</span>`);
+  g.innerHTML = out.join("\n");
+}
+$("#dl").addEventListener("click", () => result?.ok && (scanOn ? scanSave() : download(slug() + ".nc", result.gcode, "text/plain")));
+$("#copy").addEventListener("click", async () => {
+  if (!result?.ok) return;
+  const c = $("#copy");
+  try { await navigator.clipboard.writeText(result.gcode); c.title = "Copied"; }
+  catch (e) { const r = document.createRange(); r.selectNodeContents($("#gcode")); getSelection().removeAllRanges(); getSelection().addRange(r); c.title = "Selected"; }
+  c.classList.add("on");
+  setTimeout(() => { c.classList.remove("on"); c.title = "Copy G-code"; }, 1400);
+});
+
+/* ---------- Preview canvas ---------- */
+const cv = $("#cv"), ctx = cv.getContext("2d");
+const view = { mode: "top", s: 1, ox: 0, oy: 0, userMoved: false };
+const proj = p => view.mode !== "side" ? [p[0], p[1]] : [p[0], p[2]];
+
+function size() {
+  const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1;
+  cv.width = Math.max(1, r.width * d); cv.height = Math.max(1, r.height * d);
+  ctx.setTransform(d, 0, 0, d, 0, 0);
+  return r;
+}
+// the stock as [x0, y0, x1, y1] (machine X/Y after the work zero), or null when its size isn't set
+function stockRect() {
+  if (scanOn) return null;
+  const w = +job.stock_w, d = +job.stock_d;
+  if (!(w > 0 && d > 0)) return null;
+  const z = job.zero || "front-left";
+  const zx = z === "centre" ? w / 2 : z.endsWith("right") ? w : 0, zy = z === "centre" ? d / 2 : z.startsWith("back") ? d : 0;
+  return [-zx, -zy, w - zx, d - zy];
+}
+function fit() {
+  if (!result?.ok || !result.bounds) return;
+  const r = cv.getBoundingClientRect(); if (!r.width) return;
+  const a = view.mode !== "side" ? [0, 1] : [0, 2], sr = stockRect(), t = +(scanOn ? scanOpts.stock_t : job.stock_t) || 0;
+  const b = { min: result.bounds.min.slice(), max: result.bounds.max.slice() };
+  if (sr) { b.min[0] = Math.min(b.min[0], sr[0]); b.max[0] = Math.max(b.max[0], sr[2]); b.min[1] = Math.min(b.min[1], sr[1]); b.max[1] = Math.max(b.max[1], sr[3]); }
+  if (t > 0) b.min[2] = Math.min(b.min[2], -t);
+  const w = Math.max(1e-3, b.max[a[0]] - b.min[a[0]]), h = Math.max(1e-3, b.max[a[1]] - b.min[a[1]]);
+  view.s = Math.min((r.width - 40) / w, (r.height - 40) / h);
+  view.ox = r.width / 2 - (b.min[a[0]] + w / 2) * view.s;
+  view.oy = r.height / 2 + (b.min[a[1]] + h / 2) * view.s;
+  view.userMoved = false;
+}
+const X = v => view.ox + v * view.s, Y = v => view.oy - v * view.s;
+
+function niceStep(px) { const raw = 60 / view.s, p = 10 ** Math.floor(Math.log10(raw)), n = raw / p; return (n < 2 ? 2 : n < 5 ? 5 : 10) * p; }
+
+function draw() {
+  const r = size();
+  ctx.clearRect(0, 0, r.width, r.height);
+  if (!result?.ok) return;
+  // grid
+  const st = niceStep();
+  ctx.lineWidth = 1; ctx.strokeStyle = "rgba(214,170,74,.06)"; ctx.beginPath();
+  for (let gx = Math.floor(-view.ox / view.s / st) * st; X(gx) < r.width; gx += st) { ctx.moveTo(X(gx) + .5, 0); ctx.lineTo(X(gx) + .5, r.height); }
+  for (let gy = Math.floor((view.oy - r.height) / view.s / st) * st; Y(gy) > 0; gy += st) { ctx.moveTo(0, Y(gy) + .5); ctx.lineTo(r.width, Y(gy) + .5); }
+  ctx.stroke();
+  // axes at origin
+  ctx.strokeStyle = "rgba(214,170,74,.35)"; ctx.beginPath();
+  ctx.moveTo(X(0), Y(0)); ctx.lineTo(X(0) + 28, Y(0)); ctx.moveTo(X(0), Y(0)); ctx.lineTo(X(0), Y(0) - 28); ctx.stroke();
+  ctx.fillStyle = "rgba(214,170,74,.6)"; ctx.font = "11px JetBrains Mono, monospace";
+  ctx.fillText("X", X(0) + 31, Y(0) + 4); ctx.fillText(view.mode !== "side" ? "Y" : "Z", X(0) - 3, Y(0) - 32);
+  ctx.fillText(`grid ${+st.toPrecision(3)} ${scanOn ? "mm" : job.units}`, 10, r.height - 10);
+
+  drawStock();
+  if (view.mode === "sim") return drawSim(r);
+  const zmin = result.bounds.min[2], zr = Math.max(1e-6, 0 - zmin);
+  const side = view.mode === "side";
+  // rapids: one dashed path
+  const rp = new Path2D();
+  for (const sg of result.segments) if (sg.k === "r") {
+    const p = sg.p;
+    let on = false;
+    for (let i = 0; i < p.length; i += 3) {
+      if (p[i] !== p[i]) continue;   // NaN: position not known yet
+      const sx = X(p[i]), sy = Y(side ? p[i + 2] : p[i + 1]);
+      on ? rp.lineTo(sx, sy) : rp.moveTo(sx, sy);
+      on = true;
+    }
+  }
+  ctx.setLineDash([3, 4]); ctx.strokeStyle = "rgba(214,170,74,.28)"; ctx.lineWidth = 1; ctx.stroke(rp);
+  ctx.setLineDash([]);
+  // feeds: deeper = brighter, in 8 depth bands - one path and one stroke per band. Tiny
+  // segments (fine curves zoomed out) add up: a line is drawn from the last point drawn once
+  // the path has moved half a pixel
+  const BANDS = 8, bands = Array.from({ length: BANDS }, () => new Path2D()), holes = Array.from({ length: BANDS }, () => new Path2D());
+  for (const sg of result.segments) if (sg.k === "f") {
+    const p = sg.p;
+    let lx = NaN, ly = NaN, lz = NaN, pz = NaN;
+    for (let i = 0; i < p.length; i += 3) {
+      const x = p[i], y = p[i + 1], z = p[i + 2];
+      if (x !== x) continue;
+      if (lx !== lx) { lx = x; ly = y; lz = z; pz = z; continue; }
+      const d = Math.min(1, Math.max(0, -Math.min(lz, z) / zr)), band = Math.round(d * (BANDS - 1));
+      const sx0 = X(lx), sy0 = Y(side ? lz : ly), sx1 = X(x), sy1 = Y(side ? z : y);
+      if (Math.abs(sx1 - sx0) < .5 && Math.abs(sy1 - sy0) < .5) {
+        if (!side && pz >= -1e-6 && z < -1e-6) { holes[band].moveTo(sx1 + 3, sy1); holes[band].arc(sx1, sy1, 3, 0, 7); }  // plunge from the top: a hole
+        pz = z;
+        continue;
+      }
+      bands[band].moveTo(sx0, sy0); bands[band].lineTo(sx1, sy1);
+      lx = x; ly = y; lz = z; pz = z;
+    }
+  }
+  ctx.lineWidth = 1.2; ctx.lineJoin = "round";
+  for (let b = 0; b < BANDS; b++) {
+    const d = b / (BANDS - 1);
+    ctx.strokeStyle = `rgba(${Math.round(156 + 90 * d)},${Math.round(114 + 110 * d)},${Math.round(36 + 102 * d)},${.45 + .55 * d})`;
+    ctx.stroke(bands[b]); ctx.stroke(holes[b]);
+  }
+}
+
+// the stock: its outline from above, or its thickness from the side
+function drawStock() {
+  const sr = stockRect(), t = +(scanOn ? scanOpts.stock_t : job.stock_t) || 0;
+  if (!sr && !(t > 0)) return;
+  const side = view.mode === "side";
+  let x0, y0, x1, y1;
+  if (side) {
+    const xs = sr ? [sr[0], sr[2]] : [result.bounds.min[0], result.bounds.max[0]];
+    [x0, x1] = xs; y0 = t > 0 ? -t : result.bounds.min[2]; y1 = 0;
+  } else {
+    if (!sr) return;
+    [x0, y0, x1, y1] = sr;
+  }
+  ctx.fillStyle = "rgba(214,170,74,.05)"; ctx.strokeStyle = "rgba(214,170,74,.45)"; ctx.lineWidth = 1; ctx.setLineDash([6, 4]);
+  ctx.fillRect(X(x0), Y(y1), (x1 - x0) * view.s, (y1 - y0) * view.s);
+  ctx.strokeRect(X(x0) + .5, Y(y1) + .5, (x1 - x0) * view.s, (y1 - y0) * view.s);
+  ctx.setLineDash([]);
+  ctx.fillStyle = "rgba(214,170,74,.6)"; ctx.font = "11px JetBrains Mono, monospace";
+  const lab = side ? `stock ${t > 0 ? +t.toFixed(2) + " thick" : ""}` : `stock ${+(+job.stock_w).toFixed(1)} × ${+(+job.stock_d).toFixed(1)}${t > 0 ? " × " + +t.toFixed(2) : ""}`;
+  ctx.fillText(lab, X(x0) + 4, Y(y1) - 5);
+}
+
+// ---- simulated cut: every feed stamped into a heightmap with its tool's shape ----
+let sim = null;
+function simulate() {
+  if (sim && sim.result === result) return sim;
+  const b = result.cut_bounds;
+  if (!b) return null;
+  let rmax = 0;
+  for (const sg of result.segments) if (sg.k === "f" && sg.t) rmax = Math.max(rmax, sg.t[0] / 2);
+  const x0 = b.min[0] - rmax - 2, y0 = b.min[1] - rmax - 2, x1 = b.max[0] + rmax + 2, y1 = b.max[1] + rmax + 2;
+  const cell = Math.max(0.08, Math.max(x1 - x0, y1 - y0) / 700);
+  const nx = Math.ceil((x1 - x0) / cell) + 1, ny = Math.ceil((y1 - y0) / cell) + 1, h = new Float32Array(nx * ny);
+  const stamps = {}, gouges = new Map();
+  const stamp = t => {   // cells under the tool and how far above its tip each one is
+    const key = t.join("/");
+    if (stamps[key]) return stamps[key];
+    const R = t[0] / 2, n = Math.ceil(R / cell), out = [];
+    for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) {
+      const r = Math.hypot(i, j) * cell;
+      if (r > R) continue;
+      const dz = t[1] === "ball" ? R - Math.sqrt(R * R - r * r) : t[1] === "vbit" && t[2] > 0 ? r / Math.tan(t[2] * Math.PI / 360) : 0;
+      out.push(i, j, dz);
+    }
+    return (stamps[key] = out);
+  };
+  for (const sg of result.segments) {
+    const p = sg.p, feed = sg.k === "f", st = feed ? stamp(sg.t || [3.175, "flat", 0]) : null;
+    for (let k = 3; k < p.length; k += 3) {
+      const a = [p[k - 3], p[k - 2], p[k - 1]], c = [p[k], p[k + 1], p[k + 2]];
+      if (a[0] !== a[0] || c[0] !== c[0]) continue;
+      const n = Math.max(1, Math.ceil(Math.hypot(c[0] - a[0], c[1] - a[1]) / (cell * 0.8)));
+      for (let s = feed ? 0 : 1; s <= n; s++) {
+        const x = a[0] + (c[0] - a[0]) * s / n, y = a[1] + (c[1] - a[1]) * s / n, z = a[2] + (c[2] - a[2]) * s / n;
+        const ci = Math.round((x - x0) / cell), cj = Math.round((y - y0) / cell);
+        if (!feed) {   // a rapid below the surface left there = through wood
+          if (z < 0 && ci >= 0 && cj >= 0 && ci < nx && cj < ny && z < h[cj * nx + ci] - 0.05) gouges.set(ci + "," + cj, [x, y]);
+          continue;
+        }
+        if (z >= 0) continue;
+        for (let q = 0; q < st.length; q += 3) {
+          const i = ci + st[q], j = cj + st[q + 1];
+          if (i < 0 || j < 0 || i >= nx || j >= ny) continue;
+          const v = z + st[q + 2], idx = j * nx + i;
+          if (v < h[idx]) h[idx] = v;
+        }
+      }
+    }
+  }
+  let zmin = 0;
+  for (let i = 0; i < h.length; i++) if (h[i] < zmin) zmin = h[i];
+  const img = new ImageData(nx, ny), zr = Math.max(1e-6, -zmin);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const v = h[j * nx + i], d = -v / zr;
+    const gx = (h[j * nx + Math.min(nx - 1, i + 1)] - h[j * nx + Math.max(0, i - 1)]) / (2 * cell);
+    const gy = (h[Math.min(ny - 1, j + 1) * nx + i] - h[Math.max(0, j - 1) * nx + i]) / (2 * cell);
+    const light = Math.max(0.35, Math.min(1.25, 0.9 - 0.45 * gx + 0.45 * gy));   // lit from the top left
+    const k = (light * (1 - 0.55 * d));
+    const o = ((ny - 1 - j) * nx + i) * 4;
+    img.data[o] = 214 * k; img.data[o + 1] = 170 * k; img.data[o + 2] = 106 * k; img.data[o + 3] = 255;
+  }
+  const can = document.createElement("canvas");
+  can.width = nx; can.height = ny; can.getContext("2d").putImageData(img, 0, 0);
+  return (sim = { result, can, x0, y0, x1: x0 + (nx - 1) * cell, y1: y0 + (ny - 1) * cell, gouges: [...gouges.values()], zmin });
+}
+function drawSim(r) {
+  const S = simulate();
+  if (!S) return;
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(S.can, X(S.x0), Y(S.y1), (S.x1 - S.x0) * view.s, (S.y1 - S.y0) * view.s);
+  ctx.fillStyle = "#e5484d";
+  S.gouges.forEach(([x, y]) => { ctx.beginPath(); ctx.arc(X(x), Y(y), 4, 0, 7); ctx.fill(); });
+  ctx.fillStyle = "rgba(230,230,230,.85)"; ctx.font = "12px JetBrains Mono, monospace";
+  ctx.fillText(`simulated cut · deepest ${(-S.zmin).toFixed(2)} ${scanOn ? "mm" : job.units}` + (S.gouges.length ? ` · ${S.gouges.length} rapid gouges (red)` : " · no rapid gouges"), 10, 18);
+}
+
+// pan / zoom: mouse wheel, drag, pinch
+const ptrs = new Map(); let pinch0 = null;
+cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.offsetX, e.offsetY]); if (ptrs.size === 2) pinch0 = null; });
+cv.addEventListener("pointermove", e => {
+  if (!ptrs.has(e.pointerId)) return;
+  const prev = ptrs.get(e.pointerId); ptrs.set(e.pointerId, [e.offsetX, e.offsetY]);
+  if (ptrs.size === 1) { view.ox += e.offsetX - prev[0]; view.oy += e.offsetY - prev[1]; }
+  else if (ptrs.size === 2) {
+    const [a, b] = [...ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    if (pinch0) zoomAt(c[0], c[1], d / pinch0);
+    pinch0 = d;
+  }
+  view.userMoved = true; draw();
+});
+const up = e => { ptrs.delete(e.pointerId); pinch0 = null; };
+cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
+cv.addEventListener("wheel", e => { e.preventDefault(); zoomAt(e.offsetX, e.offsetY, Math.exp(-e.deltaY * .0015)); view.userMoved = true; draw(); }, { passive: false });
+cv.addEventListener("dblclick", () => { fit(); draw(); });
+function zoomAt(x, y, k) { view.ox = x - (x - view.ox) * k; view.oy = y - (y - view.oy) * k; view.s *= k; }
+$("#fit").addEventListener("click", () => { fit(); draw(); });
+const zoomBtn = k => { const r = cv.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, k); view.userMoved = true; draw(); };
+$("#zin").addEventListener("click", () => zoomBtn(1.4));
+$("#zout").addEventListener("click", () => zoomBtn(1 / 1.4));
+$("#viewmode").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  view.mode = b.dataset.v;
+  $("#viewmode").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b));
+  fit(); draw();
+});
+new ResizeObserver(() => { if (!view.userMoved) fit(); draw(); }).observe($(".canvas-wrap"));
+
+/* ---------- Tabs (narrow layouts) ---------- */
+$(".nav").addEventListener("click", e => {
+  const b = e.target.closest("button[data-tab]"); if (!b) return;
+  document.querySelectorAll(".nav button").forEach(x => x.setAttribute("aria-selected", x === b));
+  document.querySelectorAll(".pane").forEach(p => p.classList.toggle("active", p.dataset.tab === b.dataset.tab));
+  if (b.dataset.tab === "view") requestAnimationFrame(() => { if (!view.userMoved) fit(); draw(); });
+});
+
+boot();
+</script>
+</body>
+</html>

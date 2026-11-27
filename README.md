@@ -5,6 +5,9 @@ Chrome, Firefox), pick your stock, your bits and a list of operations, and downl
 GRBL, FluidNC or LinuxCNC. Nothing to install: the toolpath library is Python running in the page
 (Pyodide, fetched from its CDN the first time, then cached by the browser).
 
+**Online:** [the full app](https://james90630.github.io/cheeseshop/cheeseshop.html) ·
+[the G-code Scanner on its own](https://james90630.github.io/cheeseshop/gscan.html) (GitHub Pages).
+
 > Want to build your own from scratch instead? **[Cheese for All](https://github.com/james90630/cheese-for-all)**
 > is a single prompt that has any recent Claude rebuild the whole app.
 
@@ -39,6 +42,23 @@ them between machines as `.json`.
 
 Every op also has an **Origin** (put the cut's centre, a corner or an edge middle at Place X/Y).
 
+### G-code scanner
+
+The **Scan** button (or [`gscan.html`](gscan.html), the scanner on its own) checks G-code from any
+CAM program before it reaches the machine. Load a file, or drop it on the page:
+
+- **Problems**, worst first, each with its line numbers (click one to see it in the G-code) and a
+  **Fix** toggle: rapids through the stock, rapid plunges, moves with the Z height unknown, the
+  spindle off, missing feeds, arcs GRBL/FluidNC reject, drilling cycles and M6 that GRBL doesn't
+  know, broken comments, non-ASCII characters, missing G21/G90/M30, low tool changes, and more.
+- **Feeds and speeds** for each bit: the file's chip load against the material's range, and
+  advice within your machine's top feed and spindle range (Apply writes it into the copy).
+- **Machine and stock**: controller, where Z0 is (stock top or spoilboard), spindle run by G-code
+  or switched by hand, safe Z, top feed.
+
+The fixed copy is shown in Preview/Sim and the G-code pane (changed lines highlighted); Save the
+fixed file writes `name-fixed.nc`. Your file is never changed.
+
 ## Building it
 
 The page is generated from the files here; it needs Python 3 (and Node.js for the tests).
@@ -54,10 +74,10 @@ python tests/ui_flow.py out/cheeseshop.html   # browser check (pip install playw
 | --- | --- |
 | `base/cheeseshop.base.html` | The original page. Never edited; every build starts from it. |
 | `src/cheeseshop/` | Python modules that replace or add to the page's `cheeseshop` package (ops, core, post, sim). |
-| `adapters/` | JavaScript glue for the bundled generators (`scrollframe.js` is the scroll-frame generator, `horncarve.js` the stand's 3D horn carving, `csengine.js` the engine registry). |
+| `adapters/` | JavaScript glue for the bundled generators (`scrollframe.js` is the scroll-frame generator, `horncarve.js` the stand's 3D horn carving, `csengine.js` the engine registry, `gscan.js` the G-code scanner). |
 | `vendor/` | The generator engines the page bundles (box panels, V-bit box, phone stand, image carve, V-Carve Studio). Refresh with `python tools/sync_vendor.py [projects folder]`. |
-| `tools/` | Build steps: `mk_boxes.py`, `mk_groups.py` (engines), `mk_html.py` + `round4-6.py` (page patches, in order), `extract.py` (page → folder for tests). |
-| `tests/` | `t_ops.py` (op checks), `ui_flow.py` (browser flow), `diagnose.py` (air cuts / wasted moves), `vc_dupes.js`, `frame_view.js`, `probe.js`, and helpers. |
+| `tools/` | Build steps: `mk_boxes.py`, `mk_groups.py` (engines), `mk_html.py` + `round4-7.py` (page patches, in order; round 7 is the scanner), `mk_scanner.py` (the scanner-only page), `extract.py` (page → folder for tests). |
+| `tests/` | `t_scan.js` + `mk_samples.py` (scanner checks; every op's G-code must scan clean), `ui_scan.py` (scanner in the browser), `t_ops.py` (op checks), `ui_flow.py` (browser flow), `diagnose.py` (air cuts / wasted moves), `vc_dupes.js`, `frame_view.js`, `probe.js`, and helpers. |
 | `out/` | Build output (ignored by git). |
 
 How it stays quick: Python runs in a **Web Worker** built from the page's own scripts (falling

@@ -28,6 +28,7 @@ def main():
         shutil.rmtree(ENG)
     os.makedirs(ENG)
     shutil.copy(os.path.join(HERE, "adapters", "csengine.js"), ENG)
+    shutil.copy(os.path.join(HERE, "adapters", "gscan.js"), ENG)   # the G-code scanner: plain JS, no bundling
     step(os.path.join(HERE, "tools", "mk_boxes.py"), VENDOR, ENG)
     step(os.path.join(HERE, "tools", "mk_groups.py"), VENDOR, os.path.join(HERE, "adapters"), ENG)
     page = os.path.join(OUT, "cheeseshop.html")
@@ -42,9 +43,15 @@ def main():
         step(os.path.join(HERE, "tools", "extract.py"), page, x)
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
         subprocess.run([sys.executable, os.path.join(HERE, "tests", "t_ops.py"), x], check=True, env=env)
+        smp = os.path.join(OUT, "samples")   # the scanner: its cases, then every op's G-code must scan clean
+        step(os.path.join(HERE, "tests", "mk_samples.py"), x, smp)
+        subprocess.run(["node", os.path.join(HERE, "tests", "t_scan.js"), smp], check=True)
+    # the scanner on its own: a page for GitHub Pages and the Claude artifact
+    step(os.path.join(HERE, "tools", "mk_scanner.py"), page, os.path.join(OUT, "gscan.html"), os.path.join(OUT, "gscan-artifact.html"))
     if "--release" in sys.argv:
         shutil.copy2(page, os.path.join(HERE, "cheeseshop.html"))
-        print("released", os.path.join(HERE, "cheeseshop.html"))
+        shutil.copy2(os.path.join(OUT, "gscan.html"), os.path.join(HERE, "gscan.html"))
+        print("released", os.path.join(HERE, "cheeseshop.html"), "and gscan.html")
     if "--install" in sys.argv:
         live = os.path.join(os.path.dirname(HERE), "cheeseshop.html")
         if os.path.exists(live):

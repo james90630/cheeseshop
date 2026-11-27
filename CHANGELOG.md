@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.0 (2026-11-27)
+
+- **G-code scanner** (the Scan button): load G-code from any CAM and it finds what breaks bits or
+  stops the controller: rapids through the stock or skimming it, rapid plunges, XY moves with Z
+  unknown (start, after a tool change), the spindle off or M4, no spin-up pause, feed moves with no
+  F, fast plunges, arcs GRBL/FluidNC reject (radius error 33) or R arcs that can't exist, drilling
+  cycles and M6 on GRBL, unknown codes and letters, broken comments, non-ASCII characters (bytes
+  GRBL reads as real-time commands), missing G21/G90/M30, low tool changes and program ends, G92,
+  G28, spoilboard cuts. Each fixable problem has a Fix toggle; the copy keeps the file's modal
+  state, units and G91 around every inserted line, and is read again to show what is left.
+  Preview and Sim draw the copy; changed lines are highlighted; line numbers jump to the G-code.
+- **Feeds and speeds** per bit: chip load from the file's rpm and feeds against the material's
+  range, advice kept under the machine's top feed and the spindle's rpm range, depth per pass,
+  plunge; "Apply" writes the advice into the copy.
+- The scanner is JavaScript (`adapters/gscan.js`), so it runs before Python loads. The same page
+  without Python is **`gscan.html`**: the scanner on its own (GitHub Pages, and a Claude artifact).
+- Tests: `tests/t_scan.js` (one file per mistake, and every op's own G-code must scan clean),
+  `tests/ui_scan.py` (browser). Fixed the "Â·" shown in file and picture fields.
+
 ## 0.3.3 (2026-11-25)
 
 - **Saves go into one folder**: the .nc download and job export write into a folder picked on the
