@@ -501,6 +501,7 @@ var GScan = (function () {
     }
     var zmin = Math.min(z0, z1), st = this.stats(), t = D / f * 60;
     if (st.first < 0) st.first = i;
+    if (this.rpm > 0) st.lastRpm = this.rpm;
     if (L < 1e-6 && z1 > z0 + 1e-6) {   // straight up
       if (!how.nofix && !how.arc && z0 < 0.5) {
         var rf = this.can("slow_retract") && this.replace(i, [rebuild(this.raw(i), { del: ["G1", "G01"], pre: ["G0"] })]);
@@ -983,11 +984,16 @@ var GScan = (function () {
     var o = this.o, me = this, out = [];
     Object.keys(this.tools).sort(function (a, b) { return a - b; }).forEach(function (k) {
       var st = me.tools[k], t = me.toolOf(k);
-      var fileRpm = topKey(st.rh), rpm = fileRpm > 0 ? fileRpm : t.rpm || 18000;
+      var fileRpm = topKey(st.rh) || st.lastRpm, rpm = fileRpm > 0 ? fileRpm : t.rpm || 18000;
       var rpmSrc = fileRpm > 0 ? "file" : o.spindle === "manual" ? "dial" : t.rpm ? "tool" : "assumed";
       var depth = -st.zmin, rec = recommend(t, rpm, o, t.type === "vbit" || t.type === "ball" ? depth : null);
       var cut = weightedMedian(st.fh), plunge = weightedMedian(st.ph);
-      var chip = cut > 0 ? cut / (rpm * rec.flutes) : 0, v = verdict(chip, rec.chip);
+      var drills = !(cut > 0) && plunge > 0;   // a drill (or a bit that only plunges): its chip comes from the plunge feed
+      if (drills) {   // drilling takes about half the side-cutting chip
+        rec.chip = [rec.chip[0] / 2, rec.chip[1] / 2];
+        rec.plunge = rec.feed = Math.round(Math.min(rpm * rec.flutes * rec.chip[0], o.max_feed / 3));
+      }
+      var chip = (drills ? plunge : cut) / (rpm * rec.flutes) || 0, v = verdict(chip, rec.chip);
       var docs = [], cnt = 0, docMax = 0;
       st.doc.forEach(function (c, d) { docs.push([d, c]); });
       docs.sort(function (a, b) { return b[0] - a[0]; });
@@ -995,7 +1001,8 @@ var GScan = (function () {
       var notes = [];
       if (rec.capped) notes.push("Your top feed (" + o.max_feed + " mm/min) is the limit for this bit: run the spindle at about " + rec.rpm + " rpm to keep a proper chip.");
       if (rec.doc && docMax > rec.doc * 1.3) notes.push("Passes up to " + num(docMax, 1) + " mm deep. For this bit in " + MATERIALS[o.material][0].toLowerCase() + " keep a full-width pass to about " + num(rec.doc, 1) + " mm.");
-      if (plunge > rec.plunge * 1.25) notes.push("Plunges at " + num(plunge, 0) + " mm/min; about " + rec.plunge + " suits this bit.");
+      if (drills) notes.push("This bit only plunges: its chip load is worked out from the plunge feed (half the side-cutting chip suits drilling).");
+      else if (plunge > rec.plunge * 1.25) notes.push("Plunges at " + num(plunge, 0) + " mm/min; about " + rec.plunge + " suits this bit.");
       if (t.type === "vbit" || t.type === "ball") notes.push("Chip load worked out for the " + num(rec.deff, 2) + " mm this bit cuts with at " + num(depth, 2) + " mm deep.");
       if (rpm < o.rpm_min || rpm > o.rpm_max) notes.push("The file runs the spindle at " + rpm + " rpm, outside its " + o.rpm_min + "-" + o.rpm_max + " range.");
       out.push({ key: k, d: t.d, flutes: rec.flutes, type: t.type, angle: t.angle, src: t.src, label: (me.tinfo[k] || {}).label || "",
@@ -1081,6 +1088,7 @@ var GScan = (function () {
     if (after) Object.keys(after.found).forEach(function (id) {   // problems the fixes themselves left (should be none)
       if (pass.found[id]) return;
       var f = after.found[id], c = CHECKS[id];
+      if ((f.sev || c[0]) === "info") return;
       list.push({ id: id, sev: f.sev || c[0], title: c[1], why: c[2], fix: null, on: false, n: 0, fixed: 0, left: f.n, extra: "after the fixes",
                   lines: f.lines.map(function (l) { return [null, l + 1]; }) });
     });
