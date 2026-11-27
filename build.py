@@ -3,7 +3,8 @@
     python build.py            -> out/cheeseshop.html
     python build.py --test     -> also runs the op tests against the built page (needs Node.js)
     python build.py --release  -> also copies it to ./cheeseshop.html (the ready-to-open page in the repo)
-    python build.py --install  -> also copies it next to this folder (the old one goes to out/previous.html)
+    python build.py --install  -> also copies it and gscan.html next to this folder (the old one goes to
+                                  out/previous.html); tools/desktop_icons.ps1 puts icons for them on the desktop
 
 The generator engines are read from vendor/ (refresh it from their project folders with
 tools/sync_vendor.py); see README.md.
@@ -57,11 +58,9 @@ def main():
         if os.path.exists(live):
             shutil.copy2(live, os.path.join(OUT, "previous.html"))
         shutil.copy2(page, live)
-        print("installed", live)
-        desk = os.path.join(os.path.expanduser("~"), "Desktop", "cheeseshop.html")
-        if os.path.exists(desk):   # the copy the author opens
-            shutil.copy2(page, desk)
-            print("installed", desk)
+        scan = os.path.join(os.path.dirname(HERE), "gscan.html")
+        shutil.copy2(os.path.join(OUT, "gscan.html"), scan)
+        print("installed", live, "and", scan, "(the desktop icons from tools/desktop_icons.ps1 open these)")
 
 
 if __name__ == "__main__":
