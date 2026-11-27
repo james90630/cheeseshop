@@ -8,6 +8,15 @@ GRBL, FluidNC or LinuxCNC. Nothing to install: the toolpath library is Python ru
 **Online:** [the full app](https://james90630.github.io/cheeseshop/cheeseshop.html) ·
 [the G-code Scanner on its own](https://james90630.github.io/cheeseshop/gscan.html) (GitHub Pages).
 
+| G-code Scanner | Cheese Shop |
+| :---: | :---: |
+| <img src="qr/gscan-qr.svg" width="180" alt="QR code: james90630.github.io/cheeseshop/gscan.html"> | <img src="qr/cheeseshop-qr.svg" width="180" alt="QR code: james90630.github.io/cheeseshop/cheeseshop.html"> |
+| [gscan.html](https://james90630.github.io/cheeseshop/gscan.html) | [cheeseshop.html](https://james90630.github.io/cheeseshop/cheeseshop.html) |
+
+Scan to open on a phone or another computer. Printable cards with the name and address under the
+code: [`qr/gscan-qr-card.png`](qr/gscan-qr-card.png), [`qr/cheeseshop-qr-card.png`](qr/cheeseshop-qr-card.png)
+(`python tools/mk_qr.py` makes them again).
+
 > Want to build your own from scratch instead? **[Cheese for All](https://github.com/james90630/cheese-for-all)**
 > is a single prompt that has any recent Claude rebuild the whole app.
 

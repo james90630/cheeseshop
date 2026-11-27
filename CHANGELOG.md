@@ -18,6 +18,10 @@
   without Python is **`gscan.html`**: the scanner on its own (GitHub Pages, and a Claude artifact).
 - Tests: `tests/t_scan.js` (one file per mistake, and every op's own G-code must scan clean),
   `tests/ui_scan.py` (browser). Fixed the "Â·" shown in file and picture fields.
+- Both pages are online through GitHub Pages
+  ([scanner](https://james90630.github.io/cheeseshop/gscan.html),
+  [full app](https://james90630.github.io/cheeseshop/cheeseshop.html)), with QR codes in `qr/`
+  (shown in the README) for handing out.
 
 ## 0.3.3 (2026-11-25)
 
