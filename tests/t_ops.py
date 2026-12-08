@@ -99,6 +99,18 @@ def run(label, op, params, tool=6.35, dx=0.0, dy=0.0, engine=None, eparams=None)
     return r
 
 
+# ---- rudder angle sensor (native) ----
+r = run("rudder sensor, 1/8in bit", "marine.rudder_sensor", {"stockT": 12.7}, tool=3.175)
+if r["ok"]:
+    cb = r["cut_bounds"]
+    check(abs(cb["min"][2] - (-13.0)) < 1e-6, f"rudder sensor: cuts through the 12.7 sheet + 0.3 ({cb['min'][2]})")
+    check("magnet chamber 7.40 deep" in " ".join(r["notes"]), "rudder sensor: chamber = gap - cover + head + magnet")
+r2 = api.run_job(job("marine.rudder_sensor", {}, 6.35))
+check(not r2["ok"] and "smaller than the 6.35 bit" in r2["error"], "rudder sensor: a 1/4in bit can't make the M6 bore")
+r3 = api.run_job(job("marine.rudder_sensor", {"stockT": 9.5, "gap": 3}, 3.175))
+check(not r3["ok"] and "chamber" in r3["error"], "rudder sensor: thin sheet + big gap refused")
+
+
 # ---- drill grid (native) ----
 r = api.run_job(job("drill.grid", {"x": 10, "y": 20, "width": 100, "length": 50, "spacing_x": 20, "spacing_y": 20,
                                    "margin": 5, "align": "centred", "depth": 4}))

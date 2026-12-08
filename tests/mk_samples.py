@@ -17,6 +17,8 @@ for op in api.list_ops():
     tool = {"name": "t1", "diameter": 6.35, "rpm": 18000, "type": "flat", "feed": 1000, "plunge": 300}
     if op["id"] in ("vcarve.design", "frame.scroll", "box.vmitre"):
         tool.update(type="vbit", angle=60 if op["id"] != "box.vmitre" else 90)
+    if op["id"] == "marine.rudder_sensor":   # its M6 bore needs a bit under 6.2
+        tool.update(diameter=3.175)
     for post in ("grbl", "fluidnc", "linuxcnc"):
         job = {"name": op["id"], "units": "mm", "safe_z": 5, "clearance": 1, "rapid_rate": 3000, "post": post,
                "tools": {"1": tool}, "steps": [{"op": op["id"], "tool": 1, "params": {}}]}
