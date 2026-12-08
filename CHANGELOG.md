@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Rudder angle sensor (AS5600)** (Projects): a housing for an AS5600 magnetic angle module, cut
+  from the top of one sheet of HDPE or acetal: a base with the board pocket (potted in epoxy),
+  cable channel, mounting flange and screw pilots; a bearing cap (fitted upside down) with the
+  magnet chamber, its depth set from the mating face so the magnet-to-chip gap doesn't depend on
+  the sheet; an input arm with link-rod holes; and a jig that centres the magnet on the bolt head.
+  Tests in `tests/t_ops.py`; its G-code is in the scanner's clean check.
+
 ## 0.4.0 (2026-11-27)
 
 - **G-code scanner** (the Scan button): load G-code from any CAM and it finds what breaks bits or

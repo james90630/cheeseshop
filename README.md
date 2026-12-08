@@ -46,7 +46,7 @@ them between machines as `.json`.
 | Slots | Straight slot, Arc / circle groove |
 | Engraving | Dial / bezel ticks, Ruler scale, V-carve (SVG / DXF / built-in ornaments), Scroll frame |
 | Surfacing | Dome / dish, Image relief (picture → 3D carving) |
-| Projects | Box panels (rabbet or butt), V-bit mitre box, Phone stand, Landscape speaker stand, Speaker enclosure |
+| Projects | Box panels (rabbet or butt), V-bit mitre box, Phone stand, Landscape speaker stand, Speaker enclosure, Rudder angle sensor (AS5600) |
 | Testing | Test pattern |
 
 Every op also has an **Origin** (put the cut's centre, a corner or an edge middle at Place X/Y).
