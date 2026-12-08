@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>3D model</title>
+<style>
+  :root { --bg: #f4f2ec; --ink: #23262b; --dim: #6b6f76; --line: #d9d5ca; --card: #fffdf8; --acc: #c8892b; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+  header { position: fixed; top: 12px; left: 14px; right: 14px; pointer-events: none; }
+  header > div { max-width: calc(100% - 120px); }
+  header h1 { margin: 0; font-size: 17px; font-weight: 650; }
+  header .sub { color: var(--dim); font-size: 12.5px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 2px 10px #0000000f; }
+  #legend { position: fixed; top: 12px; right: 12px; pointer-events: auto; padding: 8px 10px; max-height: 55vh; overflow: auto;
+    min-width: 190px; max-width: calc(100% - 24px); }
+  #legend summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+  #legend label { display: flex; align-items: center; gap: 7px; padding: 2px 0; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  #legend i { width: 12px; height: 12px; border-radius: 3px; border: 1px solid #0003; flex: none; }
+  #notes { margin: 6px 0 0; padding: 0; list-style: none; color: var(--dim); font-size: 12px; max-width: 280px; white-space: normal; }
+  #notes li { margin-top: 4px; }
+  #bar { position: fixed; left: 10px; right: 10px; bottom: 12px; margin: 0 auto; max-width: 640px; padding: 10px 14px 8px; }
+  input[type=range] { min-width: 0; }
+  #bar .row { display: flex; align-items: center; gap: 10px; }
+  #play { flex: none; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: var(--acc);
+    color: #fff; font-size: 14px; cursor: pointer; }
+  input[type=range] { flex: 1; accent-color: var(--acc); height: 28px; }
+  #stages { display: flex; justify-content: space-between; margin: 2px 0 0 44px; }
+  #stages button { border: 0; background: none; padding: 4px 2px; font: inherit; font-size: 12.5px; color: var(--dim); cursor: pointer; }
+  #stages button.on { color: var(--ink); font-weight: 650; }
+  #hint { text-align: center; color: var(--dim); font-size: 11.5px; margin-top: 2px; }
+  @media (max-width: 640px) { #legend { min-width: 0; } #notes { display: none; } header h1 { font-size: 15px; }
+    #stages { margin-left: 0; } #stages button { font-size: 12px; } #hint { display: none; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<header>
+  <div><h1 id="title"></h1><div class="sub" id="sub"></div></div>
+  <details id="legend" class="card" open><summary>Parts</summary><div id="list"></div><ul id="notes"></ul></details>
+</header>
+<div id="bar" class="card">
+  <div class="row"><button id="play" title="Play">&#9654;</button><input id="s" type="range" min="0" max="300" value="0"></div>
+  <div id="stages"></div>
+  <div id="hint">drag to turn &middot; right-drag or two fingers to move &middot; wheel or pinch to zoom &middot; double-click to reset</div>
+</div>
+<script>
+const D = /*DATA*/null;
+const STAGES = D.assembly ? ["Sheet", "Parts out", "Exploded", "Assembled"] : ["Sheet", "Parts out", "Laid out", "On the bench"];
+document.title = D.title + " – 3D model";
+document.getElementById("title").textContent = D.title;
+document.getElementById("sub").textContent = D.file + " · " + D.stock + " mm stock";
+for (const n of D.notes) { const li = document.createElement("li"); li.textContent = n; document.getElementById("notes").append(li); }
+if (innerWidth < 640) document.getElementById("legend").open = false;
+
+// ---------- GL
+const cv = document.getElementById("c");
+const gl = cv.getContext("webgl", { antialias: true, alpha: false });
+const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o);
+  if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw gl.getShaderInfoLog(o); return o; };
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, `
+  attribute vec3 p; attribute vec3 n; uniform mat4 M, VP; varying vec3 vn, vw;
+  void main() { vec4 w = M * vec4(p, 1.0); vw = w.xyz; vn = mat3(M) * n; gl_Position = VP * w; }`));
+gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, `
+  precision mediump float; uniform vec3 col, eye; uniform float a; varying vec3 vn, vw;
+  void main() {
+    vec3 n = normalize(vn), v = normalize(eye - vw);
+    if (dot(n, v) < 0.0) n = -n;
+    vec3 l1 = normalize(v + vec3(0.25, 0.2, 0.6)), l2 = normalize(vec3(-0.5, -0.3, 0.8));
+    float d = 0.34 + 0.5 * max(dot(n, l1), 0.0) + 0.22 * max(dot(n, l2), 0.0) + 0.08 * n.z;
+    float s = pow(max(dot(n, normalize(l1 + v)), 0.0), 40.0) * 0.18;
+    gl_FragColor = vec4(col * d + s, a);
+  }`));
+gl.linkProgram(prog); gl.useProgram(prog);
+const A = { p: gl.getAttribLocation(prog, "p"), n: gl.getAttribLocation(prog, "n") };
+const U = {}; for (const k of ["M", "VP", "col", "eye", "a"]) U[k] = gl.getUniformLocation(prog, k);
+gl.enable(gl.DEPTH_TEST); gl.clearColor(0.957, 0.949, 0.925, 1);
+
+const dec = (b, T) => { const s = atob(b), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new T(u.buffer); };
+const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+const items = D.items.map(it => {
+  const V = dec(it.v, Float32Array), F = dec(it.f, Uint32Array), n = F.length;
+  const buf = new Float32Array(n * 6);
+  for (let t = 0; t < n; t += 3) {
+    const a = F[t] * 3, b = F[t + 1] * 3, c = F[t + 2] * 3;
+    const ux = V[b] - V[a], uy = V[b + 1] - V[a + 1], uz = V[b + 2] - V[a + 2];
+    const vx = V[c] - V[a], vy = V[c + 1] - V[a + 1], vz = V[c + 2] - V[a + 2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+    for (let k = 0; k < 3; k++) { const s = F[t + k] * 3, o = (t + k) * 6;
+      buf[o] = V[s]; buf[o + 1] = V[s + 1]; buf[o + 2] = V[s + 2]; buf[o + 3] = nx; buf[o + 4] = ny; buf[o + 5] = nz; }
+  }
+  const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, buf, gl.STATIC_DRAW);
+  return { ...it, vb, count: n, rgb: hex(it.color), on: true };
+});
+
+// ---------- legend
+const groups = [];
+for (const it of items) if (!groups.find(g => g.name === it.group)) groups.push({ name: it.group, color: it.color, kind: it.kind });
+const list = document.getElementById("list");
+for (const g of groups) {
+  const lab = document.createElement("label");
+  lab.innerHTML = `<input type="checkbox" checked><i style="background:${g.color}"></i><span></span>`;
+  lab.querySelector("span").textContent = g.name;
+  lab.querySelector("input").onchange = e => { for (const it of items) if (it.group === g.name) it.on = e.target.checked; draw(); };
+  list.append(lab);
+}
+
+// ---------- maths
+const lerp = (a, b, u) => a + (b - a) * u, clamp = x => Math.min(1, Math.max(0, x));
+const ease = u => u * u * (3 - 2 * u);
+function pose(it, s) {
+  const k = Math.min(2, Math.floor(s)), u = ease(clamp(s - k));
+  const p = [0, 1, 2].map(i => lerp(it.p[k][i], it.p[k + 1][i], u));
+  return { p, ang: lerp(it.ang[k], it.ang[k + 1], u) };
+}
+function model(it, s) {
+  const { p, ang } = pose(it, s);
+  let [x, y, z] = it.axis; const l = Math.hypot(x, y, z); x /= l; y /= l; z /= l;
+  const c = Math.cos(ang), sn = Math.sin(ang), C = 1 - c;
+  const R = [c + x * x * C, y * x * C + z * sn, z * x * C - y * sn,
+             x * y * C - z * sn, c + y * y * C, z * y * C + x * sn,
+             x * z * C + y * sn, y * z * C - x * sn, c + z * z * C];           // column-major 3x3
+  const q = it.c, t = [0, 1, 2].map(i => p[i] - (R[i] * q[0] + R[3 + i] * q[1] + R[6 + i] * q[2]));
+  return new Float32Array([R[0], R[1], R[2], 0, R[3], R[4], R[5], 0, R[6], R[7], R[8], 0, t[0], t[1], t[2], 1]);
+}
+function mul(a, b) { const o = new Float32Array(16);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + j] * b[i * 4 + k]; o[i * 4 + j] = s; }
+  return o; }
+function persp(f, asp, n, fa) { const t = 1 / Math.tan(f / 2);
+  return new Float32Array([t / asp, 0, 0, 0, 0, t, 0, 0, 0, 0, (fa + n) / (n - fa), -1, 0, 0, 2 * fa * n / (n - fa), 0]); }
+function look(e, t) {
+  const sub = (a, b) => a.map((v, i) => v - b[i]), nrm = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
+  const cr = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const f = nrm(sub(t, e)), r = nrm(cr(f, [0, 0, 1])), u = cr(r, f), d = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  return new Float32Array([r[0], u[0], -f[0], 0, r[1], u[1], -f[1], 0, r[2], u[2], -f[2], 0, -d(r, e), -d(u, e), d(f, e), 1]);
+}
+
+// ---------- camera + stage
+let S = 0, yaw = -Math.PI / 2 - 0.5, pitch = 0.75, zoom = 1, pan = [0, 0, 0];
+const slider = document.getElementById("s");
+function view() {               // framing eased between the stages' own views
+  const k = Math.min(2, Math.floor(S)), u = ease(clamp(S - k)), a = D.views[k], b = D.views[k + 1];
+  return { c: [0, 1, 2].map(i => lerp(a.c[i], b.c[i], u)), r: lerp(a.r, b.r, u) };
+}
+function target() { const c = view().c; return [0, 1, 2].map(i => c[i] + pan[i]); }
+function dist() { const asp = Math.min(1, cv.clientWidth / Math.max(1, cv.clientHeight));
+  return view().r / Math.tan(0.35) / asp * 1.08 * zoom; }
+function eye() { const t = target(), d = dist();
+  return [t[0] + d * Math.cos(pitch) * Math.cos(yaw), t[1] + d * Math.cos(pitch) * Math.sin(yaw), t[2] + d * Math.sin(pitch)]; }
+
+function alpha(it) {
+  if (it.kind === "sheet") return 1 - clamp(S / 0.9);
+  if (it.kind === "hardware") return clamp((S - 1.25) / 0.5);
+  return 1;
+}
+let raf = 0;
+function draw() { if (!raf) raf = requestAnimationFrame(render); }
+function render() {
+  raf = 0;
+  const w = cv.clientWidth * devicePixelRatio, h = cv.clientHeight * devicePixelRatio;
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  gl.viewport(0, 0, w, h); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  const e = eye(), d = dist();
+  gl.uniformMatrix4fv(U.VP, false, mul(persp(0.7, w / h, d / 200, d * 20), look(e, target())));
+  gl.uniform3fv(U.eye, e);
+  const pass = transparent => {
+    for (const it of items) {
+      const a = alpha(it);
+      if (!it.on || a < 0.01 || (a < 0.999) !== transparent) continue;
+      gl.uniformMatrix4fv(U.M, false, model(it, S)); gl.uniform3fv(U.col, it.rgb); gl.uniform1f(U.a, a);
+      gl.bindBuffer(gl.ARRAY_BUFFER, it.vb);
+      gl.enableVertexAttribArray(A.p); gl.vertexAttribPointer(A.p, 3, gl.FLOAT, false, 24, 0);
+      gl.enableVertexAttribArray(A.n); gl.vertexAttribPointer(A.n, 3, gl.FLOAT, false, 24, 12);
+      gl.drawArrays(gl.TRIANGLES, 0, it.count);
+    }
+  };
+  gl.disable(gl.BLEND); gl.depthMask(true); pass(false);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); pass(true); gl.depthMask(true);
+}
+
+// ---------- stage controls
+const stagesEl = document.getElementById("stages");
+STAGES.forEach((name, i) => { const b = document.createElement("button"); b.textContent = name; b.onclick = () => go(i); stagesEl.append(b); });
+function setS(v) { S = v; slider.value = Math.round(v * 100);
+  [...stagesEl.children].forEach((b, i) => b.classList.toggle("on", Math.abs(S - i) < 0.5)); draw(); }
+slider.oninput = () => { anim = null; setS(slider.value / 100); };
+let anim = null;
+function go(to) {
+  const from = S, t0 = performance.now(), dur = 700 + 600 * Math.abs(to - from);
+  anim = now => { if (anim === null) return; const u = clamp((now - t0) / dur); setS(lerp(from, to, u)); if (u < 1) requestAnimationFrame(anim); else anim = null; };
+  requestAnimationFrame(anim);
+}
+document.getElementById("play").onclick = () => { if (S >= 2.99) { setS(0); } go(3); };
+
+// ---------- pointer: orbit, pan, zoom (mouse and touch)
+const ptrs = new Map(); let last = null;
+cv.addEventListener("contextmenu", e => e.preventDefault());
+cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); last = null; });
+const lift = e => { ptrs.delete(e.pointerId); last = null; };
+cv.addEventListener("pointerup", lift); cv.addEventListener("pointercancel", lift);
+function panBy(dx, dy) {
+  const k = dist() * 0.0016, r = [-Math.sin(yaw), Math.cos(yaw), 0];
+  const u = [-Math.sin(pitch) * Math.cos(yaw), -Math.sin(pitch) * Math.sin(yaw), Math.cos(pitch)];
+  for (let i = 0; i < 3; i++) pan[i] += (-dx * r[i] + dy * u[i]) * k;
+}
+cv.addEventListener("pointermove", e => {
+  if (!ptrs.has(e.pointerId)) return;
+  const prev = ptrs.get(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+  const dx = e.clientX - prev[0], dy = e.clientY - prev[1];
+  if (ptrs.size === 2) {
+    const [a, b] = [...ptrs.values()], gap = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (last) zoom = Math.min(8, Math.max(0.05, zoom * last / gap));
+    last = gap; panBy(dx / 2, dy / 2);
+  } else if (e.buttons & 2 || e.shiftKey) panBy(dx, dy);
+  else { yaw -= dx * 0.008; pitch = Math.min(1.55, Math.max(-1.55, pitch + dy * 0.008)); }
+  draw();
+});
+cv.addEventListener("wheel", e => { e.preventDefault(); zoom = Math.min(8, Math.max(0.05, zoom * Math.exp(e.deltaY * 0.0012))); draw(); }, { passive: false });
+cv.addEventListener("dblclick", () => { zoom = 1; pan = [0, 0, 0]; yaw = -Math.PI / 2 - 0.5; pitch = 0.75; draw(); });
+addEventListener("resize", draw);
+setS(Math.min(3, Math.max(0, parseFloat((location.hash.match(/s=([\d.]+)/) || [])[1]) || 0)));   // #s=3 opens assembled
+</script>
+</body>
+</html>

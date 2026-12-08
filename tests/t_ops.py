@@ -105,7 +105,10 @@ if r["ok"]:
     cb = r["cut_bounds"]
     check(abs(cb["min"][2] - (-13.0)) < 1e-6, f"rudder sensor: cuts through the 12.7 sheet + 0.3 ({cb['min'][2]})")
     check("magnet chamber 7.40 deep" in " ".join(r["notes"]), "rudder sensor: chamber = gap - cover + head + magnet")
-r2 = api.run_job(job("marine.rudder_sensor", {}, 6.35))
+    check('#8 x 3/4"' in " ".join(r["notes"]), "rudder sensor: 3/4in cap screws for a 1/2in sheet")
+r19 = api.run_job(job("marine.rudder_sensor", {"stockT": 19}, 3.175))
+check(r19["ok"] and '#8 x 1-1/4"' in " ".join(r19["notes"]), "rudder sensor: 3/4in sheet gets 1-1/4in cap screws (3/4in wouldn't reach the base)")
+r2 =api.run_job(job("marine.rudder_sensor", {}, 6.35))
 check(not r2["ok"] and "smaller than the 6.35 bit" in r2["error"], "rudder sensor: a 1/4in bit can't make the M6 bore")
 r3 = api.run_job(job("marine.rudder_sensor", {"stockT": 9.5, "gap": 3}, 3.175))
 check(not r3["ok"] and "chamber" in r3["error"], "rudder sensor: thin sheet + big gap refused")

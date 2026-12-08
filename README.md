@@ -68,6 +68,22 @@ CAM program before it reaches the machine. Load a file, or drop it on the page:
 The fixed copy is shown in Preview/Sim and the G-code pane (changed lines highlighted); Save the
 fixed file writes `name-fixed.nc`. Your file is never changed.
 
+### 3D model from G-code
+
+`tools/gcode_model.py` runs the bit through a block of stock and models what comes off the
+machine: the sheet, each part freed from its tabs (named from Cheese Shop's comments), and for
+the rudder angle sensor the finished sensor with its hardware, measured from the cut parts.
+
+```sh
+pip install -r tools/requirements-model.txt
+python tools/gcode_model.py job.nc --stock 19     # bit size read from the file, or --tool 3.175
+```
+
+Next to the G-code it writes `job.stl` (the sheet), `job-parts/` (one STL per part),
+`job-assembly.stl`, `job.png` (top view) and `job-model.html`: a viewer that works offline and on
+a phone, with a slider from **Sheet** to **Parts out**, **Exploded** and **Assembled** (`#s=3` in
+the address opens it assembled). Flat, ball (`--shape ball`) and V bits (`--shape vbit --angle 60`).
+
 ## Building it
 
 The page is generated from the files here; it needs Python 3 (and Node.js for the tests).
@@ -85,7 +101,7 @@ python tests/ui_flow.py out/cheeseshop.html   # browser check (pip install playw
 | `src/cheeseshop/` | Python modules that replace or add to the page's `cheeseshop` package (ops, core, post, sim). |
 | `adapters/` | JavaScript glue for the bundled generators (`scrollframe.js` is the scroll-frame generator, `horncarve.js` the stand's 3D horn carving, `csengine.js` the engine registry, `gscan.js` the G-code scanner). |
 | `vendor/` | The generator engines the page bundles (box panels, V-bit box, phone stand, image carve, V-Carve Studio). Refresh with `python tools/sync_vendor.py [projects folder]`. |
-| `tools/` | Build steps: `mk_boxes.py`, `mk_groups.py` (engines), `mk_html.py` + `round4-7.py` (page patches, in order; round 7 is the scanner), `mk_scanner.py` (the scanner-only page), `extract.py` (page → folder for tests). |
+| `tools/` | Build steps: `mk_boxes.py`, `mk_groups.py` (engines), `mk_html.py` + `round4-7.py` (page patches, in order; round 7 is the scanner), `mk_scanner.py` (the scanner-only page), `extract.py` (page → folder for tests); `gcode_model.py` + `gcode_model.html` (G-code → 3D model and its viewer; not part of the build). |
 | `tests/` | `t_scan.js` + `mk_samples.py` (scanner checks; every op's G-code must scan clean), `ui_scan.py` (scanner in the browser), `t_ops.py` (op checks), `ui_flow.py` (browser flow), `diagnose.py` (air cuts / wasted moves), `vc_dupes.js`, `frame_view.js`, `probe.js`, and helpers. |
 | `out/` | Build output (ignored by git). |
 

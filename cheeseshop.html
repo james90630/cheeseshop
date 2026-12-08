@@ -3635,6 +3635,7 @@ META = {"id": "marine.rudder_sensor", "name": "Rudder angle sensor (AS5600)", "c
                        "magnet glued to its head. Every part is cut from the top; tabs hold them."}
 
 THICKNESS = "stockT"
+SCREWS = ((19.05, '3/4"'), (25.4, '1"'), (31.75, '1-1/4"'), (38.1, '1-1/2"'), (44.45, '1-3/4"'), (50.8, '2"'))
 
 PARAMS = {
     "x": {"type": "length", "label": "Sheet corner X", "default": 0, "help": "front-left corner of the base"},
@@ -3802,7 +3803,9 @@ def generate(p, ctx):
              f"{max(Sb, Sc + (g + jd if p['jigOn'] else 0), aw) + 2 * r:.0f} mm")
     ctx.note(f"board pocket {pocket_depth_txt(pdepth)}; magnet chamber {chamber:.2f} deep, Ø{chamberD:.1f}; "
              f"magnet to chip {p['gap']:g} mm with the bolt head drawn up to the chamber roof")
-    ctx.note(f"hardware: M{p['boltD']:g} 316 hex bolt ~{T + 25:.0f} long, 2 nuts + nylon washer, 4 #8 x 3/4\" "
+    # cap screws go through the cap (T) and grip half a sheet of the base
+    screw = next((s for s in SCREWS if s[0] >= 1.5 * T), SCREWS[-1])[1]
+    ctx.note(f"hardware: M{p['boltD']:g} 316 hex bolt ~{T + 25:.0f} long, 2 nuts + nylon washer, 4 #8 x {screw} "
              f"316 pan-head self-tappers, 4 #10 mounting screws, M5 rod with 2 ball joints")
     return tp
 

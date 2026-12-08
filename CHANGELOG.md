@@ -8,6 +8,12 @@
   magnet chamber, its depth set from the mating face so the magnet-to-chip gap doesn't depend on
   the sheet; an input arm with link-rod holes; and a jig that centres the magnet on the bolt head.
   Tests in `tests/t_ops.py`; its G-code is in the scanner's clean check.
+- Rudder angle sensor: the cap-screw length in the hardware note follows the sheet (3/4" for a
+  1/2" sheet, 1-1/4" for 3/4"); it always said 3/4", which doesn't reach the base through a 19 mm cap.
+- **3D model from G-code** (`tools/gcode_model.py`): simulates the bit through the stock and writes
+  the cut sheet, each part freed from its tabs, and the rudder sensor assembled with its hardware
+  (bolt, magnet, washer, nuts, screws, board, cable) as STL, plus a viewer page that animates
+  sheet, parts out, exploded and assembled.
 
 ## 0.4.0 (2026-11-27)
 
