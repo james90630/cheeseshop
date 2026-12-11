@@ -78,12 +78,15 @@ class Loop:
         return [(v, self.at(v)) for v in ss]
 
 
-def cut_loop(tp, ctx, pts, depth, stepdown, feed, plunge, ramp=4.0, tabs=0, tab_w=6.0, tab_h=1.5, floor=0.0):
+def cut_loop(tp, ctx, pts, depth, stepdown, feed, plunge, ramp=4.0, tabs=0, tab_w=6.0, tab_h=1.5, floor=0.0,
+             feed_in=False):
     """Cut a closed tool-centre path down to `depth` below the stock top, from a surface already
     at `floor` below it. Each level ramps down along the path (`ramp` degrees), runs the lap,
     then re-runs the ramp stretch flat to clean it. `tabs` holding tabs (tab_w long, tab_h high
     above the bottom), spread evenly away from the ramp; once a level is down to the tab tops,
-    later levels hop over them with a rapid."""
+    later levels hop over them with a rapid. feed_in: when the floor was cut by another job, come
+    down to it at the plunge feed from above the stock top (a rapid there would be one into wood
+    if that job was skipped)."""
     loop = Loop(pts)
     top = ctx.top - floor
     levels = z_levels(top, depth - floor, stepdown) if depth > floor else []
@@ -104,7 +107,7 @@ def cut_loop(tp, ctx, pts, depth, stepdown, feed, plunge, ramp=4.0, tabs=0, tab_
     x0, y0 = loop.at(0)
     tp.rapid(z=ctx.safe_z)
     tp.rapid(x0, y0)
-    tp.rapid(z=top + ctx.clearance)
+    tp.rapid(z=(ctx.top if feed_in else top) + ctx.clearance)
     tp.feed(z=top, f=plunge)
     z_prev = top
     for z in levels:

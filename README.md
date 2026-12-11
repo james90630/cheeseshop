@@ -46,10 +46,31 @@ them between machines as `.json`.
 | Slots | Straight slot, Arc / circle groove |
 | Engraving | Dial / bezel ticks, Ruler scale, V-carve (SVG / DXF / built-in ornaments), V-carve inlay (pocket + plug), Scroll frame |
 | Surfacing | Dome / dish, Image relief (picture → 3D carving) |
-| Projects | Box panels (rabbet or butt), V-bit mitre box, Phone stand, Landscape speaker stand, Speaker enclosure, Rudder angle sensor (AS5600) |
+| Projects | Box panels (rabbet or butt), V-bit mitre box, Phone stand, Landscape speaker stand, Speaker enclosure, Rudder angle sensor (AS5600), Electric guitar (body, neck, fretboard) |
 | Testing | Test pattern |
 
 Every op also has an **Origin** (put the cut's centre, a corner or an edge middle at Place X/Y).
+
+### Electric guitar
+
+One op, **Electric guitar (body, neck, fretboard)**, with a **Work** field: make a step, then
+duplicate it and change Work, so the scale, neck widths and heel stay the same in every step. Each
+part is its own job on its own blank (set the job's stock thickness, or leave the op's 0 for the
+part's standard: body 44.45, neck 19.05, fretboard 6.35).
+
+| Part | Works, in order | Bits |
+| --- | --- | --- |
+| Body | body top (neck pocket, screw holes, humbucker routes, flip pins) → flip → body back (control cavity, cover recess, pot/toggle holes) → flip back → body outline | 1/4" flat; the outline needs 45 mm of cutting length |
+| Neck | neck front (truss rod channel, tuner holes, flip pins) → flip → neck back rough → neck back finish → neck outline | 1/4" flat, 1/4" ball nose |
+| Fretboard | board radius → board slots → board dots → board outline | ball nose, 0.6 mm for slots, 1/8" for dots |
+
+The fit is the common bolt-on standard: 25-1/2" scale, pocket 2-3/16" x 3" x 5/8", nut to heel end
+18.35", 4-bolt plate holes 1-1/2" x 2". The neck is 0.850" deep at the 1st fret and 0.890" at the
+12th (with a 1/4" fretboard), 42 mm at the nut, 0.540" at the headstock; the truss rod channel fits
+a StewMac Hot Rod low-profile rod. The body and headstock outlines are original shapes. Flipping:
+the blank turns over its long centreline (the X axis through the blank's middle) onto 1/4" dowels
+in the pin holes, which go through into the spoilboard. Not cut: arm and belly contours, the
+round-over, the jack and wire holes (the notes say which).
 
 ### G-code scanner
 

@@ -19,7 +19,7 @@ BITS = {"vcarve.design": {"vbit"}, "vcarve.inlay": {"vbit", "flat"}, "frame.scro
         "engrave.bezel": set(BIT_TYPES), "engrave.ruler": set(BIT_TYPES), "test.grid": set(BIT_TYPES),
         "path.arc": {"flat", "ball", "vbit"}, "slot.line": {"flat", "ball", "vbit"},
         "drill.points": {"flat", "drill"}, "drill.grid": {"flat", "drill"}, "drill.boltcircle": {"flat", "drill"},
-        "drill.grill": {"flat", "drill"}}
+        "drill.grill": {"flat", "drill"}, "guitar.electric": {"flat", "ball"}}
 BIT_NAME = {"flat": "flat end mill", "ball": "ball nose", "vbit": "V-bit", "drill": "drill"}
 
 

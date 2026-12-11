@@ -743,5 +743,119 @@ check(r["ok"] and any("need a V-bit" in w for w in r["warnings"]), "inlay: V-car
 r = api.run_job(job("vcarve.inlay", {"file": {"name": "l.dxf", "text": dxf_of("0\nLINE\n8\n0\n10\n0\n20\n0\n11\n40\n21\n0\n")}}))
 check(not r["ok"] and "only open lines" in r["error"], f"inlay: a file with only open lines is refused: {r.get('error')}")
 
+# ---- electric guitar (native): the fit numbers that decide whether the parts go together ----
+from cheeseshop.ops import guitar as _gt, _guitar as _G   # noqa: E402
+
+
+def gjob(work, tool=6.35, kind="flat", **kw):
+    jj = job("guitar.electric", {"work": work, **kw}, tool)
+    jj["tools"]["1"]["type"] = kind
+    return jj
+
+
+def gframe(work, **kw):
+    """The op's own frame and spec for a Work (default sizes)."""
+    P = validate(_gt.PARAMS, {"work": work, **kw})
+    sp = _gt.Spec(P)
+    if work.startswith("board"):
+        return _gt.blank_frame(P, _gt.neck_outline(sp, end=sp.boardEnd, head=False))[0], sp, P
+    out = _gt.neck_outline(sp)
+    u0, u1 = min(q[0] for q in out), max(q[0] for q in out)
+    ex = [u0 - P["pinD"] - 12, u1 + P["pinD"] + 12]
+    return _gt.blank_frame(P, out, extra_u=ex, mirror=work in ("neck back rough", "neck back finish", "neck outline"))[0], sp, P
+
+
+check(abs(_G.fret(647.7, 12) - 323.85) < 1e-9 and abs(_G.fret(647.7, 21) - 455.14) < 0.01,
+      "guitar: 12th fret at half the scale, 21st at 455.14 on 25-1/2in")
+r = api.run_job(gjob("body top"))
+check(r["ok"], f"guitar body top builds ({r.get('error', '')})")
+if r["ok"]:
+    mv = motions(r["gcode"])
+    floor = [m for m in mv if m[0] == 1 and m[3] is not None and abs(m[3] + 15.88) < 1e-6]
+    ys = [m[2] for m in floor]
+    w = max(ys) - min(ys) + 6.35
+    check(floor and abs(w - 55.76) < 0.05, f"guitar: neck pocket 5/8in deep and 2-3/16in + 2 x 0.1 fit wide ({w:.2f})")
+    check(any(abs(m[3] + 19.05) < 1e-6 for m in mv if m[0] == 1 and m[3] is not None), "guitar: pickup routes 3/4in deep")
+    check(abs(r["cut_bounds"]["min"][2] + 50.45) < 1e-6, f"guitar: flip pins through the 1-3/4in body + 6 into the spoilboard ({r['cut_bounds']['min'][2]})")
+    check(any("181.6 mm from the pocket's heel end" in n for n in r["notes"]), "guitar: saddle line 25.5in - 18.35in from the heel end")
+r = api.run_job(gjob("body outline"))
+check(r["ok"] and abs(r["cut_bounds"]["min"][2] + 44.75) < 1e-6 and any("cutting length" in w for w in r["warnings"]),
+      "guitar: body outline through 44.45 + 0.3, with the bit-length warning")
+r = api.run_job(gjob("body back"))
+check(r["ok"] and abs(r["cut_bounds"]["min"][2] + 44.95) < 1e-6, f"guitar: pot holes through the 6.35 left over the cavity ({r.get('error', '')})")
+r = api.run_job(gjob("body back", cavL=260))
+check(not r["ok"] and "doesn't fit the body" in r["error"], "guitar: a control cavity too big for the body is refused")
+r = api.run_job(gjob("body top", neckPU=70))
+check(not r["ok"] and "overlap" in r["error"], "guitar: overlapping pickup routes refused")
+r = api.run_job(gjob("body outline", tool=40))
+check(not r["ok"] and "cutaways" in r["error"], "guitar: a bit too big for the cutaway curves refused")
+
+r = api.run_job(gjob("neck front"))
+if r["ok"]:
+    fr, sp, P = gframe("neck front")
+    mv = motions(r["gcode"])
+    zs = set(round(m[3], 2) for m in mv if m[0] == 1 and m[3] is not None)
+    check(-9.52 in zs and -10.32 in zs, "guitar: truss rod channel 3/8in deep, 13/32in at the adjuster end")
+    # tuner holes: bores through 19.05 + 0.3 + 0.2, one per post
+    deep = sorted(set(round(m[1], 1) for m in mv if m[3] is not None and abs(m[3] + 19.55) < 1e-6))
+    posts = [fr.xy(u, v)[0] for u, v in _gt.tuner_posts(sp)]
+    near = [min(abs(x - px) for x in deep) for px in posts]
+    check(max(near) < 2.2, f"guitar: six tuner bores at the 4-11/16in spread (worst {max(near):.2f} from its post)")
+else:
+    check(False, f"guitar neck front builds ({r['error']})")
+t0 = time.time()
+jf = gjob("neck back finish", kind="ball")
+r = api.run_job(jf)
+dt = time.time() - t0
+if r["ok"]:
+    fr, sp, P = gframe("neck back finish")
+    mv = [m for m in motions(r["gcode"]) if m[0] == 1 and None not in m[1:]]
+    for n, want in ((1, 21.59), (12, 22.61)):
+        x = fr.xy(sp.frets[n], 0)[0]
+        line = [m for m in mv if abs(m[1] - x) < 0.33 and abs(m[2] - fr.yc) < 1.0]
+        top = max(m[3] for m in line) if line else -99
+        check(abs(19.05 + top - (want - 6.35)) < 0.06,
+              f"guitar: neck {want} deep at fret {n} with the 6.35 board (carved {19.05 + top + 6.35:.2f})")
+    check(dt < 20, f"guitar: neck finish carve generates in {dt:.1f}s")
+else:
+    check(False, f"guitar neck finish builds ({r['error']})")
+r = api.run_job(gjob("neck outline"))
+check(r["ok"] and abs(r["cut_bounds"]["max"][2] + 16.25) < 0.01,
+      f"guitar: neck outline starts in the carve's trench ({r.get('cut_bounds', {}).get('max')})")
+r = api.run_job(gjob("neck back rough", tool=6.35, kind="vbit"))
+check(not r["ok"], "guitar: the neck carve refuses a V-bit")
+
+r = api.run_job(gjob("board slots", tool=0.6))
+if r["ok"]:
+    fr, sp, P = gframe("board slots")
+    xs = sorted(set(round(m[1], 3) for m in motions(r["gcode"]) if m[0] == 1 and m[3] is not None and m[3] < -2))
+    want = [round(fr.xy(sp.frets[k], 0)[0], 3) for k in range(1, 23)]
+    check(xs == want, f"guitar: 22 fret slots at the equal-tempered positions ({len(xs)})")
+else:
+    check(False, f"guitar board slots builds ({r['error']})")
+r = api.run_job(gjob("board slots"))
+check(r["ok"] and any("0.58" in w for w in r["warnings"]), "guitar: a 1/4in bit for fret slots is warned about")
+r = api.run_job(gjob("board radius", kind="ball"))
+if r["ok"]:
+    fr, sp, P = gframe("board radius")
+    w = sp.half(sp.boardEnd - 5)
+    x = fr.xy(sp.boardEnd - 5, 0)[0]
+    allm = motions(r["gcode"])
+
+    def z_at(y):   # Z where a cutting line near x crosses y
+        for a, b in zip(allm, allm[1:]):
+            if b[0] == 1 and None not in a[1:] + b[1:] and abs(a[1] - x) < 0.4 and abs(b[1] - a[1]) < 1e-6 \
+                    and min(a[2], b[2]) <= y <= max(a[2], b[2]) and a[2] != b[2]:
+                return [a[3] + (b[3] - a[3]) * (y - a[2]) / (b[2] - a[2])]
+        return []
+    edge, mid = z_at(fr.yc + w), z_at(fr.yc)
+    sag = 241.3 - math.sqrt(241.3 ** 2 - w * w)
+    check(edge and mid and abs(edge[0] + sag) < 0.05 and abs(mid[0]) < 0.02,
+          f"guitar: 9-1/2in radius: centre at the top, {sag:.2f} down at the board's edge ({mid[:1]}, {edge[:1]})")
+else:
+    check(False, f"guitar board radius builds ({r['error']})")
+r = api.run_job(gjob("board dots", tool=3.175))
+check(r["ok"], f"guitar: dots build ({r.get('error', '')})")
+
 print("\n" + (f"{fails} FAILED" if fails else "all passed"))
 sys.exit(1 if fails else 0)

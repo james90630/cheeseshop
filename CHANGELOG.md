@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-11)
 
 - **V-carve inlay** (Engraving): a pocket and a matching plug from one SVG or DXF drawing, cut with
   the same V-bit, one step per part. The pocket is V-carved to the pocket depth; the plug is the
@@ -19,6 +19,28 @@
   mirror. Warns about open lines (skipped), holes smaller than the bit and spots narrower than
   it (slots, sharp inside corners). Reads files with V-Carve Studio's importer and offsets with
   Clipper. Tests in `tests/t_ops.py`; its G-code is in the scanner's clean check.
+- **Electric guitar (body, neck, fretboard)** (Projects): one op with a **Work** choice, so a guitar
+  is a few steps that differ only in Work (duplicate a step, change Work; every size stays the same).
+  Each part is cut on its own blank, flipped over its long centreline onto dowel pins for the back.
+  - Body (1-3/4"): bolt-on neck pocket 2-3/16" x 3" x 5/8" with a rounded heel end and neck screw
+    holes for the 1-1/2" x 2" plate pattern; humbucker routes with ears, 3/4" deep; on the back a
+    control cavity with a cover recess, pot and toggle holes through the wood left over it; the
+    outline (an original offset double-cutaway) with tabs.
+  - Neck (3/4" maple + 1/4" fretboard): StewMac Hot Rod low-profile truss rod channel (1/4" x 3/8",
+    wider and deeper at the headstock adjuster, with an access slot); six in-line tuner holes at the
+    4-11/16" spread on an original headstock; the back carved C, D or V from 0.850" at the 1st fret to
+    0.890" at the 12th, the headstock thinned to 0.540", a full-thickness heel and smooth transitions
+    (rough with a flat bit, finish with a ball nose); the outline from the carve's trench.
+  - Fretboard: 9-1/2" radius (ball nose), equal-tempered fret slots that follow the radius, dots
+    (doubles at 12 and 24), outline.
+  - Scale, frets, nut and heel width, nut-to-heel and the rest are fields; the saddle line's
+    distance from the pocket is noted for placing the bridge.
+- Heightfield carving: a drop-cutter raster (flat or ball) used by the neck carve and the fretboard
+  radius; checked against the target surface within 0.15 mm.
+- `cut_loop` can feed down to a floor another job cut (`feed_in`), so an outline run without that job
+  plunges at the plunge feed instead of rapiding into wood.
+- Tests: `tests/t_ops.py` checks the pocket, routes, pins, truss rod, tuner spread, neck depths at the
+  1st and 12th frets, fret positions and the radius; every Work's G-code is in the scanner's clean check.
 
 ## 0.5.0 (2026-12-11)
 
