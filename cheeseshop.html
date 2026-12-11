@@ -3549,6 +3549,124 @@ def generate(p, ctx):
             pts = shortest(pts)
     return drill_at(p, ctx, pts)
 </script>
+<script type="text/x-python" data-path="cheeseshop/ops/profile_shape.py">
+"""Cut any drawn shape out of the sheet: every closed outline in an SVG or DXF, cut on the
+outside, the inside or on the line, down in passes with a ramp on each level and holding tabs.
+
+The file is read and the tool-centre paths are offset in JavaScript (V-Carve Studio's importer
+and the Clipper library, bundled with the V-carve engine); the passes, ramps and tabs here are
+the same as the other ops that cut parts out (_contour.cut_loop)."""
+import json
+from ..core.ir import Toolpath
+from ..core.schema import ParamError
+from . import _common as c
+from . import _engine as E
+from . import _through
+from ._contour import Loop, cut_loop
+
+META = {"id": "profile.shape", "name": "Shape cutout (SVG / DXF)", "category": "Profiles",
+        "description": "Cuts every closed shape in an SVG or DXF file out of the sheet. Auto: outer "
+                       "outlines are cut on the outside and the holes in them on the inside, holes "
+                       "first. Ramped entry on every pass, holding tabs on the last passes. Open "
+                       "lines are skipped."}
+
+PARAMS = {
+    "file": {"type": "file", "label": "SVG / DXF file", "default": "", "accept": ".svg,.dxf"},
+    "cx": {"type": "length", "label": "Centre X", "default": 100},
+    "cy": {"type": "length", "label": "Centre Y", "default": 100},
+    "fitWidth": {"type": "length", "label": "Fit width", "default": 0, "min": 0,
+                 "help": "0 = the file's size; with Fit height too, fits inside both"},
+    "fitHeight": {"type": "length", "label": "Fit height", "default": 0, "min": 0, "help": "0 = the file's size"},
+    "rotate": {"type": "angle", "label": "Rotate", "default": 0},
+    "mirror": {"type": "bool", "label": "Mirror", "default": False},
+    "side": {"type": "choice", "label": "Tool side", "default": "auto",
+             "options": ["auto", "outside", "inside", "on"],
+             "help": "auto = outer outlines outside (parts), shapes inside them inside (holes)"},
+    **_through.FIELDS,
+    "depth": _through.depth_hidden_when_through(c.depth(6)["depth"]),
+    "stepdown": c.depth(6)["stepdown"],
+    **c.feeds(1000, 300),
+    **c.DIRECTION,
+    "ramp_angle": {"type": "angle", "label": "Ramp angle", "default": 4, "min": 0.5, "max": 30,
+                   "help": "each pass slopes down along the outline instead of plunging"},
+    "tabs": {"type": "int", "label": "Tabs per shape", "default": 4, "min": 0, "max": 40,
+             "help": "0 = no tabs"},
+    "tab_spacing": {"type": "length", "label": "Tab spacing", "default": 0, "min": 0,
+                    "help": "0 = Tabs per shape; otherwise one tab about every this far round each outline"},
+    "tab_width": {"type": "length", "label": "Tab width", "default": 8, "min": 0.1},
+    "tab_height": {"type": "length", "label": "Tab height", "default": 2, "min": 0.1},
+    "tab_holes": {"type": "bool", "label": "Tabs on holes", "default": True,
+                  "help": "off = holes are cut free (small slugs can be thrown)"},
+}
+
+
+def _orient(pts, ccw):
+    a = sum(p[0] * q[1] - q[0] * p[1] for p, q in zip(pts, pts[1:] + pts[:1]))
+    return pts if (a > 0) == ccw else pts[::-1]
+
+
+def _start_near(pts, x, y):
+    """The same loop, starting at the corner nearest (x, y): shorter moves between shapes."""
+    if x is None:
+        return pts
+    k = min(range(len(pts)), key=lambda i: (pts[i][0] - x) ** 2 + (pts[i][1] - y) ** 2)
+    return pts[k:] + pts[:k]
+
+
+def generate(p, ctx):
+    _through.note(p, ctx)
+    q = {k: p[k] for k in ("file", "cx", "cy", "fitWidth", "fitHeight", "rotate", "mirror", "side")}
+    q["toolDia"] = ctx.tool.diameter
+    r = E.call("profilecut", q)
+    for w in r.get("warnings", []):
+        ctx.warn(w)
+    if r.get("notes"):
+        ctx.note(r["notes"])
+    shapes = json.loads(E.pick(r, "shapes.json")["text"])
+
+    depth, rad = p["depth"], ctx.tool.radius
+    tabs_on = p["tabs"] > 0 or p["tab_spacing"] > 0
+    if tabs_on and p["tab_height"] >= depth:
+        ctx.warn("tab height is not less than the depth; tabs left out")
+        tabs_on = False
+    climb = c.climb(p, ctx)
+
+    # inner shapes first (deepest nesting first), so a part is cut free last; within a level,
+    # the next loop is the one starting nearest the tool
+    todo = [(s["depth"], s["side"], [tuple(v) for v in lp]) for s in shapes for lp in s["loops"] if len(lp) >= 3]
+    todo.sort(key=lambda t: -t[0])
+    tp = Toolpath()
+    x = y = None
+    no_room = 0
+    while todo:
+        d = todo[0][0]
+        level = [t for t in todo if t[0] == d]
+
+        def dist(t):
+            return 0 if x is None else min((v[0] - x) ** 2 + (v[1] - y) ** 2 for v in t[2])
+        nxt = min(level, key=dist)
+        todo.remove(nxt)
+        _, side, pts = nxt
+        # climb (M3 spindle): outside and on-the-line clockwise, inside anticlockwise
+        pts = _start_near(_orient(list(pts), (side == "inside") == climb), x, y)
+        n = 0
+        if tabs_on and (side != "inside" or p["tab_holes"]):
+            L = Loop(pts).L
+            n = max(1, round(L / p["tab_spacing"])) if p["tab_spacing"] > 0 else p["tabs"]
+            fit = int(0.5 * L // (p["tab_width"] + 2 * rad))   # tabs take at most half the outline
+            if fit < n:
+                no_room += 1
+                n = fit
+        cut_loop(tp, ctx, pts, depth, p["stepdown"], p["feed"], p["plunge"], p["ramp_angle"],
+                 n, p["tab_width"], p["tab_height"])
+        x, y = pts[0]
+    if no_room:
+        ctx.note(f"{no_room} {'outline is' if no_room == 1 else 'outlines are'} too short for the tabs asked for; "
+                 "fewer tabs there (narrower tabs fit more)")
+    if not tp.moves:
+        raise ParamError("nothing to cut")
+    return tp
+</script>
 <script type="text/x-python" data-path="cheeseshop/ops/relief_image.py">
 from ..core.schema import ParamError
 from . import _engine as E
@@ -17019,6 +17137,97 @@ if (typeof module !== 'undefined') module.exports = VC;
   });
   CSEngine.meta.scrollframe = {motifs: Object.keys(MOTIFS), corners: ['flourish', 'fleur', 'rosette', 'block', 'none']};
 
+  // ================================================================ shape cutout
+  // Profile cut of every closed shape in an SVG or DXF. This side only reads and places the
+  // shapes and works out the tool-centre paths (Clipper offsets); the Python op does the depth
+  // passes, ramps and tabs. Shapes inside other shapes are holes: with side 'auto' the outer
+  // ones are cut on the outside (the part) and holes on the inside. Each shape gets its nesting
+  // depth so the op can cut the inner ones first, while the part is still held by the sheet.
+  // params: file {name, text, shapes?}, cx, cy, fitWidth, fitHeight, rotate, mirror,
+  // side ('auto' | 'outside' | 'inside' | 'on'), toolDia. Returns one file, shapes.json.
+  (function(){
+    var ARC = 0.02;   // mm, round joins of the offsets
+    function ccw(r){ return G.area(r) < 0 ? r.slice().reverse() : r; }
+    function areaOf(polys){ return polys.reduce(function(s, p){ return s + G.area(p); }, 0); }
+    function r3(v){ return Math.round(v * 1000) / 1000; }
+    // pieces of `lost` big enough to matter: wider than the sliver a round bit leaves in a
+    // square inside corner (about a sixth of its radius), or longer than a square corner's
+    // round-off (about 1.4 radii corner to corner)
+    function lostSpots(lost, rad){
+      // first drop hair-thin strips: rounding where the offsets don't quite meet
+      lost = G.offset(G.offset(lost.map(ccw), -0.05, ARC), 0.05, ARC);
+      return lost.filter(function(p){
+        if (Math.abs(G.area(p)) < 1e-4) return false;
+        var b = G.bbox([p]);
+        return Math.hypot(b.x1 - b.x0, b.y1 - b.y0) > 1.6 * rad || G.offset([ccw(p)], -0.35 * rad, ARC).length > 0;
+      }).map(function(p){ var b = G.bbox([p]); return [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2]; });
+    }
+    function at(pt){ return 'X' + pt[0].toFixed(1) + ' Y' + pt[1].toFixed(1); }
+
+    CSEngine.add('profilecut', function(I){
+      if (!I.file || !I.file.text) throw new Error('load an SVG or DXF file with the shapes to cut out');
+      var name = I.file.name || 'the file';
+      var r = I.file.shapes || IM.load(I.file.name || 'shape.svg', I.file.text);
+      var closed = r.paths.filter(function(p){ return p.closed && p.pts.length >= 3 && Math.abs(G.area(p.pts)) > 1e-6; });
+      var open = r.paths.length - closed.length;
+      if (!closed.length)
+        throw new Error(open ? 'no closed shapes in ' + name + ': it has only open lines, and a cutout needs closed outlines'
+                             : 'no usable shapes in ' + name);
+      var warnings = [];
+      if (open) warnings.push(open + (open === 1 ? ' open line' : ' open lines') + ' in ' + name +
+                              ' skipped: a cutout needs closed outlines (join the ends in your drawing program)');
+
+      // place: centre the shapes' box, scale to the fit size, mirror, rotate, move to (cx, cy)
+      var b = G.bbox(closed), w = b.x1 - b.x0, h = b.y1 - b.y0, k = 1;
+      if (I.fitWidth > 0 && I.fitHeight > 0 && w > 0 && h > 0) k = Math.min(I.fitWidth / w, I.fitHeight / h);
+      else if (I.fitWidth > 0 && w > 0) k = I.fitWidth / w;
+      else if (I.fitHeight > 0 && h > 0) k = I.fitHeight / h;
+      var T = G.mat(-(b.x0 + b.x1) / 2, -(b.y0 + b.y1) / 2, 1, 1, 0);
+      T = G.matMul(G.mat(0, 0, I.mirror ? -k : k, k, 0), T);
+      T = G.matMul(G.mat(I.cx || 0, I.cy || 0, 1, 1, I.rotate || 0), T);
+      var world = G.applyPaths(T, closed).map(function(p){ return ccw(p.pts); });
+
+      // nesting: how many other shapes each one sits inside (odd = a hole)
+      var depth = world.map(function(p, i){
+        var a = Math.abs(G.area(p)), n = 0;
+        for (var j = 0; j < world.length; j++)
+          if (j !== i && Math.abs(G.area(world[j])) > a && G.inside([world[j]], p[0][0], p[0][1])) n++;
+        return n;
+      });
+
+      var rad = Math.max(0, (I.toolDia || 0) / 2), shapes = [], tiny = [], lost = [], count = {outside: 0, inside: 0, on: 0};
+      world.forEach(function(p, i){
+        var side = I.side === 'auto' || !I.side ? (depth[i] % 2 ? 'inside' : 'outside') : I.side;
+        var loops;
+        if (side === 'on' || rad <= 0) loops = [p];
+        else if (side === 'outside') {
+          loops = G.offset([p], rad, ARC).filter(function(q){ return G.area(q) > 0; });
+          // what the round bit can't reach from outside: grow then shrink back, compare
+          lost = lost.concat(lostSpots(G.difference(G.offset(loops, -rad, ARC), [p]), rad));
+        } else {
+          loops = G.offset([p], -rad, ARC).filter(function(q){ return G.area(q) > 0; });
+          if (!loops.length) { tiny.push(p[0]); return; }
+          lost = lost.concat(lostSpots(G.difference([p], G.offset(loops, rad, ARC)), rad));
+        }
+        count[side]++;
+        shapes.push({side: side, depth: depth[i], loops: loops.map(function(q){
+          return q.map(function(v){ return [r3(v[0]), r3(v[1])]; });
+        })});
+      });
+      if (tiny.length) warnings.push(tiny.length + (tiny.length === 1 ? ' hole is' : ' holes are') + ' smaller than the ' +
+                                     I.toolDia + ' mm tool and not cut (near ' + at(tiny[0]) + ')');
+      if (lost.length) warnings.push(lost.length + (lost.length === 1 ? ' spot is' : ' spots are') + ' narrower than the ' +
+                                     I.toolDia + ' mm tool (slots or sharp inside corners) and left uncut (near ' + at(lost[0]) + ')');
+      if (!shapes.length) throw new Error('every shape in ' + name + ' is smaller than the ' + I.toolDia + ' mm tool');
+      var wb = G.bbox(world);
+      return {files: [{name: 'shapes.json', text: JSON.stringify(shapes)}], warnings: warnings,
+              notes: name + ': ' + (wb.x1 - wb.x0).toFixed(1) + ' x ' + (wb.y1 - wb.y0).toFixed(1) + ' mm; ' +
+                     [['outside', 'cut outside'], ['inside', 'cut inside'], ['on', 'cut on the line']]
+                       .filter(function(s){ return count[s[0]]; })
+                       .map(function(s){ return count[s[0]] + (count[s[0]] === 1 ? ' shape ' : ' shapes ') + s[1]; }).join(', ')};
+    });
+  })();
+
 })();
 </script>
 <script type="text/x-engine" data-engine="gscan.js">
@@ -18529,6 +18738,7 @@ const OPICON = {
   "stand.landscape": '<rect x="2" y="6" width="7" height="13" rx="1"/><path d="M5 10v5"/><rect x="9" y="9" width="13" height="7" rx="1.5" transform="rotate(-8 9 16)"/><path d="M1 21h22"/>',
   "box.panels": '<path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/>',
   "box.vmitre": '<path d="M3 7h18v10H3zM3 7l4 4h10l4-4M3 17l4-4h10l4 4M7 11v2M17 11v2"/>',
+  "profile.shape": '<path d="M12 2.5l2.8 5.8 6.3.8-4.6 4.4 1.2 6.3L12 16.7l-5.7 3.1 1.2-6.3-4.6-4.4 6.3-.8z"/><circle cx="12" cy="12" r="1.8"/>',
   "marine.rudder_sensor": '<rect x="2.5" y="12" width="12" height="9" rx="1.5"/><circle cx="8.5" cy="9" r="2.2"/><path d="M8.5 9L20 5"/><circle cx="20" cy="5" r="1.4"/><path d="M5 21v-2M12 21v-2"/>',
   "relief.image": '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 17l5-5 4 4 3-3 6 6"/><circle cx="15.5" cy="9" r="1.6"/>',
   "vcarve.design": '<path d="M4 5l8 14 8-14"/><path d="M8.5 5L12 11.5 15.5 5" opacity=".5"/>',

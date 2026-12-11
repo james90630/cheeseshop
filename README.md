@@ -41,7 +41,7 @@ them between machines as `.json`.
 
 | Category | Operations |
 | --- | --- |
-| Facing / pockets / profiles | Facing, Rectangular pocket, Circular pocket / bore, Rectangle profile |
+| Facing / pockets / profiles | Facing, Rectangular pocket, Circular pocket / bore, Rectangle profile, Shape cutout (SVG / DXF) |
 | Holes | Drill holes, Drill grid, Bolt circle, Grill / vent holes, Counterbore |
 | Slots | Straight slot, Arc / circle groove |
 | Engraving | Dial / bezel ticks, Ruler scale, V-carve (SVG / DXF / built-in ornaments), Scroll frame |

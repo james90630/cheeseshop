@@ -583,5 +583,75 @@ jb["tools"]["1"]["type"] = "ball"
 r = api.run_job(jb)
 check(r["ok"] and not any("computed as flat" in w for w in r["warnings"]), "dome: ball tip with a ball tool is left alone")
 
+# ---- shape cutout (SVG / DXF) ----
+def dxf_of(*ents):
+    return "0\nSECTION\n2\nENTITIES\n" + "".join(ents) + "0\nENDSEC\n0\nEOF\n"
+def lwrect(x0, y0, x1, y1):
+    return "0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n" + "".join(f"10\n{x}\n20\n{y}\n" for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)))
+def dcircle(x, y, r):
+    return f"0\nCIRCLE\n8\n0\n10\n{x}\n20\n{y}\n40\n{r}\n"
+PART = dxf_of(lwrect(0, 0, 80, 50), dcircle(20, 25, 8), dcircle(60, 25, 2), "0\nLINE\n8\n0\n10\n0\n20\n60\n11\n40\n21\n60\n")
+def cutout(params, tool=6.35, **extra):
+    j = job("profile.shape", dict({"file": {"name": "part.dxf", "text": PART}}, **params), tool)
+    j.update(extra)
+    return api.run_job(j)
+r = cutout({"through": True}, stock_t=12)
+check(r["ok"], f"shape cutout: a plate with two holes and a stray line builds ({r.get('error', '')})")
+if r["ok"]:
+    cb, w = r["cut_bounds"], " | ".join(r["warnings"])
+    check(abs(cb["min"][0] - (60 - 3.175)) < 1e-3 and abs(cb["max"][0] - (140 + 3.175)) < 1e-3
+          and abs(cb["min"][1] - (75 - 3.175)) < 1e-3 and abs(cb["max"][1] - (125 + 3.175)) < 1e-3,
+          f"shape cutout: centred on 100,100, tool outside the plate: X{cb['min'][0]}..{cb['max'][0]} Y{cb['min'][1]}..{cb['max'][1]}")
+    check(abs(cb["min"][2] + 12.5) < 1e-6, f"shape cutout: through the 12 mm stock + 0.5 ({cb['min'][2]})")
+    check("1 open line" in w and "1 hole is smaller than the 6.35 mm tool" in w,
+          f"shape cutout: open line and too-small hole warned: {w[:160]}")
+    mv = motions(r["gcode"])
+    first = next(m for m in mv if m[0] == 1 and m[3] is not None and m[3] < 0)
+    check(abs(math.hypot(first[1] - 80, first[2] - 100) - (8 - 3.175)) < 0.05,
+          f"shape cutout: the hole is cut before the plate ({first[1]}, {first[2]})")
+    # ramped: every move that takes a loop deeper than it has been also moves sideways
+    deepest, plunges = 0.0, 0
+    for a, b in zip(mv, mv[1:]):
+        if b[0] == 0 and b[3] is not None and b[3] > 0:
+            deepest = 0.0
+        elif b[0] == 1 and b[3] is not None and b[3] < deepest - 1e-6:
+            plunges += (a[1], a[2]) == (b[1], b[2])
+            deepest = b[3]
+    check(plunges == 0, f"shape cutout: every pass ramps down along the outline ({plunges} straight plunges)")
+    tops = sum(1 for a, b in zip(mv, mv[1:]) if b[0] == 1 and b[3] is not None and abs(b[3] - (-12.5 + 2)) < 1e-6
+               and a[3] is not None and a[3] < b[3] - 1e-6)
+    check(tops > 0 and tops % 5 == 0, f"shape cutout: 4 tabs on the plate + 1 on the hole, climbed onto on the last passes ({tops})")
+r0 = cutout({"through": True, "tabs": 0}, stock_t=12)
+check(r0["ok"] and abs(r0["cut_bounds"]["min"][2] + 12.5) < 1e-6 and r0["lines"] < r["lines"], "shape cutout: tabs 0 = no tabs")
+for side, grow in (("outside", 3.175), ("inside", -3.175), ("on", 0)):
+    r = api.run_job(job("profile.shape", {"file": {"name": "r.dxf", "text": dxf_of(lwrect(0, 0, 40, 20))}, "side": side,
+                                          "cx": 50, "cy": 50, "depth": 3}))
+    cb = r.get("cut_bounds")
+    check(r["ok"] and abs(cb["min"][0] - (30 - grow)) < 1e-3 and abs(cb["max"][1] - (60 + grow)) < 1e-3,
+          f"shape cutout, side {side}: tool centre {grow:+} from the line ({cb and (cb['min'][:2], cb['max'][:2])})")
+r = cutout({"fitWidth": 160, "depth": 3})
+cb = r["cut_bounds"]
+check(r["ok"] and abs(cb["max"][0] - cb["min"][0] - (160 + 6.35)) < 1e-3, f"shape cutout: fit width 160 scales the plate ({cb['max'][0] - cb['min'][0]:.3f})")
+r = cutout({"fitWidth": 160, "fitHeight": 50, "depth": 3})
+cb = r["cut_bounds"]
+check(r["ok"] and abs(cb["max"][1] - cb["min"][1] - (50 + 6.35)) < 1e-3, "shape cutout: fit width and height keep the proportions inside both")
+rc, rv = cutout({"depth": 3, "direction": "climb", "tabs": 0}), cutout({"depth": 3, "direction": "conventional", "tabs": 0})
+check(loop_sign(rc["gcode"]) < 0 < loop_sign(rv["gcode"]), "shape cutout: climb runs the plate clockwise, conventional anticlockwise")
+slot = dxf_of("0\nLWPOLYLINE\n8\n0\n90\n8\n70\n1\n" + "".join(f"10\n{x}\n20\n{y}\n" for x, y in
+              ((0, 0), (60, 0), (60, 40), (32, 40), (32, 10), (28, 10), (28, 40), (0, 40))))
+r = api.run_job(job("profile.shape", {"file": {"name": "s.dxf", "text": slot}, "depth": 3}))
+check(r["ok"] and any("narrower than the 6.35 mm tool" in w for w in r["warnings"]), "shape cutout: a 4 mm slot is warned as left uncut")
+r = api.run_job(job("profile.shape", {"file": {"name": "r.dxf", "text": dxf_of(lwrect(0, 0, 100, 60), lwrect(20, 20, 50, 40), dcircle(80, 30, 12))}, "depth": 3}))
+check(r["ok"] and not r["warnings"], f"shape cutout: square corners and round holes give no warning {r.get('warnings')}")
+r = api.run_job(job("profile.shape", {"file": {"name": "l.dxf", "text": dxf_of("0\nLINE\n8\n0\n10\n0\n20\n0\n11\n40\n21\n0\n")}}))
+check(not r["ok"] and "only open lines" in r["error"], f"shape cutout: a file with only open lines is refused: {r.get('error')}")
+r = api.run_job(job("profile.shape", {}))
+check(not r["ok"] and "load an SVG or DXF" in r["error"], f"shape cutout without a file: {r.get('error')}")
+r = api.run_job(job("profile.shape", {"file": {"name": "p.svg", "text": "<svg/>", "shapes": {"paths": [
+    {"pts": [[0, 0], [30, 0], [30, 30], [0, 30]], "closed": True}, {"pts": [[10, 10], [20, 10], [20, 20], [10, 20]], "closed": True}],
+    "groove": False}}, "depth": 3, "cx": 15, "cy": 15}))
+cb = r.get("cut_bounds")
+check(r["ok"] and abs(cb["min"][0] + 3.175) < 1e-3, f"shape cutout: an SVG read on the page (shapes handed over) builds {r.get('error', '')}")
+
 print("\n" + (f"{fails} FAILED" if fails else "all passed"))
 sys.exit(1 if fails else 0)
