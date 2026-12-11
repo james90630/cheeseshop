@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-11)
 
 - **Rudder angle sensor (AS5600)** (Projects): a housing for an AS5600 magnetic angle module, cut
   from the top of one sheet of HDPE or acetal: a base with the board pocket (potted in epoxy),
