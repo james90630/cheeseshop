@@ -630,7 +630,7 @@ class JobError(ValueError):
 
 BIT_TYPES = ("flat", "ball", "vbit", "drill")
 # bits each op is meant for; anything else gets a warning (ops not listed: flat end mills)
-BITS = {"vcarve.design": {"vbit"}, "frame.scroll": {"vbit"}, "box.vmitre": {"vbit"},
+BITS = {"vcarve.design": {"vbit"}, "vcarve.inlay": {"vbit", "flat"}, "frame.scroll": {"vbit"}, "box.vmitre": {"vbit"},
         "relief.image": {"flat", "ball", "vbit"}, "surface.dome": {"flat", "ball"}, "stand.landscape": {"flat", "ball"},
         "engrave.bezel": set(BIT_TYPES), "engrave.ruler": set(BIT_TYPES), "test.grid": set(BIT_TYPES),
         "path.arc": {"flat", "ball", "vbit"}, "slot.line": {"flat", "ball", "vbit"},
@@ -4859,6 +4859,116 @@ def generate(p, ctx):
     q = dict(p, safeZ=ctx.safe_z, toolDia=ctx.tool.diameter, angle=vbit_angle(p, ctx))
     r = E.call("vcarve", q)
     return E.finish(r, ctx, E.pick(r))
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/vcarve_inlay.py">
+"""V-carve inlay: a pocket and a matching plug from one SVG or DXF drawing, cut with one V-bit.
+
+The pocket is V-carved into the base board to the pocket depth. The plug is the mirror image,
+V-carved upside down into the inlay wood with a start depth (pocket depth less the glue gap):
+the background round the shapes is carved away so the plug stands up with walls that match the
+pocket's. Glued in face down, it seats on its walls with the glue gap under its face and its
+backing a saw-off gap above the surface. Optional flat-bit steps clear the wide floors first.
+
+The shapes are read, placed and carved in JavaScript (V-Carve Studio's importer and engine and
+the Clipper library, bundled with the V-carve engine, adapters/inlay.js). The flat-bit loops come
+back as data and are ramped down here like the other ops that cut outlines (_contour.cut_loop)."""
+import json
+from ..core.ir import Toolpath
+from ..core.schema import ParamError
+from . import _engine as E
+from ._contour import cut_loop
+
+PARTS = ["pocket", "plug", "pocket clearing", "plug clearing"]
+V_PARTS = ["pocket", "plug"]
+CLEARING = ["pocket clearing", "plug clearing"]
+
+META = {"id": "vcarve.inlay", "name": "V-carve inlay", "category": "Engraving",
+        "description": "Matching pocket and plug from one SVG or DXF drawing, cut with the same V-bit. "
+                       "Add a step for each part: the pocket in the base board, the mirrored plug in the "
+                       "inlay wood (glued in face down, then sawn off and planed flush). Optional flat-bit "
+                       "steps clear the wide floors first."}
+
+PARAMS = {
+    "part": {"type": "choice", "label": "Part", "default": "pocket", "options": PARTS,
+             "help": "one step per part, same settings in each; clearing = a flat bit before the V-bit step"},
+    "file": {"type": "file", "label": "SVG / DXF file", "default": "", "accept": ".svg,.dxf"},
+    "cx": {"type": "length", "label": "Centre X", "default": 100},
+    "cy": {"type": "length", "label": "Centre Y", "default": 100},
+    "fitWidth": {"type": "length", "label": "Fit width", "default": 0, "min": 0, "help": "0 = the file's size"},
+    "rotate": {"type": "angle", "label": "Rotate", "default": 0},
+    "mirror": {"type": "bool", "label": "Mirror", "default": False,
+               "help": "flips the design; the plug is always the mirror of the pocket"},
+    "angle": {"type": "angle", "label": "V-bit angle", "default": 0, "min": 0, "max": 175,
+              "help": "0 = the tool's angle; on a clearing step, the angle of the V-bit that cuts the walls"},
+    "tipDia": {"type": "length", "label": "Tip flat Ø", "default": 0, "min": 0},
+    "pocketDepth": {"type": "length", "label": "Pocket depth", "default": 5, "min": 0.1},
+    "glueGap": {"type": "length", "label": "Glue gap", "default": 1, "min": 0,
+                "help": "left under the plug's face in the wide parts of the pocket"},
+    "sawGap": {"type": "length", "label": "Saw-off gap", "default": 2.5, "min": 0.1,
+               "help": "how far the plug's backing stays above the surface once glued in"},
+    "border": {"type": "length", "label": "Plug border", "default": 6, "min": 0.5,
+               "help": "the plug's background is cleared this far round the shapes; trim the blank inside it"},
+    "passDepth": {"type": "length", "label": "Depth per pass", "default": 2, "min": 0, "help": "0 = one pass"},
+    "vClear": {"type": "bool", "label": "Clear flat areas", "default": True,
+               "help": "the V-bit clears the wide floors too; off when a flat-bit clearing step did it"},
+    "clearStepover": {"type": "percent", "label": "Clearing stepover", "default": 10, "min": 1, "max": 90,
+                      "help": "% of the V-bit's width at full depth"},
+    "flatStepover": {"type": "percent", "label": "Flat bit stepover", "default": 40, "min": 5, "max": 50,
+                     "help": "% of the clearing bit's diameter"},
+    "res": {"type": "length", "label": "Path resolution", "default": 0.1, "min": 0.01},
+    "ramp_angle": {"type": "angle", "label": "Ramp angle", "default": 3, "min": 0.5, "max": 30,
+                   "help": "flat bit: each pass slopes down along the loop"},
+    "feed": {"type": "feed", "label": "Feed", "default": 1500, "min": 1},
+    "plunge": {"type": "feed", "label": "Plunge feed", "default": 500, "min": 1},
+}
+
+WHEN = {"border": {"part": ["plug", "plug clearing"]}, "vClear": {"part": V_PARTS},
+        "clearStepover": {"part": V_PARTS, "vClear": [True]}, "flatStepover": {"part": CLEARING},
+        "res": {"part": V_PARTS}, "ramp_angle": {"part": CLEARING}}
+for _k, _w in WHEN.items():
+    PARAMS[_k]["when"] = _w
+
+
+def _angle(p, ctx):
+    a = p["angle"] or (ctx.tool.angle if ctx.tool.kind == "vbit" else 0)
+    if not a:
+        if p["part"] in CLEARING:
+            raise ParamError("set the V-bit angle here: the angle of the V-bit that cuts the walls in the other step")
+        raise ParamError(f"set the V-bit angle here, or make T{ctx.tool.number} a V-bit with its angle (Tools)")
+    return a
+
+
+def generate(p, ctx):
+    part = p["part"]
+    if part in V_PARTS and ctx.tool.kind != "vbit":
+        ctx.warn(f"the {part} walls need a V-bit; T{ctx.tool.number} is not one (a flat bit belongs in a clearing step)")
+    if part in CLEARING and ctx.tool.kind == "vbit":
+        ctx.warn(f"a clearing step is meant for a flat end mill; T{ctx.tool.number} is a V-bit (the {part[:-9]} step can clear on its own)")
+    keys = ("file", "cx", "cy", "fitWidth", "rotate", "mirror", "part", "tipDia", "pocketDepth", "glueGap", "sawGap",
+            "border", "passDepth", "vClear", "clearStepover", "flatStepover", "res", "feed", "plunge")
+    q = {k: p[k] for k in keys}
+    q.update(angle=_angle(p, ctx), safeZ=ctx.safe_z, toolDia=ctx.tool.diameter)
+    r = E.call("inlay", q)
+    if part in V_PARTS:
+        return E.finish(r, ctx, E.pick(r, "inlay.nc"))
+
+    # flat bit: each loop ramped down in passes, innermost loops first, working outward
+    for w in r.get("warnings", []):
+        ctx.warn(w)
+    if r.get("notes"):
+        ctx.note(r["notes"])
+    data = json.loads(E.pick(r, "clear.json")["text"])
+    climb = ctx.direction == "climb"
+    tp = Toolpath()
+    for pts in data["loops"]:
+        # loops come anticlockwise round floors and clockwise round islands: that is climb
+        # milling with an M3 spindle; conventional runs them the other way
+        pts = [tuple(v) for v in pts]
+        pts = pts if climb else pts[::-1]
+        cut_loop(tp, ctx, pts, data["depth"], p["passDepth"] or data["depth"], p["feed"], p["plunge"], p["ramp_angle"])
+    if not tp.moves:
+        raise ParamError("nothing to clear")
+    return tp
 </script>
 <script type="text/x-python" data-path="cheeseshop/post/__init__.py">
 from .grbl import GrblPost
@@ -17228,6 +17338,162 @@ if (typeof module !== 'undefined') module.exports = VC;
     });
   })();
 
+  // ================================================================ V-carve inlay
+  // A matching pocket and plug from one SVG or DXF drawing, cut with the same V-bit.
+  // The pocket is an ordinary V-carve of the shapes to the pocket depth. The plug is the
+  // mirror image, carved upside down in the inlay wood: everything round the shapes (out to a
+  // border) is V-carved along its medial axis and the whole cut pushed down by a start depth,
+  // so the plug's walls below that depth are the pocket's walls turned over. Glued in face
+  // down, the plug stops when its walls meet the pocket's, with its face a glue gap above the
+  // pocket floor; its backing stands a saw-off gap above the surface.
+  //   start depth = pocket depth - glue gap; plug cleared to start depth + saw-off gap.
+  // Optional flat-bit steps clear the wide flat areas first (pocket floor, plug background);
+  // their loops go back as shapes.json-style data and the Python op ramps them down.
+  // params: file {name, text, shapes?}, cx, cy, fitWidth, rotate, mirror,
+  // part ('pocket' | 'plug' | 'pocket clearing' | 'plug clearing'), angle, tipDia,
+  // pocketDepth, glueGap, sawGap, border, passDepth, vClear, clearStepover (%),
+  // flatStepover (%), res, feed, plunge, safeZ, toolDia.
+  (function(){
+    var ARC = 0.02;
+    function f1(v){ return (Math.round(v * 10) / 10).toString(); }
+    function f2(v){ return (Math.round(v * 100) / 100).toString(); }
+    function r3(v){ return Math.round(v * 1000) / 1000; }
+
+    // the closed shapes of the file, placed like the V-carve op places them
+    function placed(I){
+      if (!I.file || !I.file.text) throw new Error('load an SVG or DXF file with the shapes to inlay');
+      var name = I.file.name || 'the file';
+      var r = I.file.shapes || IM.load(I.file.name || 'shape.svg', I.file.text);
+      var closed = r.paths.filter(function(p){ return p.closed && p.pts.length >= 3 && Math.abs(G.area(p.pts)) > 1e-6; });
+      var open = r.paths.length - closed.length;
+      if (!closed.length)
+        throw new Error(open ? 'no closed shapes in ' + name + ': it has only open lines, and an inlay needs closed outlines'
+                             : 'no usable shapes in ' + name);
+      var b = G.bbox(closed), w = b.x1 - b.x0;
+      var k = I.fitWidth > 0 && w > 0 ? I.fitWidth / w : 1;
+      var T = G.mat(-(b.x0 + b.x1) / 2, -(b.y0 + b.y1) / 2, 1, 1, 0);
+      T = G.matMul(G.mat(0, 0, I.mirror ? -k : k, k, 0), T);
+      T = G.matMul(G.mat(I.cx || 0, I.cy || 0, 1, 1, I.rotate || 0), T);
+      return {name: name, open: open, rings: G.applyPaths(T, closed).map(function(p){ return p.pts; })};
+    }
+
+    // depth passes, as V-Carve Studio does them: each cut finished in passes before the next
+    function passes(cuts, passDepth){
+      var ops = [], pd = passDepth > 0 ? passDepth : 1e9;
+      cuts.forEach(function(c){
+        var deepest = 0;
+        c.pts.forEach(function(p){ if (p[2] < deepest) deepest = p[2]; });
+        var np = Math.max(1, Math.ceil(-deepest / pd - 1e-6)), pts = c.pts;
+        for (var k = 1; k <= np; k++){
+          var floor = k === np ? -Infinity : -k * pd;
+          var pp = pts.map(function(p){ return [p[0], p[1], Math.max(p[2], floor)]; });
+          if (k < np) pp = G.simplify(pp, 0.004);
+          ops.push({kind: c.kind, pts: pp, closed: c.closed, pass: k, passes: np});
+          if (!c.closed) pts = pts.slice().reverse();
+        }
+      });
+      return ops;
+    }
+
+    CSEngine.add('inlay', function(I){
+      var part = I.part || 'pocket';
+      var plug = part.indexOf('plug') === 0, clearing = part.indexOf('clearing') > 0;
+      var t = Math.tan(I.angle / 2 * Math.PI / 180), tipR = (I.tipDia || 0) / 2;
+      var D = I.pocketDepth, gap = I.glueGap, saw = I.sawGap, S = D - gap, H = S + saw;
+      if (!(I.angle > 0 && I.angle < 180)) throw new Error('the V-bit angle must be between 0 and 180 degrees');
+      if (!(S > 0)) throw new Error('the glue gap (' + gap + ' mm) must be less than the pocket depth (' + D + ' mm)');
+
+      var pl = placed(I), warnings = [];
+      if (pl.open) warnings.push(pl.open + (pl.open === 1 ? ' open line' : ' open lines') + ' in ' + pl.name +
+                                 ' skipped: an inlay needs closed outlines (join the ends in your drawing program)');
+      var rings = pl.rings;
+      // the plug is the mirror image (it is turned face down to glue in), about the same centre
+      if (plug) rings = rings.map(function(r){ return r.map(function(p){ return [2 * (I.cx || 0) - p[0], p[1]]; }).reverse(); });
+      var shapes = E.prepareRegion([rings]);
+      if (!shapes.length) throw new Error('no area to inlay in ' + pl.name);
+      var sb = G.bbox(shapes);
+
+      // the area the V-bit carves, and how deep it carves there (below the start depth, for the plug)
+      var vDepth = plug ? saw : D, rmax = tipR + vDepth * t, area = shapes, border = I.border;
+      if (plug){
+        var need = Math.ceil((rmax + 1) * 10) / 10;   // the wall, then at least 1 mm of floor
+        if (border < need){
+          warnings.push('plug border raised from ' + border + ' to ' + need + ' mm so the plug walls and some floor fit inside it');
+          border = need;
+        }
+        area = E.prepareRegion([G.difference(G.offset(shapes, border, ARC), shapes)]);
+      }
+      var full = plug ? H : D;    // deepest cut of this part
+      var size = f1(sb.x1 - sb.x0) + ' x ' + f1(sb.y1 - sb.y0) + ' mm';
+
+      if (clearing){
+        // flat bit: concentric loops over the area the V-bit would clear at full depth
+        var R = (I.toolDia || 0) / 2;
+        if (!(R > 0)) throw new Error('the clearing bit needs a diameter');
+        var flat = G.offset(area, -rmax, ARC);
+        if (!flat.length) throw new Error('nothing for a flat bit to clear: the V-bit reaches full depth only along lines here, ' +
+                                          'so the ' + (plug ? 'plug' : 'pocket') + ' step does it all');
+        var step = Math.max(0.05, Math.min(50, I.flatStepover || 40) / 100 * 2 * R), levels = [];
+        for (var k = 0; k < 5000; k++){
+          var ls = G.offset(flat, -(R + k * step), 0.01);
+          if (!ls.length) break;
+          levels.push(ls.map(function(l){ return l.map(function(v){ return [r3(v[0]), r3(v[1])]; }); }));
+        }
+        if (!levels.length) throw new Error('the ' + I.toolDia + ' mm bit is wider than every flat area here: leave the clearing to the V-bit step');
+        // what the round bit can't reach: corners and strips narrower than it
+        var reach = G.offset(G.offset(flat, -R, 0.01), R, 0.01);
+        var left = G.offset(G.offset(G.difference(flat, reach), -0.1, ARC), 0.1, ARC)
+                    .filter(function(p){ return Math.abs(G.area(p)) > 0.5; });
+        if (left.length) warnings.push(left.length + (left.length === 1 ? ' spot' : ' spots') + ' of the flat area ' +
+                                       (left.length === 1 ? 'is' : 'are') + ' narrower than the ' + I.toolDia +
+                                       ' mm bit and left for the V-bit step (keep Clear flat areas on there' +
+                                       (plug ? ', or widen the plug border' : '') + ')');
+        var loops = [];
+        for (var j = levels.length - 1; j >= 0; j--) levels[j].forEach(function(l){ loops.push(l); });   // innermost first
+        return {files: [{name: 'clear.json', text: JSON.stringify({depth: full, loops: loops})}], warnings: warnings,
+                notes: 'inlay ' + part + ' from ' + pl.name + ', ' + size + (plug ? ', mirrored' : '') + ': flat floor at ' +
+                       f2(full) + ' mm, ' + loops.length + (loops.length === 1 ? ' loop' : ' loops') +
+                       '; the V-bit step then cuts the walls'};
+      }
+
+      var es = {angle: I.angle, tipDia: I.tipDia || 0, maxDepth: vDepth, passDepth: plug ? 0 : I.passDepth,
+                feed: I.feed, plunge: I.plunge, rpm: 0, safeZ: I.safeZ, res: I.res, flatClear: !!I.vClear,
+                clearStepover: I.clearStepover / 100, simplifyTol: 0.004, units: 'mm', origin: 'bottom-left',
+                matW: 0, matH: 0, spinup: 0};
+      var res = E.compute({region: area, grooves: []}, es), ops = res.ops;
+      if (!ops.length) throw new Error('nothing to carve: the shapes may be too small for this resolution');
+      if (plug){   // push the whole carve down by the start depth, then split it into passes
+        ops = passes(ops.map(function(o){
+          return {kind: o.kind, closed: o.closed, pts: o.pts.map(function(p){ return [p[0], p[1], p[2] - S]; })};
+        }), I.passDepth);
+      }
+
+      // ridges a pointed bit leaves between clearing laps must stay out of the gap they face
+      if (I.vClear){
+        var stepR = Math.max(0.05, es.clearStepover * 2 * rmax), ridge = Math.max(0, stepR / 2 - tipR) / t;
+        var room = plug ? saw : gap;
+        if (ridge >= room) warnings.push('the clearing stepover leaves ridges ' + f2(ridge) + ' mm high on the ' +
+                                         (plug ? 'plug background, as much as the ' + saw + ' mm saw-off gap' :
+                                                 'pocket floor, as much as the ' + gap + ' mm glue gap') +
+                                         ' (they would hold the plug off); use a smaller clearing stepover');
+      }
+      if (tipR > 0) warnings.push('the ' + I.tipDia + ' mm tip flat leaves the pocket ' + f2(tipR / t) + ' mm shallower than the plug ' +
+                                  'in narrow parts, which can hold the plug off its walls there; a pointed V-bit fits exactly');
+      var wide = 2 * (tipR + full * t);
+      if (I.toolDia > 0 && I.toolDia + 1e-6 < wide)
+        warnings.push('at ' + f2(full) + ' mm deep the V-bit cuts ' + f2(wide) + ' mm wide, more than the ' + I.toolDia + ' mm tool in the step');
+
+      var gs = Object.assign({}, es, {maxDepth: full, passDepth: I.passDepth || 0});
+      var notes = plug
+        ? 'inlay plug from ' + pl.name + ', mirrored, ' + size + ': start depth ' + f2(S) + ' mm, background cleared to ' + f2(H) +
+          ' mm for ' + f2(border) + ' mm round the shapes. Trim the plug blank inside that border, glue it in face down, ' +
+          'then saw through the ' + saw + ' mm gap above the surface and plane flush'
+        : 'inlay pocket from ' + pl.name + ', ' + size + ': ' + f2(D) + ' mm deep; the plug seats ' + f2(S) + ' mm in, leaving a ' +
+          gap + ' mm glue gap under it';
+      return {files: [{name: 'inlay.nc', text: E.gcode(ops, gs)}], warnings: warnings, notes: notes};
+    });
+  })();
+
 })();
 </script>
 <script type="text/x-engine" data-engine="gscan.js">
@@ -18742,6 +19008,7 @@ const OPICON = {
   "marine.rudder_sensor": '<rect x="2.5" y="12" width="12" height="9" rx="1.5"/><circle cx="8.5" cy="9" r="2.2"/><path d="M8.5 9L20 5"/><circle cx="20" cy="5" r="1.4"/><path d="M5 21v-2M12 21v-2"/>',
   "relief.image": '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 17l5-5 4 4 3-3 6 6"/><circle cx="15.5" cy="9" r="1.6"/>',
   "vcarve.design": '<path d="M4 5l8 14 8-14"/><path d="M8.5 5L12 11.5 15.5 5" opacity=".5"/>',
+  "vcarve.inlay": '<path d="M2 14h5l2.5 5h5L17 14h5"/><path d="M9.5 10L7 5h10l-2.5 5z"/><path d="M12 10v2" opacity=".5"/>',
   "box.speaker": '<rect x="5" y="2.5" width="14" height="19" rx="1.5"/><circle cx="12" cy="9" r="3.5"/><circle cx="12" cy="9" r="1"/><circle cx="12" cy="17" r="1.8"/>',
   "frame.scroll": '<rect x="2.5" y="4.5" width="19" height="15" rx="1"/><rect x="6.5" y="8.5" width="11" height="7"/><circle cx="4.5" cy="6.5" r="1"/><circle cx="19.5" cy="6.5" r="1"/><circle cx="4.5" cy="17.5" r="1"/><circle cx="19.5" cy="17.5" r="1"/>',
 };

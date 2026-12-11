@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **V-carve inlay** (Engraving): a pocket and a matching plug from one SVG or DXF drawing, cut with
+  the same V-bit, one step per part. The pocket is V-carved to the pocket depth; the plug is the
+  mirror image, carved with a start depth (pocket depth less the glue gap) so its walls meet the
+  pocket's, its background cleared a saw-off gap deeper out to a border. Optional flat-bit steps
+  clear the pocket floor and the plug background first, ramped down along each loop. Warns when
+  the glue gap isn't less than the pocket depth, when clearing ridges would hold the plug off,
+  when the border is too narrow for the walls (widened), about spots too narrow for the flat bit
+  and about V-bit tip flats. Defaults: 5 mm pocket, 1 mm glue gap, 2.5 mm saw-off gap, 6 mm border,
+  2 mm per pass. Tests in `tests/t_ops.py` (including a simulated fit of plug in pocket); its
+  G-code is in the scanner's clean check.
 - **Shape cutout (SVG / DXF)** (Profiles): cuts every closed shape in a drawing out of the sheet,
   outside, inside or on the line; auto cuts outer outlines outside and the holes in them inside,
   holes first so the part stays held. Each pass ramps down along the outline; holding tabs (per

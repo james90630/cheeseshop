@@ -25,7 +25,7 @@ def check(ok, msg):
     fails += 0 if ok else 1
 
 
-VBITS = {"vcarve.design": 60, "frame.scroll": 60, "box.vmitre": 90}
+VBITS = {"vcarve.design": 60, "vcarve.inlay": 60, "frame.scroll": 60, "box.vmitre": 90}
 
 
 def job(op, params, tool=6.35, post="grbl"):
@@ -652,6 +652,96 @@ r = api.run_job(job("profile.shape", {"file": {"name": "p.svg", "text": "<svg/>"
     "groove": False}}, "depth": 3, "cx": 15, "cy": 15}))
 cb = r.get("cut_bounds")
 check(r["ok"] and abs(cb["min"][0] + 3.175) < 1e-3, f"shape cutout: an SVG read on the page (shapes handed over) builds {r.get('error', '')}")
+
+# ---- V-carve inlay (pocket + plug) ----
+# a 40 x 24 plate with a round island left of centre, placed on 100,100 (X 80..120, Y 88..112);
+# the island (r 5 at X 92) leaves a 7 mm strip at the left where the V meets itself
+INLAY = dxf_of(lwrect(0, 0, 40, 24), dcircle(12, 12, 5))
+def inlay(part, tool=None, **params):
+    j = job("vcarve.inlay", dict({"part": part, "file": {"name": "inlay.dxf", "text": INLAY}}, **params), 20)
+    if tool:
+        j["tools"]["1"] = tool
+    return api.run_job(j)
+def cuts_of(text):
+    """Feed moves below the stock top, as (x0, y0, z0, x1, y1, z1), split into 0.1 mm pieces."""
+    out, mv = [], motions(text)
+    for a, b in zip(mv, mv[1:]):
+        if b[0] != 1 or None in a[1:] or min(a[3], b[3]) >= 0:
+            continue
+        n = max(1, math.ceil(math.dist(a[1:], b[1:]) / 0.1))
+        for k in range(n):
+            f0, f1 = k / n, (k + 1) / n
+            out.append(tuple(a[i] + (b[i] - a[i]) * f for f in (f0, f1) for i in (1, 2, 3)))
+    return out
+def surface(cuts, pts, tan_h):
+    """Height of the wood at each point after a pointed V-bit followed the cuts."""
+    h = [0.0] * len(pts)
+    for ax, ay, az, bx, by, bz in cuts:
+        R = -min(az, bz) * tan_h
+        dx, dy, l2 = bx - ax, by - ay, (bx - ax) ** 2 + (by - ay) ** 2
+        for i, (px, py) in enumerate(pts):
+            if abs(px - ax) > R + abs(dx) or abs(py - ay) > R + abs(dy):
+                continue
+            t = 0 if l2 == 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / l2))
+            z = az + t * (bz - az) + math.hypot(px - ax - t * dx, py - ay - t * dy) / tan_h
+            if z < h[i]:
+                h[i] = z
+    return h
+rp, rq = inlay("pocket"), inlay("plug")
+check(rp["ok"] and rq["ok"], f"inlay: pocket and plug build ({rp.get('error', '')}{rq.get('error', '')})")
+if rp["ok"] and rq["ok"]:
+    cp, cq = rp["cut_bounds"], rq["cut_bounds"]
+    check(abs(cp["min"][2] + 5) < 1e-6 and cp["min"][0] >= 80 - 1e-3 and cp["max"][0] <= 120 + 1e-3,
+          f"inlay pocket: 5 mm deep, inside the plate ({cp['min']}, {cp['max']})")
+    check(abs(cq["min"][2] + 6.5) < 1e-6 and abs(cq["min"][0] - 74) < 0.05 and abs(cq["max"][1] - 118) < 0.05,
+          f"inlay plug: cleared to 4 + 2.5 mm, out to the 6 mm border ({cq['min']}, {cq['max']})")
+    floor = [m for m in motions(rq["gcode"]) if m[0] == 1 and m[3] is not None and abs(m[3] + 6.5) < 1e-6]
+    near = lambda x: sum(1 for m in floor if math.hypot(m[1] - x, m[2] - 100) < 3)
+    check(near(108) > 0 and near(92) == 0, f"inlay plug: mirrored, its hole is at X 108 ({near(108)} floor moves) and X 92 is left whole")
+    check(not rp["warnings"] and not rq["warnings"], f"inlay: no warnings with the defaults {rp['warnings']} {rq['warnings']}")
+    check(any("glue gap" in n for n in rp["notes"]) and any("saw through" in n for n in rq["notes"]), "inlay: pocket and plug notes")
+    # glued in face down: the plug, mirrored and turned over, sits 4 mm (pocket depth less glue
+    # gap) into the pocket; along two cross sections it must touch the walls, clear the floor by
+    # the 1 mm glue gap and nowhere go into the wood
+    T60 = math.tan(math.radians(30))
+    P, Q = cuts_of(rp["gcode"]), cuts_of(rq["gcode"])
+    gaps = []
+    for line in ([(76 + 0.4 * k, 100.0) for k in range(121)], [(110.0, 84 + 0.4 * k) for k in range(81)]):
+        hp, hq = surface(P, line, T60), surface(Q, [(200 - x, y) for x, y in line], T60)
+        gaps += [(a, -4 - b - a) for a, b in zip(hp, hq)]
+    worst = min(g for _, g in gaps)
+    wall = sorted(g for a, g in gaps if -3.5 < a < -0.5)
+    deep = sorted(g for a, g in gaps if a < -4.99)
+    check(worst > -0.03, f"inlay fit: the plug goes nowhere into the pocket's wood (closest {worst:.3f} mm)")
+    check(wall and wall[len(wall) // 2] < 0.05, f"inlay fit: the plug's walls meet the pocket's (median gap {wall and wall[len(wall) // 2]:.3f} mm)")
+    check(deep and abs(deep[len(deep) // 2] - 1) < 0.05, f"inlay fit: 1 mm glue gap over the pocket floor ({deep and deep[len(deep) // 2]:.3f} mm)")
+r = inlay("pocket", glueGap=5)
+check(not r["ok"] and "must be less than the pocket depth" in r["error"], f"inlay: a glue gap as deep as the pocket is refused: {r.get('error')}")
+r = inlay("pocket", clearStepover=40)
+check(r["ok"] and any("ridges" in w and "glue gap" in w for w in r["warnings"]), "inlay: a coarse clearing stepover that leaves ridges in the glue gap is warned")
+r = inlay("plug", border=2)
+check(r["ok"] and any("border raised from 2 to 2.5 mm" in w for w in r["warnings"]) and abs(r["cut_bounds"]["min"][0] - 77.5) < 0.05,
+      f"inlay: a plug border too narrow for the walls is widened ({r.get('warnings')})")
+r = inlay("plug", tipDia=0.4)
+check(r["ok"] and any("tip flat" in w for w in r["warnings"]), "inlay: a V-bit tip flat is warned")
+FLAT = {"name": "t1", "diameter": 6.35, "rpm": 18000, "type": "flat"}
+r = inlay("pocket clearing", FLAT, angle=60)
+mv = motions(r["gcode"]) if r["ok"] else []
+check(r["ok"] and abs(r["cut_bounds"]["min"][2] + 5) < 1e-6 and r["cut_bounds"]["min"][0] > 80 + 2.89 + 3.17,
+      f"inlay pocket clearing: flat bit to 5 mm, kept off the V walls ({r.get('error', '')} {r.get('cut_bounds')})")
+check(r["ok"] and any("narrower than the 6.35 mm bit" in w for w in r["warnings"]), "inlay pocket clearing: spots the flat bit can't reach are warned")
+check(r["ok"] and not [1 for a, b in zip(mv, mv[1:]) if b[0] == 1 and None not in (a[3], b[3]) and a[3] < 0
+                       and b[3] < a[3] - 1e-6 and (a[1], a[2]) == (b[1], b[2])],
+      "inlay pocket clearing: every pass below the top ramps down along its loop")
+r = inlay("plug clearing", FLAT, angle=60, border=15)
+check(r["ok"] and abs(r["cut_bounds"]["min"][2] + 6.5) < 1e-6 and r["cut_bounds"]["min"][0] < 80 - 3,
+      f"inlay plug clearing: flat bit clears the plug background to 6.5 mm ({r.get('error', '')} {r.get('cut_bounds')})")
+r = inlay("pocket clearing", FLAT)
+check(not r["ok"] and "set the V-bit angle" in r["error"], f"inlay clearing with a flat bit and no V angle is refused: {r.get('error')}")
+r = inlay("pocket", FLAT, angle=60)
+check(r["ok"] and any("need a V-bit" in w for w in r["warnings"]), "inlay: V-carving the pocket with a flat bit is warned")
+r = api.run_job(job("vcarve.inlay", {"file": {"name": "l.dxf", "text": dxf_of("0\nLINE\n8\n0\n10\n0\n20\n0\n11\n40\n21\n0\n")}}))
+check(not r["ok"] and "only open lines" in r["error"], f"inlay: a file with only open lines is refused: {r.get('error')}")
 
 print("\n" + (f"{fails} FAILED" if fails else "all passed"))
 sys.exit(1 if fails else 0)
