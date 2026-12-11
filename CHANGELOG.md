@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Shape cutout (SVG / DXF)** (Profiles): cuts every closed shape in a drawing out of the sheet,
+  outside, inside or on the line; auto cuts outer outlines outside and the holes in them inside,
+  holes first so the part stays held. Each pass ramps down along the outline; holding tabs (per
+  shape or by spacing, optional on holes) on the last passes. Fit width / height, rotate,
+  mirror. Warns about open lines (skipped), holes smaller than the bit and spots narrower than
+  it (slots, sharp inside corners). Reads files with V-Carve Studio's importer and offsets with
+  Clipper. Tests in `tests/t_ops.py`; its G-code is in the scanner's clean check.
+
 ## 0.5.0 (2026-12-11)
 
 - **Rudder angle sensor (AS5600)** (Projects): a housing for an AS5600 magnetic angle module, cut
