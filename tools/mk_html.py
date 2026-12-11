@@ -35,7 +35,7 @@ def read(*p):
     return open(os.path.join(*p), encoding="utf-8").read()
 
 
-rep('__version__ = "0.1.0"', '__version__ = "0.5.0"')   # keep in step with CHANGELOG.md
+rep('__version__ = "0.1.0"', '__version__ = "0.6.0"')   # keep in step with CHANGELOG.md
 # every module under src/cheeseshop replaces (or adds to) the base page's package
 root = os.path.join(py, "cheeseshop")
 for dirpath, _, names in sorted(os.walk(root)):
