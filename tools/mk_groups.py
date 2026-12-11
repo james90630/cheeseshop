@@ -14,7 +14,7 @@ GROUPS = [
     ("vcarve", "vcarve-studio/js", ["clipper", "geom", "patterns", "importers", "vcarve"],
      "", ""),
 ]
-ADAPTERS = {"vcarve": ["vcarve", "scrollframe", "profilecut"], "imagecarve": ["imagecarve", "horncarve"]}   # adapters bundled with each engine
+ADAPTERS = {"vcarve": ["vcarve", "scrollframe", "profilecut", "inlay"], "imagecarve": ["imagecarve", "horncarve"]}   # adapters bundled with each engine
 
 
 def read(path):

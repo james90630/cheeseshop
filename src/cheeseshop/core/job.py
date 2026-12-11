@@ -14,7 +14,7 @@ class JobError(ValueError):
 
 BIT_TYPES = ("flat", "ball", "vbit", "drill")
 # bits each op is meant for; anything else gets a warning (ops not listed: flat end mills)
-BITS = {"vcarve.design": {"vbit"}, "frame.scroll": {"vbit"}, "box.vmitre": {"vbit"},
+BITS = {"vcarve.design": {"vbit"}, "vcarve.inlay": {"vbit", "flat"}, "frame.scroll": {"vbit"}, "box.vmitre": {"vbit"},
         "relief.image": {"flat", "ball", "vbit"}, "surface.dome": {"flat", "ball"}, "stand.landscape": {"flat", "ball"},
         "engrave.bezel": set(BIT_TYPES), "engrave.ruler": set(BIT_TYPES), "test.grid": set(BIT_TYPES),
         "path.arc": {"flat", "ball", "vbit"}, "slot.line": {"flat", "ball", "vbit"},

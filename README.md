@@ -44,7 +44,7 @@ them between machines as `.json`.
 | Facing / pockets / profiles | Facing, Rectangular pocket, Circular pocket / bore, Rectangle profile, Shape cutout (SVG / DXF) |
 | Holes | Drill holes, Drill grid, Bolt circle, Grill / vent holes, Counterbore |
 | Slots | Straight slot, Arc / circle groove |
-| Engraving | Dial / bezel ticks, Ruler scale, V-carve (SVG / DXF / built-in ornaments), Scroll frame |
+| Engraving | Dial / bezel ticks, Ruler scale, V-carve (SVG / DXF / built-in ornaments), V-carve inlay (pocket + plug), Scroll frame |
 | Surfacing | Dome / dish, Image relief (picture → 3D carving) |
 | Projects | Box panels (rabbet or butt), V-bit mitre box, Phone stand, Landscape speaker stand, Speaker enclosure, Rudder angle sensor (AS5600) |
 | Testing | Test pattern |
