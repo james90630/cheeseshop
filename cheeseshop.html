@@ -265,7 +265,7 @@ pre.g .w{color:var(--gold)}
 
 params -> Operation -> Toolpath IR -> Post-processor -> G-code
 """
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 </script>
 <script type="text/x-python" data-path="cheeseshop/__main__.py">
 import sys
@@ -3006,17 +3006,32 @@ def drop_point(F, n, j, cut):
     return drop_line(F, n, cut, j, j, tol=-1.0)[0]
 
 
-def raster(tp, ctx, F, frame, cut, rows, j_lo, j_hi, feed, plunge, levels=None, allow=0.0):
+def raster(tp, ctx, F, frame, cut, rows, j_lo, j_hi, feed, plunge, levels=None, allow=0.0, cols=None):
     """Lines across the part (constant u) at the given rows, zigzag, linked along the field so no
     move dips below what the tool may cut. levels: None = one finishing pass on the surface;
-    else roughing: [heights above the bottom], each pass clamped to the surface + allow."""
+    else roughing: [heights above the bottom], each pass clamped to the surface + allow.
+    cols: optional; the tool is only worked out over the columns of each row where the field is
+    below T (elsewhere it rides on the uncut top), which saves time on a wide, mostly flat part."""
     T = F.T
     zc = {}
 
     def line(n):
         z = zc.get(n)
         if z is None:
-            z = zc[n] = drop_line(F, n, cut, j_lo, j_hi)
+            if cols is None:
+                z = drop_line(F, n, cut, j_lo, j_hi)
+            else:
+                h = F.row(n)
+                z = [T] * (j_hi - j_lo + 1)
+                a = None
+                for j in range(j_lo, j_hi + 2):   # each run of columns below T
+                    low = j <= j_hi and h[j] < T - 1e-9
+                    if low and a is None:
+                        a = j
+                    elif not low and a is not None:
+                        z[a - j_lo:j - j_lo] = drop_line(F, n, cut, a, j - 1)
+                        a = None
+            zc[n] = z
         return z
 
     def Z(h):
@@ -3104,6 +3119,337 @@ def row_maker(outline, band, f_in, f_band, T, vs):
                 out.append(T)
         return out
     return rowfun
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/_guitarbody.py">
+"""Guitar body in 3D for guitar.py: your own body outline from an SVG or DXF, the shaped top and
+back (carved arch, edge round-overs, arm bevel, belly cut) and a relief carved into the face from
+a picture or an STL.
+
+Instrument coordinates as in _guitar.py: u along the neck from the nut toward the bridge, v across
+it, + = bass side. Heights are above the body's back for the top and above its top for the back
+(each face is cut from its own side), T = uncut."""
+from __future__ import annotations
+import base64
+import bisect
+import json
+import math
+from ..core.schema import ParamError
+from . import _engine as E
+from . import _guitar as G
+
+INF = float("inf")
+
+
+# ================================================================ your own outline
+def _densify(pts, seg):
+    out = []
+    n = len(pts)
+    for i in range(n):
+        a, b = pts[i], pts[(i + 1) % n]
+        k = max(1, math.ceil(math.dist(a, b) / seg))
+        out += [(a[0] + (b[0] - a[0]) * s / k, a[1] + (b[1] - a[1]) * s / k) for s in range(k)]
+    return out
+
+
+def custom_outline(p, ctx, sp):
+    """The body outline from the drawing in p["bodyFile"], in (u, v): turned so the neck end
+    points toward the nut, scaled to Body length, its centreline crossing at the neck end put
+    at the neck joint (where the heel leaves the body)."""
+    q = {"file": p["bodyFile"], "cx": 0, "cy": 0, "fitWidth": 0, "fitHeight": 0, "rotate": 0, "mirror": False,
+         "side": "on", "toolDia": 0}
+    r = E.call("profilecut", q)
+    for w in r.get("warnings", []):
+        ctx.warn("body outline: " + w)
+    shapes = json.loads(E.pick(r, "shapes.json")["text"])
+    outer = [[tuple(v) for v in lp] for s in shapes if s["depth"] == 0 for lp in s["loops"] if len(lp) >= 3]
+    if not outer:
+        raise ParamError("no closed outline in the body drawing")
+    outer.sort(key=lambda lp: -abs(G.area(lp)))
+    loop = outer[0]
+    if len(outer) > 1:
+        ctx.note(f"body drawing: used its largest shape as the outline; {len(outer) - 1} other "
+                 f"{'shape' if len(outer) == 2 else 'shapes'} outside it ignored")
+    if any(s["depth"] for s in shapes):
+        ctx.note("body drawing: shapes inside the outline are ignored (routes come from the fields)")
+    # turn the drawing so its neck end is up (+Y), then u = -Y (toward the tail), v = -X (bass left)
+    turn = {"up": lambda x, y: (x, y), "down": lambda x, y: (-x, -y),
+            "right": lambda x, y: (-y, x), "left": lambda x, y: (y, -x)}[p["bodyNeck"]]
+    uv = []
+    for x, y in loop:
+        X, Y = turn(x, y)
+        uv.append((-Y, X if p["bodyMirror"] else -X))
+    us = [a for a, _ in uv]
+    L0 = max(us) - min(us)
+    if L0 < 1:
+        raise ParamError("the body drawing is too small")
+    k = p["bodyLen"] / L0 if p["bodyLen"] > 0 else 1.0
+    if not 250 <= L0 * k <= 700:
+        raise ParamError(f"the body outline is {L0 * k:.0f} mm long: set Body length (a guitar body is about 400 to 500)")
+    uv = [(a * k, b * k + p["bodyV"]) for a, b in uv]
+    cross = sorted(G.crossings([(b, a) for a, b in uv], 0.0))
+    if not cross:
+        raise ParamError("the body outline doesn't cross its centreline: check Centreline shift")
+    du = sp.heelStart + p["bodyJoint"] - cross[0]
+    pts = [(a + du, b) for a, b in uv]
+    return G.oriented(G.dedupe(_densify(pts, G.SEG)), True)
+
+
+# ================================================================ distance from the edge
+class EdgeField:
+    """Distance (mm) from a point inside the outline to its edge. Exact within a few mm
+    of the edge (nearest segment), from a 2 mm distance transform further in, where it only
+    steers smooth shapes."""
+
+    def __init__(self, out, g=2.0, near=6.0):
+        self.out, self.g, self.near = out, g, near
+        u0, u1 = min(q[0] for q in out) - 2 * g, max(q[0] for q in out) + 2 * g
+        v0, v1 = min(q[1] for q in out) - 2 * g, max(q[1] for q in out) + 2 * g
+        self.u0, self.v0 = u0, v0
+        nu, nv = int((u1 - u0) / g) + 2, int((v1 - v0) / g) + 2
+        self.nu, self.nv = nu, nv
+        vs = [v0 + j * g for j in range(nv)]
+        grid = []
+        for i in range(nu):
+            cs = G.crossings(out, u0 + i * g)
+            grid.append([INF if bisect.bisect_left(cs, v) % 2 else 0.0 for v in vs])
+        # squared distance transform (Felzenszwalb): columns, then rows, in grid cells
+        for j in range(nv):
+            col = _edt([grid[i][j] for i in range(nu)])
+            for i in range(nu):
+                grid[i][j] = col[i]
+        self.d = [[max(0.0, math.sqrt(x) * g - g / 2) if x else 0.0 for x in _edt(row)] for row in grid]
+        # segments by 8 mm bucket for the exact distance near the edge
+        self.B = max(8.0, near + 2)
+        self.buckets = {}
+        n = len(out)
+        for i in range(n):
+            a, b = out[i], out[(i + 1) % n]
+            for bu in range(int(math.floor((min(a[0], b[0]) - self.u0) / self.B)), int(math.floor((max(a[0], b[0]) - self.u0) / self.B)) + 1):
+                for bv in range(int(math.floor((min(a[1], b[1]) - self.v0) / self.B)), int(math.floor((max(a[1], b[1]) - self.v0) / self.B)) + 1):
+                    self.buckets.setdefault((bu, bv), []).append((a, b))
+
+    def coarse(self, u, v):
+        x, y = (u - self.u0) / self.g, (v - self.v0) / self.g
+        i, j = int(x), int(y)
+        if i < 0 or j < 0 or i >= self.nu - 1 or j >= self.nv - 1:
+            return 0.0
+        fx, fy = x - i, y - j
+        r0, r1 = self.d[i], self.d[i + 1]
+        return (r0[j] * (1 - fx) + r1[j] * fx) * (1 - fy) + (r0[j + 1] * (1 - fx) + r1[j + 1] * fx) * fy
+
+    def exact(self, u, v):
+        bu, bv = int(math.floor((u - self.u0) / self.B)), int(math.floor((v - self.v0) / self.B))
+        best = INF
+        for du in (-1, 0, 1):
+            for dv in (-1, 0, 1):
+                for a, b in self.buckets.get((bu + du, bv + dv), ()):
+                    d = G.seg_dist((u, v), a, b)
+                    if d < best:
+                        best = d
+        return best
+
+    def at(self, u, v):
+        """Distance of one point; -1 outside."""
+        return self.row(u, [v])[0]
+
+    def row(self, u, vs):
+        """Distances for the points (u, v) of one row; -1 outside the outline."""
+        cs = G.crossings(self.out, u)
+        out = []
+        for v in vs:
+            if not bisect.bisect_left(cs, v) % 2:
+                out.append(-1.0)
+                continue
+            d = self.coarse(u, v)
+            if d < self.near:
+                e = self.exact(u, v)
+                d = e if e < INF else d
+            out.append(d)
+        return out
+
+
+def _edt(f):
+    """1D squared distance transform of f (0 = feature, INF = none), in cells (Felzenszwalb and
+    Huttenlocher's lower envelope of parabolas)."""
+    n = len(f)
+    feats = [q for q in range(n) if f[q] < INF]
+    if not feats:
+        return [INF] * n
+    v, z = [feats[0]], [-INF, INF]
+    for q in feats[1:]:
+        while True:
+            p = v[-1]
+            s = ((f[q] + q * q) - (f[p] + p * p)) / (2 * q - 2 * p)
+            if s <= z[-2] and len(v) > 1:
+                v.pop()
+                z.pop()
+                continue
+            break
+        v.append(q)
+        z[-1] = s
+        z.append(INF)
+    d, k = [0.0] * n, 0
+    for q in range(n):
+        while z[k + 1] < q:
+            k += 1
+        p = v[k]
+        d[q] = (q - p) * (q - p) + f[p]
+    return d
+
+
+# ================================================================ the shapes
+def smooth(t):
+    t = min(1.0, max(0.0, t))
+    return t * t * (3 - 2 * t)
+
+
+def ramp(t, knee=0.25):
+    """1 at the edge (t = 0) falling straight to 0 at t = 1, the inner end rounded over `knee`:
+    a flat bevel that blends into the face."""
+    if t >= 1:
+        return 0.0
+    g = 1 - t - knee / 2 if t <= 1 - knee else (1 - t) ** 2 / (2 * knee)
+    return g / (1 - knee / 2)
+
+
+def taper(x, half, ends=0.35):
+    """1 along the middle of a span 2 * half long, easing to 0 at its ends."""
+    a = abs(x)
+    if a >= half:
+        return 0.0
+    k = half * (1 - ends)
+    return 1.0 if a <= k else 0.5 * (1 + math.cos(math.pi * (a - k) / (half - k)))
+
+
+def roundover(R, d):
+    return 0.0 if R <= 0 or d >= R else R - math.sqrt(max(R * R - (R - d) ** 2, 0.0))
+
+
+class Shape:
+    """How far the top and the back come down from the blank's faces at (u, v), given the
+    distance d from the edge (0 on and outside the edge)."""
+
+    def __init__(self, p, sp):
+        self.p, self.S = p, sp.S
+        self.side = 1.0 if p["contourSide"].startswith("bass") else -1.0
+        # flat round the neck pocket and under the fretboard's end, so the neck sits as it should
+        self.flat_u = sp.heelEnd + 20
+        self.flat_v = p["heelW"] / 2 + 15
+
+    def arch_w(self, u, v):
+        """1 where the arch applies, 0 in the flat round the neck pocket."""
+        du = max(0.0, u - self.flat_u)
+        dv = max(0.0, abs(v) - self.flat_v)
+        return smooth(math.hypot(du, dv) / 30.0)
+
+    def top(self, u, v, d):
+        p = self.p
+        z = 0.0
+        if p["archH"] > 0 and d < p["archW"]:
+            z += p["archH"] * 0.5 * (1 + math.cos(math.pi * d / p["archW"])) * self.arch_w(u, v)
+        z += roundover(p["roundT"], d)
+        if p["bevelD"] > 0 and d < p["bevelW"]:
+            e = taper(u - (self.S + p["bevelPos"]), p["bevelLen"] / 2) * smooth(self.side * v / 30.0)
+            if e:
+                z += p["bevelD"] * e * ramp(d / p["bevelW"])
+        return z
+
+    def back(self, u, v, d):
+        p = self.p
+        z = roundover(p["roundB"], d)
+        if p["bellyD"] > 0 and d < p["bellyW"]:
+            e = taper(u - (self.S + p["bellyPos"]), p["bellyLen"] / 2) * smooth(self.side * v / 30.0)
+            if e:
+                z += p["bellyD"] * e * ramp(d / p["bellyW"])
+        return z
+
+
+# ================================================================ the face relief
+class Relief:
+    """A picture (or an STL read top-down into one) placed on the face: depth below the shaped top
+    at (u, v). Upright when the guitar is seen from the front with its neck up."""
+
+    def __init__(self, p, sp):
+        img = p["relief"]
+        w, h = int(img["w"]), int(img["h"])
+        raw = base64.b64decode(img["data"])
+        if len(raw) != w * h:
+            raise ParamError("the relief picture is damaged: load it again")
+        mm = img.get("mm") or {}
+        W = p["reliefW"] or float(mm.get("w") or 0)
+        D = p["reliefD"] or float(mm.get("z") or 0)
+        if W <= 0:
+            raise ParamError("set the relief's width")
+        if D <= 0:
+            raise ParamError("set the relief's depth")
+        self.w, self.h, self.W, self.D = w, h, W, D
+        self.H = W * h / w
+        self.mpx = W / w
+        g = [b / 255.0 for b in raw]
+        if p["reliefInv"]:
+            g = [1 - x for x in g]
+        for _ in range(int(p["reliefBlur"])):   # 3 x 3 box blur per pass
+            g = _blur(g, w, h)
+        self.g = g
+        self.uc, self.vc = sp.S + p["reliefU"], p["reliefV"]
+        a = math.radians(p["reliefAng"])
+        self.ca, self.sa = math.cos(a), math.sin(a)
+        self.edge = p["reliefEdge"]
+        hw, hh = W / 2, self.H / 2
+        corners = [self.to_uv(x, y) for x, y in ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh))]
+        self.box = (min(c[0] for c in corners), max(c[0] for c in corners),
+                    min(c[1] for c in corners), max(c[1] for c in corners))
+
+    def to_uv(self, x, y):
+        """Picture mm (x right, y down from its centre) -> (u, v)."""
+        X, Y = x * self.ca + y * self.sa, -x * self.sa + y * self.ca
+        return self.uc + Y, self.vc - X
+
+    def depth(self, u, v, d):
+        if d < self.edge:
+            return 0.0
+        du, dv = u - self.uc, v - self.vc
+        X, Y = -dv, du
+        x, y = X * self.ca - Y * self.sa, X * self.sa + Y * self.ca
+        px, py = (x + self.W / 2) / self.mpx - 0.5, (y + self.H / 2) / self.mpx - 0.5
+        if px < -0.5 or py < -0.5 or px > self.w - 0.5 or py > self.h - 0.5:
+            return 0.0
+        px, py = min(max(px, 0.0), self.w - 1.0), min(max(py, 0.0), self.h - 1.0)
+        i, j = min(int(px), self.w - 2), min(int(py), self.h - 2)
+        fx, fy = px - i, py - j
+        g, w = self.g, self.w
+        a = g[j * w + i] * (1 - fx) + g[j * w + i + 1] * fx
+        b = g[(j + 1) * w + i] * (1 - fx) + g[(j + 1) * w + i + 1] * fx
+        return self.D * (1 - (a * (1 - fy) + b * fy))
+
+
+def _blur(g, w, h):
+    out = [0.0] * (w * h)
+    for y in range(h):
+        y0, y1 = max(0, y - 1), min(h - 1, y + 1)
+        for x in range(w):
+            x0, x1 = max(0, x - 1), min(w - 1, x + 1)
+            s, n = 0.0, 0
+            for yy in range(y0, y1 + 1):
+                base = yy * w
+                for xx in range(x0, x1 + 1):
+                    s += g[base + xx]
+                    n += 1
+            out[y * w + x] = s / n
+    return out
+
+
+_FIELDS = {}
+
+
+def edge_field(out):
+    key = (len(out), out[0], out[len(out) // 2], out[-1])
+    f = _FIELDS.get(key)
+    if f is None:
+        if len(_FIELDS) >= 4:
+            _FIELDS.pop(next(iter(_FIELDS)))
+        f = _FIELDS[key] = EdgeField(out)
+    return f
 </script>
 <script type="text/x-python" data-path="cheeseshop/ops/_lsound.py">
 """Plane-wave sound model for the landscape stand: the phone's bottom speaker feeding a port and
@@ -3921,7 +4267,12 @@ most parts makers): pocket 2-3/16" x 3" x 5/8" (56 x 76 x 16 mm), 25-1/2" scale,
 18.35", 1-3/4" body, 4-bolt plate holes 1-1/2" x 2". Neck sizes: 42 mm nut, 0.850"/0.890" at the
 1st/12th fret, 0.540" headstock, 4-11/16" tuner spread. Truss rod: StewMac Hot Rod low-profile
 (1/4" x 3/8" channel). Pickup routes 3/4" deep. Control cavity: 70 x 140 mm with an 8 mm cover lip, sized
-to this body. The body and headstock outlines are original shapes, not copies of any maker's."""
+to this body. The body and headstock outlines are original shapes, not copies of any maker's; the
+body outline can also come from your own SVG or DXF drawing.
+
+The body can be shaped in 3D (_guitarbody.py): a carved arch round the top's edge, round-overs on
+both edges, an arm bevel on the top and a belly cut on the back, roughed with a flat bit and
+finished with a ball nose, and a relief carved into the face from a picture or an STL."""
 import math
 from ..core.ir import Toolpath
 from ..core.schema import validate, ParamError
@@ -3930,12 +4281,15 @@ from . import _common as c
 from ._contour import cut_loop
 from . import pocket_circle
 from . import _guitar as G
+from . import _guitarbody as GB
 
 META = {"id": "guitar.electric", "name": "Electric guitar (body, neck, fretboard)", "category": "Projects",
         "description": "A solid electric guitar body for a bolt-on neck, the neck and its fretboard, each on its "
                        "own blank. Work picks what this step cuts: body top (neck pocket, neck screw holes, "
-                       "humbucker routes), body back (control cavity, pot and switch holes, cover recess), body "
-                       "outline; neck front (truss rod channel, tuner holes), neck back carve (rough with a "
+                       "humbucker routes), body back (control cavity, pot and switch holes, cover recess), the "
+                       "back and top carves (round-overs, belly cut, arm bevel, carved arch; rough with a flat "
+                       "bit, finish with a ball nose), a relief carved into the face from a picture or STL, body "
+                       "outline (the built-in shape or your own SVG / DXF); neck front (truss rod channel, tuner holes), neck back carve (rough with a "
                        "flat bit, finish with a ball nose), neck outline; fretboard radius, fret slots, dots, "
                        "outline. Make one step, duplicate it and change Work so every size stays the same. "
                        "Sizes follow the standard bolt-on fit (25-1/2\" scale, 56 x 76 x 16 mm pocket); the "
@@ -3944,14 +4298,18 @@ META = {"id": "guitar.electric", "name": "Electric guitar (body, neck, fretboard
 
 THICKNESS = "stockT"
 
-WORKS = ["body top", "body back", "body outline",
+WORKS = ["body top", "body back", "body back carve rough", "body back carve finish",
+         "body top carve rough", "body top carve finish", "body relief", "body outline",
          "neck front", "neck back rough", "neck back finish", "neck outline",
          "board radius", "board slots", "board dots", "board outline"]
 BODY = [w for w in WORKS if w.startswith("body")]
 NECK = [w for w in WORKS if w.startswith("neck")]
 BOARD = [w for w in WORKS if w.startswith("board")]
-CARVE = ["neck back rough", "neck back finish", "board radius"]
+BODY_CARVE = ["body back carve rough", "body back carve finish", "body top carve rough", "body top carve finish",
+              "body relief"]
+CARVE = ["neck back rough", "neck back finish", "board radius"] + BODY_CARVE
 IN = 25.4
+INF = float("inf")
 
 PARAMS = {
     "work": {"type": "choice", "label": "Work", "default": "body top", "options": WORKS,
@@ -3979,6 +4337,17 @@ PARAMS = {
               "help": "3/4\"; the neck without its fretboard (also the heel)"},
     "boardT": {"type": "length", "label": "Fretboard thickness", "default": 6.35, "min": 3, "help": "1/4\""},
     # ---- body ----
+    "bodyFile": {"type": "file", "label": "Body outline (SVG / DXF)", "default": "", "accept": ".svg,.dxf",
+                 "help": "your own body shape (its largest closed outline); none = the built-in shape"},
+    "bodyNeck": {"type": "choice", "label": "Neck points (drawing)", "default": "up", "options": ["up", "down", "left", "right"],
+                 "help": "which way the neck end of the body points in your drawing"},
+    "bodyLen": {"type": "length", "label": "Body length", "default": 0, "min": 0,
+                "help": "0 = the drawing's own size; else scaled to this length along the neck line"},
+    "bodyJoint": {"type": "length", "label": "Neck joint inset", "default": 0,
+                  "help": "how far inside the drawing's neck end (on the centreline) the neck leaves the body"},
+    "bodyV": {"type": "length", "label": "Centreline shift", "default": 0,
+              "help": "the centreline is the drawing's middle; + moves the outline toward the bass side"},
+    "bodyMirror": {"type": "bool", "label": "Mirror drawing", "default": False, "help": "flip bass and treble"},
     "pickups": {"type": "choice", "label": "Pickups", "default": "HH", "options": ["HH", "H (bridge)", "none"],
                 "help": "humbuckers on mounting rings"},
     "bridgePU": {"type": "length", "label": "Bridge pickup from saddles", "default": 41, "min": 20,
@@ -3995,6 +4364,9 @@ PARAMS = {
               "help": "shallow ticks at the saddle line and the centreline, outside the bridge"},
     "cavL": {"type": "length", "label": "Control cavity length", "default": 140, "min": 60},
     "cavW": {"type": "length", "label": "Control cavity width", "default": 70, "min": 30},
+    "cavU": {"type": "length", "label": "Cavity from saddle line", "default": 40,
+             "help": "control cavity centre, + toward the tail; move it for your own outline"},
+    "cavV": {"type": "length", "label": "Cavity off centre", "default": -95, "help": "+ = bass side, - = treble"},
     "coverL": {"type": "length", "label": "Cover length", "default": 156, "min": 0, "help": "8 mm lip round the cavity; 0 = no cover recess"},
     "coverW": {"type": "length", "label": "Cover width", "default": 86, "min": 0},
     "coverD": {"type": "length", "label": "Cover recess depth", "default": 2.5, "min": 0.5, "help": "the cover plate's thickness"},
@@ -4004,6 +4376,44 @@ PARAMS = {
     "potD": {"type": "length", "label": "Pot hole Ø", "default": 9.53, "min": 6, "help": "3/8\" bushing"},
     "switch": {"type": "bool", "label": "3-way toggle", "default": True},
     "switchD": {"type": "length", "label": "Toggle hole Ø", "default": 12.7, "min": 6, "help": "1/2\""},
+    # ---- body carving (3D) ----
+    "archH": {"type": "length", "label": "Top arch height", "default": 0, "min": 0,
+              "help": "a carved top: the edge this much lower than the middle; 0 = flat top"},
+    "archW": {"type": "length", "label": "Arch width", "default": 60, "min": 10,
+              "help": "from the edge inward; the middle stays flat (pickups, bridge), so does the neck pocket"},
+    "roundT": {"type": "length", "label": "Top edge round-over", "default": 9.5, "min": 0, "help": "radius; 3/8\"; 0 = square edge"},
+    "roundB": {"type": "length", "label": "Back edge round-over", "default": 9.5, "min": 0, "help": "radius; 0 = square edge"},
+    "contourSide": {"type": "choice", "label": "Contours on", "default": "bass (right-handed)",
+                    "options": ["bass (right-handed)", "treble (left-handed)"],
+                    "help": "the side the arm bevel and belly cut go on"},
+    "bevelD": {"type": "length", "label": "Arm bevel depth", "default": 12, "min": 0, "help": "at the edge; 0 = none"},
+    "bevelW": {"type": "length", "label": "Arm bevel width", "default": 65, "min": 10, "help": "from the edge inward"},
+    "bevelPos": {"type": "length", "label": "Arm bevel from saddle line", "default": 40,
+                 "help": "its middle along the body, + toward the tail"},
+    "bevelLen": {"type": "length", "label": "Arm bevel length", "default": 180, "min": 40},
+    "bellyD": {"type": "length", "label": "Belly cut depth", "default": 15, "min": 0, "help": "at the edge; 0 = none"},
+    "bellyW": {"type": "length", "label": "Belly cut width", "default": 70, "min": 10, "help": "from the edge inward"},
+    "bellyPos": {"type": "length", "label": "Belly cut from saddle line", "default": -120,
+                 "help": "its middle along the body, - toward the neck"},
+    "bellyLen": {"type": "length", "label": "Belly cut length", "default": 180, "min": 40},
+    "relief": {"type": "image", "label": "Face relief (picture or STL)", "default": "", "accept": "image/*,.stl",
+               "help": "carved into the top: light = the top's surface, dark = deep; an STL is read from above"},
+    "reliefU": {"type": "length", "label": "Relief from saddle line", "default": 135, "help": "its centre, + toward the tail"},
+    "reliefV": {"type": "length", "label": "Relief off centre", "default": 0, "help": "+ = bass side"},
+    "reliefW": {"type": "length", "label": "Relief width", "default": 100, "min": 0,
+                "help": "across the picture; its height follows; 0 = an STL's own size"},
+    "reliefD": {"type": "length", "label": "Relief depth", "default": 4, "min": 0, "help": "black's depth; 0 = an STL's own height"},
+    "reliefAng": {"type": "angle", "label": "Relief turn", "default": 0,
+                  "help": "0 = upright with the neck up, seen from the front"},
+    "reliefInv": {"type": "bool", "label": "Invert relief", "default": False, "help": "on: dark = high"},
+    "reliefBlur": {"type": "int", "label": "Relief smoothing", "default": 1, "min": 0, "max": 8,
+                   "help": "passes of a 3 x 3 blur on the picture"},
+    "reliefEdge": {"type": "length", "label": "Relief clear of edge", "default": 12, "min": 0,
+                   "help": "the relief is clipped this far inside the outline"},
+    "topCarved": {"type": "bool", "label": "Top already carved", "default": False,
+                  "help": "the outline starts in the top carve's trench"},
+    "backCarved": {"type": "bool", "label": "Back already carved", "default": False,
+                   "help": "the tabs are made taller by the back carve's edge so they stay in the wood"},
     # ---- neck ----
     "t1": {"type": "length", "label": "Neck depth at 1st fret", "default": 21.59, "min": 15,
            "help": "with the fretboard, without frets; 0.850\""},
@@ -4048,7 +4458,8 @@ PARAMS = {
     "fStep": {"type": "percent", "label": "Finish stepover", "default": 10, "min": 2, "max": 50},
     "allow": {"type": "length", "label": "Rough allowance", "default": 0.5, "min": 0},
     "band": {"type": "length", "label": "Trench round the part", "default": 10, "min": 4,
-             "help": "carved to the side height round the neck so the outline cuts only what is left"},
+             "help": "carved to the edge's height round the part so the outline cuts only what is left "
+                     "(the body carves widen it to the bit + 2)"},
     "slotStep": {"type": "length", "label": "Slot depth per pass", "default": 0.5, "min": 0.05},
     **c.DIRECTION,
     "feed": {"type": "feed", "label": "Feed", "default": 1500, "min": 1},
@@ -4056,7 +4467,7 @@ PARAMS = {
 }
 
 WHEN = {
-    "body": ["bodyT", "pickups", "bridgePU", "neckPU", "routeL", "routeW", "earL", "earW", "routeD", "screwD", "marks",
+    "body": ["bodyFile", "bodyNeck", "bodyLen", "bodyJoint", "bodyV", "bodyMirror", "bodyT", "pickups", "bridgePU", "neckPU", "routeL", "routeW", "earL", "earW", "routeD", "screwD", "marks",
              "cavL", "cavW", "coverL", "coverW", "coverD", "topLeft", "pots", "potD", "switch", "switchD", "pocketD", "pocketFit"],
     "neck": ["t1", "t12", "shape", "shoulder", "hsT", "hsBlend", "heelBlend", "tunerD", "spread", "firstPost",
              "rodLen", "rodW", "rodD", "rodBehind", "access", "accessD"],
@@ -4068,13 +4479,26 @@ for _k in WHEN["neck"]:
     PARAMS[_k]["when"] = {"work": NECK}
 for _k in WHEN["board"]:
     PARAMS[_k]["when"] = {"work": BOARD}
+for _k in ("cavU", "cavV"):
+    PARAMS[_k]["when"] = {"work": ["body back"]}
+TOP_C = ["body top carve rough", "body top carve finish", "body relief"]
+BACK_C = ["body back carve rough", "body back carve finish"]
+for _k in ("archH", "archW", "roundT", "bevelD", "bevelW", "bevelPos", "bevelLen"):
+    PARAMS[_k]["when"] = {"work": TOP_C + ["body outline"]}
+for _k in ("roundB", "bellyD", "bellyW", "bellyPos", "bellyLen"):
+    PARAMS[_k]["when"] = {"work": BACK_C + ["body outline"]}
+PARAMS["contourSide"]["when"] = {"work": TOP_C + BACK_C + ["body outline"]}
+for _k in ("relief", "reliefU", "reliefV", "reliefW", "reliefD", "reliefAng", "reliefInv", "reliefBlur", "reliefEdge"):
+    PARAMS[_k]["when"] = {"work": TOP_C}
+PARAMS["topCarved"]["when"] = {"work": ["body outline"]}
+PARAMS["backCarved"]["when"] = {"work": ["body outline"]}
 PARAMS["carved"]["when"] = {"work": ["neck outline"]}
 PARAMS["neckT"]["when"] = {"work": BODY + NECK}
 PARAMS["boardT"]["when"] = {"work": BODY + NECK + BOARD}
 PARAMS["radius"]["when"] = {"work": BOARD}
 for _k in ("fStep", "allow"):
     PARAMS[_k]["when"] = {"work": CARVE}
-PARAMS["band"]["when"] = {"work": ["neck back rough", "neck back finish", "neck outline"]}
+PARAMS["band"]["when"] = {"work": ["neck back rough", "neck back finish", "neck outline"] + TOP_C + BACK_C}
 for _k in ("pinD", "pinSpoil"):
     PARAMS[_k]["when"] = {"work": ["body top", "neck front"]}
 for _k in ("tabsOn", "tabs", "tabW", "tabH", "cutThrough"):
@@ -4201,10 +4625,10 @@ def body(p, ctx, tp, sp, work, T):
     climb = c.climb(p, ctx)
     so = p["stepover"]
     step = ctx.tool.diameter * so / 100
-    out = body_outline(sp)
+    out = GB.custom_outline(p, ctx, sp) if p["bodyFile"] else body_outline(sp)
     S = sp.S
     pin_u = [max(q[0] for q in out) + p["pinD"] / 2 + 10, sp.heelStart - 25]   # tail, between the horns
-    mirror = work == "body back"
+    mirror = work in ["body back"] + BACK_C
     # top view: the neck toward +X means u runs toward -X; bass (+v) toward -Y
     m = p["margin"]
     u_hi = max(max(q[0] for q in out) + m, pin_u[0] + p["pinD"] / 2 + 3)
@@ -4272,7 +4696,7 @@ def body(p, ctx, tp, sp, work, T):
 
     elif work == "body back":
         # control cavity in the treble lower bout, clear of the bridge and the pickup routes
-        cu, cv, ang = S + 40.0, -95.0, 0.0
+        cu, cv, ang = S + p["cavU"], p["cavV"], 0.0
         depth = T - p["topLeft"]
         if depth <= p["coverD"] + 2:
             raise ParamError("the control cavity would be too shallow: less Wood over the controls")
@@ -4303,6 +4727,9 @@ def body(p, ctx, tp, sp, work, T):
         ctx.note(f"control cavity {depth:.1f} deep leaves {p['topLeft']:g} mm for the pots: use long-shaft pots; "
                  "drill the wire holes (pickups to cavity, bridge ground) and the output jack by hand")
 
+    elif work in BODY_CARVE:
+        carve(p, ctx, tp, sp, out, frame, work, T)
+
     elif work == "body outline":
         rmin = G.tightest_concave(out)
         if r > rmin - 0.3:
@@ -4311,11 +4738,183 @@ def body(p, ctx, tp, sp, work, T):
             ctx.warn(f"the outline is {T + p['cutThrough']:.1f} deep: the bit needs that much cutting length")
         tp.comment("body: outline")
         path = frame.path(G.offset(out, r), not climb)
+        floor, tab_h = 0.0, p["tabH"]
+        if p["topCarved"] or p["backCarved"]:
+            shape = GB.Shape(p, sp)
+            if p["topCarved"]:   # the top carve's trench is already down to the lowest edge
+                floor = max(0.0, min(shape.top(u, v, 0.0) for u, v in out[::5]) - 0.3)
+            if p["backCarved"]:  # the back carve took the bottom of the edge away: tabs stand on what is left
+                tab_h += max(shape.back(u, v, 0.0) for u, v in out[::5])
+            if p["tabsOn"] and tab_h >= T + p["cutThrough"] - floor:
+                ctx.warn("the tabs would be taller than the edge left between the carves: no tabs (hold the body down)")
         cut_loop(tp, ctx, path, T + p["cutThrough"], sd, f, pl, tabs=p["tabs"] if p["tabsOn"] else 0,
-                 tab_w=p["tabW"], tab_h=p["tabH"])
-        ctx.note("arm and belly contours and the edge round-over are not cut: shape them by hand")
-    ctx.note("order: body top (pins drilled) -> flip over the centreline onto the pins -> body back -> "
-             "flip back -> body outline")
+                 tab_w=p["tabW"], tab_h=tab_h, floor=floor, feed_in=p["topCarved"])
+        if not (p["topCarved"] or p["backCarved"]):
+            ctx.note("the round-overs, arm bevel and belly cut come from the body carve Works; cut by hand otherwise")
+    ctx.note("order: body top (pins drilled) -> flip over the centreline onto the pins -> body back, back carve "
+             "rough + finish -> flip back -> top carve rough + finish -> relief -> body outline")
+
+
+# ================================================================ body carving (3D)
+def body_checks(p, ctx, sp, out, shape, ef, relief, T, work):
+    """What the carving could spoil: a too-thin edge or body, the bridge, the pickup routes, the
+    wood the pots go through, the control cover, the neck screws."""
+    S = sp.S
+    edge = min((T - shape.top(u, v, 0.0) - shape.back(u, v, 0.0), (u, v)) for u, v in out[::5])
+    if edge[0] < 6:
+        u, v = edge[1]
+        a, b = shape.top(u, v, 0.0), shape.back(u, v, 0.0)
+        raise ParamError(f"the body's edge would be only {edge[0]:.1f} mm thick ({u - S:+.0f} mm from the saddle line): "
+                         f"the top comes {a:.1f} down there and the back {b:.1f} (arch, round-overs, arm bevel, belly cut); "
+                         f"make them smaller or move them apart")
+    worst = (INF, None)
+    reach = max(p["roundT"], p["roundB"])
+    u0, u1 = min(q[0] for q in out), max(q[0] for q in out)
+    v0, v1 = min(q[1] for q in out), max(q[1] for q in out)
+    for i in range(int((u1 - u0) / 5) + 1):
+        u = u0 + 5 * i
+        vs = [v0 + 5 * j for j in range(int((v1 - v0) / 5) + 1)]
+        for v, d in zip(vs, ef.row(u, vs)):
+            if d > reach:
+                t = T - shape.top(u, v, d) - shape.back(u, v, d) - (relief.depth(u, v, d) if relief else 0.0)
+                if t < worst[0]:
+                    worst = (t, (u, v))
+    if worst[1] and worst[0] < 12:
+        ctx.warn(f"the carving leaves only {worst[0]:.1f} mm of body ({worst[1][0] - S:+.0f} mm from the saddle line, "
+                 f"{worst[1][1]:+.0f} across): check the bevel, belly cut and relief depths")
+
+    def drop(face, u, v):
+        d = ef.at(u, v)
+        return 0.0 if d < 0 else (shape.top if face == "top" else shape.back)(u, v, d)
+
+    def rect(cu, cv, lu, lv, n=5):
+        return [(cu + lu * (i / (n - 1) - 0.5), cv + lv * (j / (n - 1) - 0.5)) for i in range(n) for j in range(n)]
+    pus = {"HH": [p["bridgePU"], p["neckPU"]], "H (bridge)": [p["bridgePU"]]}.get(p["pickups"], [])
+    routes = [rect(S - dist, 0.0, p["routeW"], max(p["routeL"], p["earL"])) for dist in pus]
+    bridge = rect(S + 25, 0.0, 70, 90)
+    cav = rect(S + p["cavU"], p["cavV"], p["cavL"], p["cavW"])                   # under the pots
+    cover = rect(S + p["cavU"], p["cavV"], max(p["cavL"], p["coverL"]), max(p["cavW"], p["coverW"]))
+    pocket = rect(sp.heelEnd - p["heelLen"] / 2, 0.0, p["heelLen"], p["heelW"])
+    if work in ("body top carve rough", "body top carve finish", "body relief"):
+        z = max([drop("top", u, v) for q in routes for u, v in q] or [0.0])
+        if z > 0.5:
+            ctx.warn(f"the top carve comes {z:.1f} mm down over the pickup routes: they end up that much shallower")
+        z = max(drop("top", u, v) for u, v in bridge)
+        if z > 0.3:
+            ctx.warn(f"the top carve comes {z:.1f} mm down where the bridge sits: it needs a flat seat (narrower arch or bevel)")
+        z = max(drop("top", u, v) for u, v in cav)
+        if z > p["topLeft"] - 2:
+            ctx.warn(f"the top carve comes {z:.1f} mm down over the control cavity, which has {p['topLeft']:g} mm of wood "
+                     f"over it: move the cavity or the bevel")
+        if relief:
+            bu0, bu1, bv0, bv1 = relief.box
+            hits = [name for name, q in (("pickup routes", [x for r in routes for x in r]), ("bridge", bridge),
+                                         ("neck pocket", pocket))
+                    if any(bu0 <= u <= bu1 and bv0 <= v <= bv1 for u, v in q)]
+            if hits:
+                ctx.warn(f"the relief overlaps the {' and '.join(hits)}: move it (Relief from saddle line / off centre)")
+    else:
+        z = max(drop("back", u, v) for u, v in cover)
+        if z > 0.2:
+            ctx.warn(f"the back carve comes {z:.1f} mm down into the control cover's place: move the cavity or the belly cut")
+        uc = sp.heelEnd - p["heelLen"] / 2   # the neck screws, and a little round each for the plate
+        z = max(drop("back", uc + du + a, vv + b) for du in (-25.4, 25.4) for vv in (-19.05, 19.05)
+                for a in (-5, 0, 5) for b in (-5, 0, 5))
+        if z > 0.5:
+            ctx.warn(f"the back carve comes {z:.1f} mm down at the neck screws, where the plate needs a flat seat: "
+                     "a smaller back round-over or move the belly cut")
+
+
+def carve(p, ctx, tp, sp, out, frame, work, T):
+    """Rough (flat bit, levels) or finish (ball nose) the shaped top or back, or finish the face
+    relief, as drop-cutter rasters across the body over a heightfield of the shapes."""
+    r = ctx.tool.radius
+    ball = ctx.tool.kind == "ball"
+    rough = work.endswith("rough")
+    top = work in TOP_C
+    if ctx.tool.kind == "vbit":
+        raise ParamError("carve with a flat end mill (rough) or a ball nose (finish)")
+    if not rough and not ball:
+        ctx.warn("finishing with a flat end mill leaves steps; a ball nose is meant for this")
+    shape = GB.Shape(p, sp)
+    relief = GB.Relief(p, sp) if top and p["relief"] else None
+    if work == "body relief" and relief is None:
+        raise ParamError("load a picture or an STL for the face relief")
+    ef = GB.edge_field(out)
+    body_checks(p, ctx, sp, out, shape, ef, relief, T, work)
+    drop = shape.top if top else shape.back
+    band = G.offset(out, max(p["band"], ctx.tool.diameter + 2))   # room for the bit round the edge
+    so = p["stepover"] if rough else p["fStep"]
+    sov = ctx.tool.diameter * so / 100
+    q = max(1, math.ceil(sov / 0.5 - 1e-9))
+    du = sov / q
+    dv = min(0.5, r / 3)
+    vmax = max(abs(qq[1]) for qq in band) + r + 2
+    nv = int(2 * vmax / dv) + 1
+    vs = [-vmax + j * dv for j in range(nv)]
+
+    def rowfun(u):
+        ds = ef.row(u, vs)
+        cb = G.crossings(band, u)
+        hs = []
+        for v, d in zip(vs, ds):
+            if d >= 0:
+                z = drop(u, v, d)
+                if relief:
+                    z += relief.depth(u, v, d)
+                hs.append(T - z if z < T else 0.0)
+            elif sum(1 for c in cb if c < v) % 2:
+                hs.append(T - drop(u, v, 0.0))
+            else:
+                hs.append(T)
+        return hs
+    u_lo = min(qq[0] for qq in band) - r
+    F = G.Field(rowfun, u_lo, du, -vmax, dv, nv, T)
+    cut = G.cutter(r, du, dv, ball and not rough)
+    M = max(m for _, _, m in cut)
+    u_end = max(qq[0] for qq in band) + r
+    rows = list(range(0, int((u_end - F.u0) / du) + 1, q))
+    j_lo, j_hi = M, nv - 1 - M
+    side = "top" if top else "back"
+    if work == "body relief":
+        bu0, bu1, bv0, bv1 = relief.box
+        rows = [n for n in rows if bu0 - r <= F.u(n) <= bu1 + r]
+        j_lo = max(M, int((bv0 - r + vmax) / dv))
+        j_hi = min(nv - 1 - M, int((bv1 + r + vmax) / dv) + 1)
+        if not rows or j_lo > j_hi:
+            raise ParamError("the relief is off the body")
+    low = min(min(F.row(n)[j_lo:j_hi + 1]) for n in rows)
+    if low > T - 0.05:
+        raise ParamError(f"nothing to carve on the {side}: every shape is off (round-overs, "
+                         f"{'arch, arm bevel, relief' if top else 'belly cut'} all 0)")
+    if rough:
+        lows = low + p["allow"]
+        n_lv = max(1, math.ceil((T - lows) / p["stepdown"] - 1e-9))
+        levels = [T - (T - lows) * (k + 1) / n_lv for k in range(n_lv)]
+        tp.comment(f"body {side}: rough carve")
+        G.raster(tp, ctx, F, frame, cut, rows, j_lo, j_hi, p["feed"], p["plunge"], levels=levels, allow=p["allow"],
+                 cols=True)
+    else:
+        tp.comment(f"body {side}: {'relief' if work == 'body relief' else 'finish carve'}")
+        G.raster(tp, ctx, F, frame, cut, rows, j_lo, j_hi, p["feed"], p["plunge"], cols=True)
+    what = []
+    if top:
+        if p["archH"] > 0:
+            what.append(f"arch {p['archH']:g} over {p['archW']:g} from the edge")
+        if p["bevelD"] > 0:
+            what.append(f"arm bevel {p['bevelD']:g} deep")
+        if p["roundT"] > 0:
+            what.append(f"{p['roundT']:g} round-over")
+        if relief:
+            what.append(f"relief {relief.W:.0f} x {relief.H:.0f} mm, {relief.D:g} deep")
+    else:
+        if p["bellyD"] > 0:
+            what.append(f"belly cut {p['bellyD']:g} deep")
+        if p["roundB"] > 0:
+            what.append(f"{p['roundB']:g} round-over")
+    ctx.note(f"body {side}: {', '.join(what) or 'nothing'}; deepest {T - low:.1f} mm below the {side}")
+    if work == "body relief" and r > 1.6:
+        ctx.note("a relief's detail is as fine as the ball nose: a 1/8\" or smaller ball shows more of it")
 
 
 # ================================================================ neck
@@ -18509,6 +19108,78 @@ if (typeof module !== 'undefined') module.exports = VC;
     });
   })();
 
+  // ================================================================ STL relief -> height picture
+  // For the guitar's face relief: an STL (binary or ASCII) seen from above, its highest point in
+  // each pixel, as the same greyscale picture a loaded image becomes (white = the model's top,
+  // black = its lowest point; pixels the model doesn't cover are black too), at most 600 px on
+  // the longer side, plus its size in mm so the op can carve it at its own size and height.
+  // Upright in the picture = the model's +Y up. CSEngine.stlHeightmap(name, Uint8Array) is called
+  // by the page when an STL is loaded; the 'stlmap' engine (base64 in) is the same for tests.
+  (function(){
+    var MAXPX = 600;
+    function triangles(bytes){
+      var n = bytes.length, dv = new DataView(bytes.buffer, bytes.byteOffset, n);
+      if (n >= 84){
+        var count = dv.getUint32(80, true);
+        if (84 + 50 * count === n){   // binary
+          var t = new Float32Array(count * 9);
+          for (var i = 0; i < count; i++)
+            for (var k = 0; k < 9; k++) t[i * 9 + k] = dv.getFloat32(84 + i * 50 + 12 + k * 4, true);
+          return t;
+        }
+      }
+      var text = '';
+      for (var j = 0; j < n; j += 65536) text += String.fromCharCode.apply(null, bytes.subarray(j, Math.min(n, j + 65536)));
+      if (!/^\s*solid/i.test(text) || !/vertex/i.test(text)) throw new Error('not an STL file (binary or ASCII)');
+      var re = /vertex\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)/g, v = [], m;
+      while ((m = re.exec(text))) v.push(+m[1], +m[2], +m[3]);
+      if (v.length % 9) throw new Error('the STL has a broken triangle');
+      return Float32Array.from(v);
+    }
+    function heightmap(name, bytes){
+      var t = triangles(bytes), nt = t.length / 9;
+      if (!nt) throw new Error('the STL has no triangles');
+      var x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity, i;
+      for (i = 0; i < t.length; i += 3){
+        x0 = Math.min(x0, t[i]); x1 = Math.max(x1, t[i]);
+        y0 = Math.min(y0, t[i + 1]); y1 = Math.max(y1, t[i + 1]);
+        z0 = Math.min(z0, t[i + 2]); z1 = Math.max(z1, t[i + 2]);
+      }
+      var W = x1 - x0, H = y1 - y0, Z = z1 - z0;
+      if (!(W > 0 && H > 0 && Z > 0)) throw new Error('the STL is flat: it needs width, depth and height');
+      var px = Math.max(W, H) / MAXPX, w = Math.max(8, Math.round(W / px)), h = Math.max(8, Math.round(H / px));
+      var sx = W / w, sy = H / h, top = new Float32Array(w * h).fill(-Infinity);
+      for (var f = 0; f < nt; f++){
+        var o = f * 9;
+        // pixel coords (column right, row down from the model's +Y edge)
+        var ax = (t[o] - x0) / sx - 0.5, ay = (y1 - t[o + 1]) / sy - 0.5, az = t[o + 2];
+        var bx = (t[o + 3] - x0) / sx - 0.5, by = (y1 - t[o + 4]) / sy - 0.5, bz = t[o + 5];
+        var cx = (t[o + 6] - x0) / sx - 0.5, cy = (y1 - t[o + 7]) / sy - 0.5, cz = t[o + 8];
+        var den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+        if (Math.abs(den) < 1e-12) continue;   // seen edge-on: its neighbours cover it
+        var c0 = Math.max(0, Math.ceil(Math.min(ax, bx, cx))), c1 = Math.min(w - 1, Math.floor(Math.max(ax, bx, cx)));
+        var r0 = Math.max(0, Math.ceil(Math.min(ay, by, cy))), r1 = Math.min(h - 1, Math.floor(Math.max(ay, by, cy)));
+        for (var r = r0; r <= r1; r++)
+          for (var c = c0; c <= c1; c++){
+            var l1 = ((by - cy) * (c - cx) + (cx - bx) * (r - cy)) / den;
+            var l2 = ((cy - ay) * (c - cx) + (ax - cx) * (r - cy)) / den, l3 = 1 - l1 - l2;
+            if (l1 < -1e-9 || l2 < -1e-9 || l3 < -1e-9) continue;
+            var z = l1 * az + l2 * bz + l3 * cz, k = r * w + c;
+            if (z > top[k]) top[k] = z;
+          }
+      }
+      var bin = '';
+      for (i = 0; i < w * h; i++) bin += String.fromCharCode(top[i] === -Infinity ? 0 : Math.round(255 * (top[i] - z0) / Z));
+      return {name: name, w: w, h: h, data: btoa(bin), mm: {w: +W.toFixed(3), h: +H.toFixed(3), z: +Z.toFixed(3)}};
+    }
+    CSEngine.stlHeightmap = heightmap;
+    CSEngine.add('stlmap', function(I){
+      var bin = atob(I.data || ''), b = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
+      return {files: [{name: 'map.json', text: JSON.stringify(heightmap(I.name || 'model.stl', b))}]};
+    });
+  })();
+
 })();
 </script>
 <script type="text/x-engine" data-engine="gscan.js">
@@ -20446,6 +21117,11 @@ function exportJob() { const { ...j } = job; download(slug() + ".json", JSON.str
 const IMG_MAX = 600;
 let fileTarget = null;
 async function readParamFile(f, type) {
+  if (type === "image" && /\.stl$/i.test(f.name)) {   // an STL relief: its top, seen from above
+    if (typeof CSEngine === "undefined" || !CSEngine.stlHeightmap)   // the reader, on the page
+      (0, eval)(["csengine.js", "vcarve.js"].map(n => document.querySelector(`script[data-engine="${n}"]`).textContent).join("\n;\n"));
+    return CSEngine.stlHeightmap(f.name, new Uint8Array(await f.arrayBuffer()));
+  }
   if (type !== "image") {
     const text = await f.text(), out = { name: f.name, text };
     if (/\.svg$/i.test(f.name) || /<svg[\s>]/i.test(text.slice(0, 2000))) {

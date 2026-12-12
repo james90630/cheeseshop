@@ -35,7 +35,7 @@ def read(*p):
     return open(os.path.join(*p), encoding="utf-8").read()
 
 
-rep('__version__ = "0.1.0"', '__version__ = "0.6.0"')   # keep in step with CHANGELOG.md
+rep('__version__ = "0.1.0"', '__version__ = "0.7.0"')   # keep in step with CHANGELOG.md
 # every module under src/cheeseshop replaces (or adds to) the base page's package
 root = os.path.join(py, "cheeseshop")
 for dirpath, _, names in sorted(os.walk(root)):
@@ -204,5 +204,6 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "round4.py"),
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "round5.py"), encoding="utf-8").read())
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "round6.py"), encoding="utf-8").read())
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "round7.py"), encoding="utf-8").read())
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "round8.py"), encoding="utf-8").read())
 open(dst, "w", encoding="utf-8", newline="").write(s)
 print("wrote", dst, len(s))

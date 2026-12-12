@@ -60,7 +60,7 @@ part's standard: body 44.45, neck 19.05, fretboard 6.35).
 
 | Part | Works, in order | Bits |
 | --- | --- | --- |
-| Body | body top (neck pocket, screw holes, humbucker routes, flip pins) → flip → body back (control cavity, cover recess, pot/toggle holes) → flip back → body outline | 1/4" flat; the outline needs 45 mm of cutting length |
+| Body | body top (neck pocket, screw holes, humbucker routes, flip pins) → flip → body back (control cavity, cover recess, pot/toggle holes) → body back carve rough → body back carve finish → flip back → body top carve rough → body top carve finish → body relief → body outline | 1/4" flat; 1/2" flat and ball nose for the carves, 1/8" ball for the relief; the outline needs 45 mm of cutting length |
 | Neck | neck front (truss rod channel, tuner holes, flip pins) → flip → neck back rough → neck back finish → neck outline | 1/4" flat, 1/4" ball nose |
 | Fretboard | board radius → board slots → board dots → board outline | ball nose, 0.6 mm for slots, 1/8" for dots |
 
@@ -69,8 +69,16 @@ The fit is the common bolt-on standard: 25-1/2" scale, pocket 2-3/16" x 3" x 5/8
 12th (with a 1/4" fretboard), 42 mm at the nut, 0.540" at the headstock; the truss rod channel fits
 a StewMac Hot Rod low-profile rod. The body and headstock outlines are original shapes. Flipping:
 the blank turns over its long centreline (the X axis through the blank's middle) onto 1/4" dowels
-in the pin holes, which go through into the spoilboard. Not cut: arm and belly contours, the
-round-over, the jack and wire holes (the notes say which).
+in the pin holes, which go through into the spoilboard. Not cut: the jack and wire holes (the notes
+say which).
+
+The body can be your own: load an SVG or DXF as **Body outline (SVG / DXF)** (its largest closed shape), say
+which way its neck points, and set Body length if the drawing isn't to scale. The carve Works shape
+it: round-overs on the top and back edges, an arm bevel, a belly cut and an optional arched top.
+Skip any carve Work you don't want; the plain outline still works. Run the outline with **Top already
+carved** / **Back already carved** ticked when you carved, so it starts in the carve's trench. **Face
+relief (picture or STL)** puts a greyscale picture or an STL on the top, carved into the shaped surface (white or
+the model's top stays, black or its bottom goes Relief depth down).
 
 ### G-code scanner
 
