@@ -857,5 +857,95 @@ else:
 r = api.run_job(gjob("board dots", tool=3.175))
 check(r["ok"], f"guitar: dots build ({r.get('error', '')})")
 
+# ---- guitar body: own outline, carved top and back, face relief ----
+from cheeseshop.ops import _guitarbody as _GB   # noqa: E402
+import struct   # noqa: E402
+
+
+def poly_dxf(pts):
+    s = "0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n8\n0\n90\n%d\n70\n1\n" % len(pts)
+    return s + "".join("10\n%.4f\n20\n%.4f\n" % (x, y) for x, y in pts) + "0\nENDSEC\n0\nEOF\n"
+
+
+Pb = validate(_gt.PARAMS, {"work": "body outline"})
+own = _gt.body_outline(_gt.Spec(Pb))
+up = [(-v, 1000 - u) for u, v in own]   # the built-in outline drawn neck up, somewhere else on the sheet
+base = api.run_job(gjob("body outline"))["cut_bounds"]
+for neck, pts in (("up", up), ("right", [(y, -x) for x, y in up]), ("down", [(-x, -y) for x, y in up])):
+    r = api.run_job(gjob("body outline", bodyFile={"name": "b.dxf", "text": poly_dxf(pts)}, bodyJoint=-2.2, bodyNeck=neck))
+    same = r["ok"] and all(abs(r["cut_bounds"][k][i] - base[k][i]) < 0.05 for k in ("min", "max") for i in range(3))
+    check(same, f"guitar: a drawn body outline (neck {neck}) lands where the built-in one does ({r.get('error', '')})")
+big = poly_dxf([(2 * x, 2 * y) for x, y in up])
+r = api.run_job(gjob("body outline", bodyFile={"name": "b.dxf", "text": big}, bodyJoint=-2.2))
+check(not r["ok"] and "set Body length" in r["error"], "guitar: a drawing twice guitar size asks for Body length")
+L = max(u for u, v in own) - min(u for u, v in own)
+r = api.run_job(gjob("body outline", bodyFile={"name": "b.dxf", "text": big}, bodyJoint=-2.2, bodyLen=L))
+check(r["ok"] and all(abs(r["cut_bounds"][k][i] - base[k][i]) < 0.1 for k in ("min", "max") for i in (0, 1)),
+      f"guitar: Body length scales a drawing back to size ({r.get('error', '')})")
+
+check(abs(_GB.roundover(9.5, 0) - 9.5) < 1e-9 and _GB.roundover(9.5, 9.5) == 0, "guitar: round-over full radius at the edge, none a radius in")
+times = {}
+for work, d, kind in (("body back carve rough", 12.7, "flat"), ("body back carve finish", 12.7, "ball"),
+                      ("body top carve rough", 12.7, "flat"), ("body top carve finish", 12.7, "ball")):
+    t0 = time.time()
+    r = api.run_job(gjob(work, tool=d, kind=kind))
+    times[work] = time.time() - t0
+    ok = r["ok"] and not r["warnings"]
+    check(ok, f"guitar: {work} builds with no warnings ({r.get('error', '')}{r.get('warnings', '')})")
+    if ok:
+        zmin = r["cut_bounds"]["min"][2]
+        want = 24.5 if "back" in work else 21.5   # belly cut 15 / arm bevel 12 + the round-over corner, less what the bit can't reach
+        check(-want - 1.5 < zmin < -want + 1.5, f"guitar: {work} deepest {zmin:.1f} (about {want})")
+check(max(times.values()) < 20, f"guitar: each body carve generates in under 20 s (slowest {max(times.values()):.1f})")
+r = api.run_job(gjob("body top carve finish", tool=12.7, kind="ball", archH=12))
+check(not r["ok"] and "edge would be only" in r["error"], f"guitar: an arch that leaves a thin edge is refused ({r.get('error', '')[:60]})")
+jv = gjob("body top carve rough", kind="vbit")
+jv["tools"]["1"]["angle"] = 90
+r = api.run_job(jv)
+check(not r["ok"] and "flat end mill" in r["error"], "guitar: body carve refuses a V-bit")
+
+
+def disc(w=120, h=80):   # dark (deep) in the middle, white (left alone) at the rim
+    px = bytes(255 if math.hypot((x - w / 2) / (w / 2), (y - h / 2) / (h / 2)) > 0.9
+               else int(255 * math.hypot((x - w / 2) / (w / 2), (y - h / 2) / (h / 2)) / 0.9)
+               for y in range(h) for x in range(w))
+    return {"name": "disc.png", "w": w, "h": h, "data": base64.b64encode(px).decode()}
+
+
+r = api.run_job(gjob("body relief", tool=3.175, kind="ball", relief=disc()))
+check(r["ok"] and not r["warnings"] and abs(r["cut_bounds"]["min"][2] + 4) < 0.25,
+      f"guitar: relief 4 deep at the picture's darkest ({r.get('cut_bounds', {}).get('min')}, {r.get('error', '')})")
+if r["ok"]:
+    xs = [m[1] for m in motions(r["gcode"]) if m[0] == 1 and m[3] is not None and m[3] < -0.5]
+    check(xs and max(xs) - min(xs) < 101, f"guitar: relief stays within its 100 mm width ({max(xs) - min(xs):.1f})")
+r = api.run_job(gjob("body relief", tool=3.175, kind="ball", relief=disc(), reliefU=-150))
+check(r["ok"] and any("relief overlaps" in w for w in r["warnings"]), "guitar: a relief over the neck pocket is warned about")
+r = api.run_job(gjob("body relief", tool=3.175, kind="ball"))
+check(not r["ok"] and "load a picture or an STL" in r["error"], "guitar: body relief with no picture is refused")
+r = api.run_job(gjob("body relief", tool=3.175, kind="ball", relief=disc(), reliefW=0))
+check(not r["ok"] and "relief's width" in r["error"], "guitar: a picture with no width is refused")
+
+
+def stl_tri(a, b, c):
+    return struct.pack("<12fH", 0, 0, 0, *a, *b, *c, 0)
+
+
+sq = [(0, 0, 2), (40, 0, 2), (40, 20, 2), (0, 20, 2)]
+tris = [stl_tri(sq[i], sq[(i + 1) % 4], (20, 10, 6)) for i in range(4)] + \
+    [stl_tri((0, 0, 0), (40, 0, 0), (40, 20, 0)), stl_tri((0, 0, 0), (40, 20, 0), (0, 20, 0))]
+stl = b"\0" * 80 + struct.pack("<I", len(tris)) + b"".join(tris)
+m = json.loads(E.pick(E.call("stlmap", {"name": "p.stl", "data": base64.b64encode(stl).decode()}))["text"])
+g = base64.b64decode(m["data"])
+mid = g[(m["h"] // 2) * m["w"] + m["w"] // 2]
+check(m["w"] == 600 and m["h"] == 300 and m["mm"] == {"w": 40, "h": 20, "z": 6} and mid > 250 and 80 < g[0] < 90,
+      f"guitar: an STL reads top-down into a height picture ({m['w']}x{m['h']} {m['mm']}, middle {mid}, corner {g[0]})")
+r = api.run_job(gjob("body relief", tool=3.175, kind="ball", relief=m, reliefW=0, reliefD=0))
+check(r["ok"] and -4.05 < r["cut_bounds"]["min"][2] < -3.5, f"guitar: an STL relief takes its own size and depth (pyramid base 4 under the peak) ({r.get('cut_bounds', {}).get('min')}, {r.get('error', '')})")
+
+r = api.run_job(gjob("body outline", topCarved=True, backCarved=True))
+check(r["ok"] and r["cut_bounds"]["max"][2] < -5, f"guitar: the outline after carving starts in the carve's trench ({r.get('cut_bounds', {}).get('max')})")
+r = api.run_job(gjob("body outline"))
+check(r["ok"] and any("carve" in n for n in r["notes"]), "guitar: the plain outline mentions the carve works")
+
 print("\n" + (f"{fails} FAILED" if fails else "all passed"))
 sys.exit(1 if fails else 0)

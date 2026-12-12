@@ -257,17 +257,32 @@ def drop_point(F, n, j, cut):
     return drop_line(F, n, cut, j, j, tol=-1.0)[0]
 
 
-def raster(tp, ctx, F, frame, cut, rows, j_lo, j_hi, feed, plunge, levels=None, allow=0.0):
+def raster(tp, ctx, F, frame, cut, rows, j_lo, j_hi, feed, plunge, levels=None, allow=0.0, cols=None):
     """Lines across the part (constant u) at the given rows, zigzag, linked along the field so no
     move dips below what the tool may cut. levels: None = one finishing pass on the surface;
-    else roughing: [heights above the bottom], each pass clamped to the surface + allow."""
+    else roughing: [heights above the bottom], each pass clamped to the surface + allow.
+    cols: optional; the tool is only worked out over the columns of each row where the field is
+    below T (elsewhere it rides on the uncut top), which saves time on a wide, mostly flat part."""
     T = F.T
     zc = {}
 
     def line(n):
         z = zc.get(n)
         if z is None:
-            z = zc[n] = drop_line(F, n, cut, j_lo, j_hi)
+            if cols is None:
+                z = drop_line(F, n, cut, j_lo, j_hi)
+            else:
+                h = F.row(n)
+                z = [T] * (j_hi - j_lo + 1)
+                a = None
+                for j in range(j_lo, j_hi + 2):   # each run of columns below T
+                    low = j <= j_hi and h[j] < T - 1e-9
+                    if low and a is None:
+                        a = j
+                    elif not low and a is not None:
+                        z[a - j_lo:j - j_lo] = drop_line(F, n, cut, a, j - 1)
+                        a = None
+            zc[n] = z
         return z
 
     def Z(h):

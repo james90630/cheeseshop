@@ -7,7 +7,12 @@ most parts makers): pocket 2-3/16" x 3" x 5/8" (56 x 76 x 16 mm), 25-1/2" scale,
 18.35", 1-3/4" body, 4-bolt plate holes 1-1/2" x 2". Neck sizes: 42 mm nut, 0.850"/0.890" at the
 1st/12th fret, 0.540" headstock, 4-11/16" tuner spread. Truss rod: StewMac Hot Rod low-profile
 (1/4" x 3/8" channel). Pickup routes 3/4" deep. Control cavity: 70 x 140 mm with an 8 mm cover lip, sized
-to this body. The body and headstock outlines are original shapes, not copies of any maker's."""
+to this body. The body and headstock outlines are original shapes, not copies of any maker's; the
+body outline can also come from your own SVG or DXF drawing.
+
+The body can be shaped in 3D (_guitarbody.py): a carved arch round the top's edge, round-overs on
+both edges, an arm bevel on the top and a belly cut on the back, roughed with a flat bit and
+finished with a ball nose, and a relief carved into the face from a picture or an STL."""
 import math
 from ..core.ir import Toolpath
 from ..core.schema import validate, ParamError
@@ -16,12 +21,15 @@ from . import _common as c
 from ._contour import cut_loop
 from . import pocket_circle
 from . import _guitar as G
+from . import _guitarbody as GB
 
 META = {"id": "guitar.electric", "name": "Electric guitar (body, neck, fretboard)", "category": "Projects",
         "description": "A solid electric guitar body for a bolt-on neck, the neck and its fretboard, each on its "
                        "own blank. Work picks what this step cuts: body top (neck pocket, neck screw holes, "
-                       "humbucker routes), body back (control cavity, pot and switch holes, cover recess), body "
-                       "outline; neck front (truss rod channel, tuner holes), neck back carve (rough with a "
+                       "humbucker routes), body back (control cavity, pot and switch holes, cover recess), the "
+                       "back and top carves (round-overs, belly cut, arm bevel, carved arch; rough with a flat "
+                       "bit, finish with a ball nose), a relief carved into the face from a picture or STL, body "
+                       "outline (the built-in shape or your own SVG / DXF); neck front (truss rod channel, tuner holes), neck back carve (rough with a "
                        "flat bit, finish with a ball nose), neck outline; fretboard radius, fret slots, dots, "
                        "outline. Make one step, duplicate it and change Work so every size stays the same. "
                        "Sizes follow the standard bolt-on fit (25-1/2\" scale, 56 x 76 x 16 mm pocket); the "
@@ -30,14 +38,18 @@ META = {"id": "guitar.electric", "name": "Electric guitar (body, neck, fretboard
 
 THICKNESS = "stockT"
 
-WORKS = ["body top", "body back", "body outline",
+WORKS = ["body top", "body back", "body back carve rough", "body back carve finish",
+         "body top carve rough", "body top carve finish", "body relief", "body outline",
          "neck front", "neck back rough", "neck back finish", "neck outline",
          "board radius", "board slots", "board dots", "board outline"]
 BODY = [w for w in WORKS if w.startswith("body")]
 NECK = [w for w in WORKS if w.startswith("neck")]
 BOARD = [w for w in WORKS if w.startswith("board")]
-CARVE = ["neck back rough", "neck back finish", "board radius"]
+BODY_CARVE = ["body back carve rough", "body back carve finish", "body top carve rough", "body top carve finish",
+              "body relief"]
+CARVE = ["neck back rough", "neck back finish", "board radius"] + BODY_CARVE
 IN = 25.4
+INF = float("inf")
 
 PARAMS = {
     "work": {"type": "choice", "label": "Work", "default": "body top", "options": WORKS,
@@ -65,6 +77,17 @@ PARAMS = {
               "help": "3/4\"; the neck without its fretboard (also the heel)"},
     "boardT": {"type": "length", "label": "Fretboard thickness", "default": 6.35, "min": 3, "help": "1/4\""},
     # ---- body ----
+    "bodyFile": {"type": "file", "label": "Body outline (SVG / DXF)", "default": "", "accept": ".svg,.dxf",
+                 "help": "your own body shape (its largest closed outline); none = the built-in shape"},
+    "bodyNeck": {"type": "choice", "label": "Neck points (drawing)", "default": "up", "options": ["up", "down", "left", "right"],
+                 "help": "which way the neck end of the body points in your drawing"},
+    "bodyLen": {"type": "length", "label": "Body length", "default": 0, "min": 0,
+                "help": "0 = the drawing's own size; else scaled to this length along the neck line"},
+    "bodyJoint": {"type": "length", "label": "Neck joint inset", "default": 0,
+                  "help": "how far inside the drawing's neck end (on the centreline) the neck leaves the body"},
+    "bodyV": {"type": "length", "label": "Centreline shift", "default": 0,
+              "help": "the centreline is the drawing's middle; + moves the outline toward the bass side"},
+    "bodyMirror": {"type": "bool", "label": "Mirror drawing", "default": False, "help": "flip bass and treble"},
     "pickups": {"type": "choice", "label": "Pickups", "default": "HH", "options": ["HH", "H (bridge)", "none"],
                 "help": "humbuckers on mounting rings"},
     "bridgePU": {"type": "length", "label": "Bridge pickup from saddles", "default": 41, "min": 20,
@@ -81,6 +104,9 @@ PARAMS = {
               "help": "shallow ticks at the saddle line and the centreline, outside the bridge"},
     "cavL": {"type": "length", "label": "Control cavity length", "default": 140, "min": 60},
     "cavW": {"type": "length", "label": "Control cavity width", "default": 70, "min": 30},
+    "cavU": {"type": "length", "label": "Cavity from saddle line", "default": 40,
+             "help": "control cavity centre, + toward the tail; move it for your own outline"},
+    "cavV": {"type": "length", "label": "Cavity off centre", "default": -95, "help": "+ = bass side, - = treble"},
     "coverL": {"type": "length", "label": "Cover length", "default": 156, "min": 0, "help": "8 mm lip round the cavity; 0 = no cover recess"},
     "coverW": {"type": "length", "label": "Cover width", "default": 86, "min": 0},
     "coverD": {"type": "length", "label": "Cover recess depth", "default": 2.5, "min": 0.5, "help": "the cover plate's thickness"},
@@ -90,6 +116,44 @@ PARAMS = {
     "potD": {"type": "length", "label": "Pot hole Ø", "default": 9.53, "min": 6, "help": "3/8\" bushing"},
     "switch": {"type": "bool", "label": "3-way toggle", "default": True},
     "switchD": {"type": "length", "label": "Toggle hole Ø", "default": 12.7, "min": 6, "help": "1/2\""},
+    # ---- body carving (3D) ----
+    "archH": {"type": "length", "label": "Top arch height", "default": 0, "min": 0,
+              "help": "a carved top: the edge this much lower than the middle; 0 = flat top"},
+    "archW": {"type": "length", "label": "Arch width", "default": 60, "min": 10,
+              "help": "from the edge inward; the middle stays flat (pickups, bridge), so does the neck pocket"},
+    "roundT": {"type": "length", "label": "Top edge round-over", "default": 9.5, "min": 0, "help": "radius; 3/8\"; 0 = square edge"},
+    "roundB": {"type": "length", "label": "Back edge round-over", "default": 9.5, "min": 0, "help": "radius; 0 = square edge"},
+    "contourSide": {"type": "choice", "label": "Contours on", "default": "bass (right-handed)",
+                    "options": ["bass (right-handed)", "treble (left-handed)"],
+                    "help": "the side the arm bevel and belly cut go on"},
+    "bevelD": {"type": "length", "label": "Arm bevel depth", "default": 12, "min": 0, "help": "at the edge; 0 = none"},
+    "bevelW": {"type": "length", "label": "Arm bevel width", "default": 65, "min": 10, "help": "from the edge inward"},
+    "bevelPos": {"type": "length", "label": "Arm bevel from saddle line", "default": 40,
+                 "help": "its middle along the body, + toward the tail"},
+    "bevelLen": {"type": "length", "label": "Arm bevel length", "default": 180, "min": 40},
+    "bellyD": {"type": "length", "label": "Belly cut depth", "default": 15, "min": 0, "help": "at the edge; 0 = none"},
+    "bellyW": {"type": "length", "label": "Belly cut width", "default": 70, "min": 10, "help": "from the edge inward"},
+    "bellyPos": {"type": "length", "label": "Belly cut from saddle line", "default": -120,
+                 "help": "its middle along the body, - toward the neck"},
+    "bellyLen": {"type": "length", "label": "Belly cut length", "default": 180, "min": 40},
+    "relief": {"type": "image", "label": "Face relief (picture or STL)", "default": "", "accept": "image/*,.stl",
+               "help": "carved into the top: light = the top's surface, dark = deep; an STL is read from above"},
+    "reliefU": {"type": "length", "label": "Relief from saddle line", "default": 135, "help": "its centre, + toward the tail"},
+    "reliefV": {"type": "length", "label": "Relief off centre", "default": 0, "help": "+ = bass side"},
+    "reliefW": {"type": "length", "label": "Relief width", "default": 100, "min": 0,
+                "help": "across the picture; its height follows; 0 = an STL's own size"},
+    "reliefD": {"type": "length", "label": "Relief depth", "default": 4, "min": 0, "help": "black's depth; 0 = an STL's own height"},
+    "reliefAng": {"type": "angle", "label": "Relief turn", "default": 0,
+                  "help": "0 = upright with the neck up, seen from the front"},
+    "reliefInv": {"type": "bool", "label": "Invert relief", "default": False, "help": "on: dark = high"},
+    "reliefBlur": {"type": "int", "label": "Relief smoothing", "default": 1, "min": 0, "max": 8,
+                   "help": "passes of a 3 x 3 blur on the picture"},
+    "reliefEdge": {"type": "length", "label": "Relief clear of edge", "default": 12, "min": 0,
+                   "help": "the relief is clipped this far inside the outline"},
+    "topCarved": {"type": "bool", "label": "Top already carved", "default": False,
+                  "help": "the outline starts in the top carve's trench"},
+    "backCarved": {"type": "bool", "label": "Back already carved", "default": False,
+                   "help": "the tabs are made taller by the back carve's edge so they stay in the wood"},
     # ---- neck ----
     "t1": {"type": "length", "label": "Neck depth at 1st fret", "default": 21.59, "min": 15,
            "help": "with the fretboard, without frets; 0.850\""},
@@ -134,7 +198,8 @@ PARAMS = {
     "fStep": {"type": "percent", "label": "Finish stepover", "default": 10, "min": 2, "max": 50},
     "allow": {"type": "length", "label": "Rough allowance", "default": 0.5, "min": 0},
     "band": {"type": "length", "label": "Trench round the part", "default": 10, "min": 4,
-             "help": "carved to the side height round the neck so the outline cuts only what is left"},
+             "help": "carved to the edge's height round the part so the outline cuts only what is left "
+                     "(the body carves widen it to the bit + 2)"},
     "slotStep": {"type": "length", "label": "Slot depth per pass", "default": 0.5, "min": 0.05},
     **c.DIRECTION,
     "feed": {"type": "feed", "label": "Feed", "default": 1500, "min": 1},
@@ -142,7 +207,7 @@ PARAMS = {
 }
 
 WHEN = {
-    "body": ["bodyT", "pickups", "bridgePU", "neckPU", "routeL", "routeW", "earL", "earW", "routeD", "screwD", "marks",
+    "body": ["bodyFile", "bodyNeck", "bodyLen", "bodyJoint", "bodyV", "bodyMirror", "bodyT", "pickups", "bridgePU", "neckPU", "routeL", "routeW", "earL", "earW", "routeD", "screwD", "marks",
              "cavL", "cavW", "coverL", "coverW", "coverD", "topLeft", "pots", "potD", "switch", "switchD", "pocketD", "pocketFit"],
     "neck": ["t1", "t12", "shape", "shoulder", "hsT", "hsBlend", "heelBlend", "tunerD", "spread", "firstPost",
              "rodLen", "rodW", "rodD", "rodBehind", "access", "accessD"],
@@ -154,13 +219,26 @@ for _k in WHEN["neck"]:
     PARAMS[_k]["when"] = {"work": NECK}
 for _k in WHEN["board"]:
     PARAMS[_k]["when"] = {"work": BOARD}
+for _k in ("cavU", "cavV"):
+    PARAMS[_k]["when"] = {"work": ["body back"]}
+TOP_C = ["body top carve rough", "body top carve finish", "body relief"]
+BACK_C = ["body back carve rough", "body back carve finish"]
+for _k in ("archH", "archW", "roundT", "bevelD", "bevelW", "bevelPos", "bevelLen"):
+    PARAMS[_k]["when"] = {"work": TOP_C + ["body outline"]}
+for _k in ("roundB", "bellyD", "bellyW", "bellyPos", "bellyLen"):
+    PARAMS[_k]["when"] = {"work": BACK_C + ["body outline"]}
+PARAMS["contourSide"]["when"] = {"work": TOP_C + BACK_C + ["body outline"]}
+for _k in ("relief", "reliefU", "reliefV", "reliefW", "reliefD", "reliefAng", "reliefInv", "reliefBlur", "reliefEdge"):
+    PARAMS[_k]["when"] = {"work": TOP_C}
+PARAMS["topCarved"]["when"] = {"work": ["body outline"]}
+PARAMS["backCarved"]["when"] = {"work": ["body outline"]}
 PARAMS["carved"]["when"] = {"work": ["neck outline"]}
 PARAMS["neckT"]["when"] = {"work": BODY + NECK}
 PARAMS["boardT"]["when"] = {"work": BODY + NECK + BOARD}
 PARAMS["radius"]["when"] = {"work": BOARD}
 for _k in ("fStep", "allow"):
     PARAMS[_k]["when"] = {"work": CARVE}
-PARAMS["band"]["when"] = {"work": ["neck back rough", "neck back finish", "neck outline"]}
+PARAMS["band"]["when"] = {"work": ["neck back rough", "neck back finish", "neck outline"] + TOP_C + BACK_C}
 for _k in ("pinD", "pinSpoil"):
     PARAMS[_k]["when"] = {"work": ["body top", "neck front"]}
 for _k in ("tabsOn", "tabs", "tabW", "tabH", "cutThrough"):
@@ -287,10 +365,10 @@ def body(p, ctx, tp, sp, work, T):
     climb = c.climb(p, ctx)
     so = p["stepover"]
     step = ctx.tool.diameter * so / 100
-    out = body_outline(sp)
+    out = GB.custom_outline(p, ctx, sp) if p["bodyFile"] else body_outline(sp)
     S = sp.S
     pin_u = [max(q[0] for q in out) + p["pinD"] / 2 + 10, sp.heelStart - 25]   # tail, between the horns
-    mirror = work == "body back"
+    mirror = work in ["body back"] + BACK_C
     # top view: the neck toward +X means u runs toward -X; bass (+v) toward -Y
     m = p["margin"]
     u_hi = max(max(q[0] for q in out) + m, pin_u[0] + p["pinD"] / 2 + 3)
@@ -358,7 +436,7 @@ def body(p, ctx, tp, sp, work, T):
 
     elif work == "body back":
         # control cavity in the treble lower bout, clear of the bridge and the pickup routes
-        cu, cv, ang = S + 40.0, -95.0, 0.0
+        cu, cv, ang = S + p["cavU"], p["cavV"], 0.0
         depth = T - p["topLeft"]
         if depth <= p["coverD"] + 2:
             raise ParamError("the control cavity would be too shallow: less Wood over the controls")
@@ -389,6 +467,9 @@ def body(p, ctx, tp, sp, work, T):
         ctx.note(f"control cavity {depth:.1f} deep leaves {p['topLeft']:g} mm for the pots: use long-shaft pots; "
                  "drill the wire holes (pickups to cavity, bridge ground) and the output jack by hand")
 
+    elif work in BODY_CARVE:
+        carve(p, ctx, tp, sp, out, frame, work, T)
+
     elif work == "body outline":
         rmin = G.tightest_concave(out)
         if r > rmin - 0.3:
@@ -397,11 +478,183 @@ def body(p, ctx, tp, sp, work, T):
             ctx.warn(f"the outline is {T + p['cutThrough']:.1f} deep: the bit needs that much cutting length")
         tp.comment("body: outline")
         path = frame.path(G.offset(out, r), not climb)
+        floor, tab_h = 0.0, p["tabH"]
+        if p["topCarved"] or p["backCarved"]:
+            shape = GB.Shape(p, sp)
+            if p["topCarved"]:   # the top carve's trench is already down to the lowest edge
+                floor = max(0.0, min(shape.top(u, v, 0.0) for u, v in out[::5]) - 0.3)
+            if p["backCarved"]:  # the back carve took the bottom of the edge away: tabs stand on what is left
+                tab_h += max(shape.back(u, v, 0.0) for u, v in out[::5])
+            if p["tabsOn"] and tab_h >= T + p["cutThrough"] - floor:
+                ctx.warn("the tabs would be taller than the edge left between the carves: no tabs (hold the body down)")
         cut_loop(tp, ctx, path, T + p["cutThrough"], sd, f, pl, tabs=p["tabs"] if p["tabsOn"] else 0,
-                 tab_w=p["tabW"], tab_h=p["tabH"])
-        ctx.note("arm and belly contours and the edge round-over are not cut: shape them by hand")
-    ctx.note("order: body top (pins drilled) -> flip over the centreline onto the pins -> body back -> "
-             "flip back -> body outline")
+                 tab_w=p["tabW"], tab_h=tab_h, floor=floor, feed_in=p["topCarved"])
+        if not (p["topCarved"] or p["backCarved"]):
+            ctx.note("the round-overs, arm bevel and belly cut come from the body carve Works; cut by hand otherwise")
+    ctx.note("order: body top (pins drilled) -> flip over the centreline onto the pins -> body back, back carve "
+             "rough + finish -> flip back -> top carve rough + finish -> relief -> body outline")
+
+
+# ================================================================ body carving (3D)
+def body_checks(p, ctx, sp, out, shape, ef, relief, T, work):
+    """What the carving could spoil: a too-thin edge or body, the bridge, the pickup routes, the
+    wood the pots go through, the control cover, the neck screws."""
+    S = sp.S
+    edge = min((T - shape.top(u, v, 0.0) - shape.back(u, v, 0.0), (u, v)) for u, v in out[::5])
+    if edge[0] < 6:
+        u, v = edge[1]
+        a, b = shape.top(u, v, 0.0), shape.back(u, v, 0.0)
+        raise ParamError(f"the body's edge would be only {edge[0]:.1f} mm thick ({u - S:+.0f} mm from the saddle line): "
+                         f"the top comes {a:.1f} down there and the back {b:.1f} (arch, round-overs, arm bevel, belly cut); "
+                         f"make them smaller or move them apart")
+    worst = (INF, None)
+    reach = max(p["roundT"], p["roundB"])
+    u0, u1 = min(q[0] for q in out), max(q[0] for q in out)
+    v0, v1 = min(q[1] for q in out), max(q[1] for q in out)
+    for i in range(int((u1 - u0) / 5) + 1):
+        u = u0 + 5 * i
+        vs = [v0 + 5 * j for j in range(int((v1 - v0) / 5) + 1)]
+        for v, d in zip(vs, ef.row(u, vs)):
+            if d > reach:
+                t = T - shape.top(u, v, d) - shape.back(u, v, d) - (relief.depth(u, v, d) if relief else 0.0)
+                if t < worst[0]:
+                    worst = (t, (u, v))
+    if worst[1] and worst[0] < 12:
+        ctx.warn(f"the carving leaves only {worst[0]:.1f} mm of body ({worst[1][0] - S:+.0f} mm from the saddle line, "
+                 f"{worst[1][1]:+.0f} across): check the bevel, belly cut and relief depths")
+
+    def drop(face, u, v):
+        d = ef.at(u, v)
+        return 0.0 if d < 0 else (shape.top if face == "top" else shape.back)(u, v, d)
+
+    def rect(cu, cv, lu, lv, n=5):
+        return [(cu + lu * (i / (n - 1) - 0.5), cv + lv * (j / (n - 1) - 0.5)) for i in range(n) for j in range(n)]
+    pus = {"HH": [p["bridgePU"], p["neckPU"]], "H (bridge)": [p["bridgePU"]]}.get(p["pickups"], [])
+    routes = [rect(S - dist, 0.0, p["routeW"], max(p["routeL"], p["earL"])) for dist in pus]
+    bridge = rect(S + 25, 0.0, 70, 90)
+    cav = rect(S + p["cavU"], p["cavV"], p["cavL"], p["cavW"])                   # under the pots
+    cover = rect(S + p["cavU"], p["cavV"], max(p["cavL"], p["coverL"]), max(p["cavW"], p["coverW"]))
+    pocket = rect(sp.heelEnd - p["heelLen"] / 2, 0.0, p["heelLen"], p["heelW"])
+    if work in ("body top carve rough", "body top carve finish", "body relief"):
+        z = max([drop("top", u, v) for q in routes for u, v in q] or [0.0])
+        if z > 0.5:
+            ctx.warn(f"the top carve comes {z:.1f} mm down over the pickup routes: they end up that much shallower")
+        z = max(drop("top", u, v) for u, v in bridge)
+        if z > 0.3:
+            ctx.warn(f"the top carve comes {z:.1f} mm down where the bridge sits: it needs a flat seat (narrower arch or bevel)")
+        z = max(drop("top", u, v) for u, v in cav)
+        if z > p["topLeft"] - 2:
+            ctx.warn(f"the top carve comes {z:.1f} mm down over the control cavity, which has {p['topLeft']:g} mm of wood "
+                     f"over it: move the cavity or the bevel")
+        if relief:
+            bu0, bu1, bv0, bv1 = relief.box
+            hits = [name for name, q in (("pickup routes", [x for r in routes for x in r]), ("bridge", bridge),
+                                         ("neck pocket", pocket))
+                    if any(bu0 <= u <= bu1 and bv0 <= v <= bv1 for u, v in q)]
+            if hits:
+                ctx.warn(f"the relief overlaps the {' and '.join(hits)}: move it (Relief from saddle line / off centre)")
+    else:
+        z = max(drop("back", u, v) for u, v in cover)
+        if z > 0.2:
+            ctx.warn(f"the back carve comes {z:.1f} mm down into the control cover's place: move the cavity or the belly cut")
+        uc = sp.heelEnd - p["heelLen"] / 2   # the neck screws, and a little round each for the plate
+        z = max(drop("back", uc + du + a, vv + b) for du in (-25.4, 25.4) for vv in (-19.05, 19.05)
+                for a in (-5, 0, 5) for b in (-5, 0, 5))
+        if z > 0.5:
+            ctx.warn(f"the back carve comes {z:.1f} mm down at the neck screws, where the plate needs a flat seat: "
+                     "a smaller back round-over or move the belly cut")
+
+
+def carve(p, ctx, tp, sp, out, frame, work, T):
+    """Rough (flat bit, levels) or finish (ball nose) the shaped top or back, or finish the face
+    relief, as drop-cutter rasters across the body over a heightfield of the shapes."""
+    r = ctx.tool.radius
+    ball = ctx.tool.kind == "ball"
+    rough = work.endswith("rough")
+    top = work in TOP_C
+    if ctx.tool.kind == "vbit":
+        raise ParamError("carve with a flat end mill (rough) or a ball nose (finish)")
+    if not rough and not ball:
+        ctx.warn("finishing with a flat end mill leaves steps; a ball nose is meant for this")
+    shape = GB.Shape(p, sp)
+    relief = GB.Relief(p, sp) if top and p["relief"] else None
+    if work == "body relief" and relief is None:
+        raise ParamError("load a picture or an STL for the face relief")
+    ef = GB.edge_field(out)
+    body_checks(p, ctx, sp, out, shape, ef, relief, T, work)
+    drop = shape.top if top else shape.back
+    band = G.offset(out, max(p["band"], ctx.tool.diameter + 2))   # room for the bit round the edge
+    so = p["stepover"] if rough else p["fStep"]
+    sov = ctx.tool.diameter * so / 100
+    q = max(1, math.ceil(sov / 0.5 - 1e-9))
+    du = sov / q
+    dv = min(0.5, r / 3)
+    vmax = max(abs(qq[1]) for qq in band) + r + 2
+    nv = int(2 * vmax / dv) + 1
+    vs = [-vmax + j * dv for j in range(nv)]
+
+    def rowfun(u):
+        ds = ef.row(u, vs)
+        cb = G.crossings(band, u)
+        hs = []
+        for v, d in zip(vs, ds):
+            if d >= 0:
+                z = drop(u, v, d)
+                if relief:
+                    z += relief.depth(u, v, d)
+                hs.append(T - z if z < T else 0.0)
+            elif sum(1 for c in cb if c < v) % 2:
+                hs.append(T - drop(u, v, 0.0))
+            else:
+                hs.append(T)
+        return hs
+    u_lo = min(qq[0] for qq in band) - r
+    F = G.Field(rowfun, u_lo, du, -vmax, dv, nv, T)
+    cut = G.cutter(r, du, dv, ball and not rough)
+    M = max(m for _, _, m in cut)
+    u_end = max(qq[0] for qq in band) + r
+    rows = list(range(0, int((u_end - F.u0) / du) + 1, q))
+    j_lo, j_hi = M, nv - 1 - M
+    side = "top" if top else "back"
+    if work == "body relief":
+        bu0, bu1, bv0, bv1 = relief.box
+        rows = [n for n in rows if bu0 - r <= F.u(n) <= bu1 + r]
+        j_lo = max(M, int((bv0 - r + vmax) / dv))
+        j_hi = min(nv - 1 - M, int((bv1 + r + vmax) / dv) + 1)
+        if not rows or j_lo > j_hi:
+            raise ParamError("the relief is off the body")
+    low = min(min(F.row(n)[j_lo:j_hi + 1]) for n in rows)
+    if low > T - 0.05:
+        raise ParamError(f"nothing to carve on the {side}: every shape is off (round-overs, "
+                         f"{'arch, arm bevel, relief' if top else 'belly cut'} all 0)")
+    if rough:
+        lows = low + p["allow"]
+        n_lv = max(1, math.ceil((T - lows) / p["stepdown"] - 1e-9))
+        levels = [T - (T - lows) * (k + 1) / n_lv for k in range(n_lv)]
+        tp.comment(f"body {side}: rough carve")
+        G.raster(tp, ctx, F, frame, cut, rows, j_lo, j_hi, p["feed"], p["plunge"], levels=levels, allow=p["allow"],
+                 cols=True)
+    else:
+        tp.comment(f"body {side}: {'relief' if work == 'body relief' else 'finish carve'}")
+        G.raster(tp, ctx, F, frame, cut, rows, j_lo, j_hi, p["feed"], p["plunge"], cols=True)
+    what = []
+    if top:
+        if p["archH"] > 0:
+            what.append(f"arch {p['archH']:g} over {p['archW']:g} from the edge")
+        if p["bevelD"] > 0:
+            what.append(f"arm bevel {p['bevelD']:g} deep")
+        if p["roundT"] > 0:
+            what.append(f"{p['roundT']:g} round-over")
+        if relief:
+            what.append(f"relief {relief.W:.0f} x {relief.H:.0f} mm, {relief.D:g} deep")
+    else:
+        if p["bellyD"] > 0:
+            what.append(f"belly cut {p['bellyD']:g} deep")
+        if p["roundB"] > 0:
+            what.append(f"{p['roundB']:g} round-over")
+    ctx.note(f"body {side}: {', '.join(what) or 'nothing'}; deepest {T - low:.1f} mm below the {side}")
+    if work == "body relief" and r > 1.6:
+        ctx.note("a relief's detail is as fine as the ball nose: a 1/8\" or smaller ball shows more of it")
 
 
 # ================================================================ neck

@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.7.0 (2026-12-12)
+
+- **Electric guitar: your own body shape.** **Body outline (SVG / DXF)** replaces the built-in body
+  outline in every body Work; its largest closed shape is the body. Say which way the neck points
+  in the drawing, scale it with Body length (0 keeps its own size; a drawing outside 250 to 700 mm
+  asks for one), slide it along the neck with Neck joint inset and across with Centreline shift,
+  mirror it with Mirror drawing. The neck pocket, routes and cavity stay where the fit puts them.
+- **Electric guitar: carved body.** Five new Works shape the body in 3D:
+  body back carve rough / finish (belly cut, back round-over), body top carve rough / finish (arch,
+  arm bevel, top round-over, and the face relief if one is loaded) and body relief (the relief alone,
+  with a small ball nose). Rough with a flat bit in levels leaving an allowance, finish with a ball
+  nose; both are drop-cutter rasters over the shaped surface, run only where there is something to
+  cut. Defaults: 9.5 mm round-overs, a 12 mm arm bevel on the bass side above the bridge, a 15 mm
+  belly cut, no arch. A trench round the outline is carved to the edge's own height, so the round-over
+  runs out cleanly; the trench widens itself to the bit + 2 mm. Body outline has two new switches,
+  Top already carved and Back already carved: the outline then feeds in from the carve's trench and its tabs stand on
+  the edge the carves leave.
+- **Face relief** from a greyscale picture (white left alone, black cut to Relief depth) or an STL
+  model read top-down into a height picture on the page (up to 600 px; its own width and height in
+  mm fill in Relief width and Relief depth when those are 0). Place it from the saddle line and off centre,
+  turn it, invert it, smooth it to soften pixel steps; it stays off the edge (Relief clear of edge).
+- Checks for the carving: refused if the edge would be under 6 mm thick; warned when the body is
+  thinner than 12 mm anywhere, when the top carve comes down over the pickup routes, the bridge
+  seat or the control cavity, when the relief overlaps the routes, bridge or neck pocket, and when
+  the back carve reaches the control cover or the neck plate.
+- The drop-cutter raster can skip the columns of each row that have nothing to cut (used by the body
+  carves, about 3 times faster there; the neck and fretboard carves are unchanged).
+- Tests: a drawn body in all four neck directions lands on the built-in one, carve depths, the edge
+  and overlap checks, relief depth from a picture and an STL, the outline after carving, timing. All
+  five new Works are in the scanner's clean check on GRBL, FluidNC and LinuxCNC; every other op's
+  G-code is unchanged.
+
 ## 0.6.0 (2026-12-11)
 
 - **V-carve inlay** (Engraving): a pocket and a matching plug from one SVG or DXF drawing, cut with
