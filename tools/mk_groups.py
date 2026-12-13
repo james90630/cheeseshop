@@ -14,7 +14,7 @@ GROUPS = [
     ("vcarve", "vcarve-studio/js", ["clipper", "geom", "patterns", "importers", "vcarve"],
      "", ""),
 ]
-ADAPTERS = {"vcarve": ["vcarve", "scrollframe", "profilecut", "inlay", "stlmap"], "imagecarve": ["imagecarve", "horncarve"]}   # adapters bundled with each engine
+ADAPTERS = {"vcarve": ["vcarve", "scrollframe", "profilecut", "inlay", "stlmap", "lettering"], "imagecarve": ["imagecarve", "horncarve"]}   # adapters bundled with each engine
 
 
 def read(path):
@@ -40,6 +40,6 @@ for name, folder, files, pre, post in GROUPS:
     parts.append("})();\n")
     open(os.path.join(out, name + ".js"), "w", encoding="utf-8").write("\n".join(parts))
 
-ORDER = ["csengine.js", "boxpanels.js", "vbox.js", "phonestand.js", "imagecarve.js", "vcarve.js", "gscan.js"]
+ORDER = ["csengine.js", "boxpanels.js", "vbox.js", "phonestand.js", "imagecarve.js", "fontlib.js", "vcarve.js", "gscan.js"]
 json.dump(ORDER, open(os.path.join(out, "order.json"), "w"))
 print("ok", [(f, os.path.getsize(os.path.join(out, f))) for f in ORDER])

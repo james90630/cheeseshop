@@ -22,11 +22,11 @@
 
     // the closed shapes of the file, placed like the V-carve op places them
     function placed(I){
-      if (!I.file || !I.file.text) throw new Error('load an SVG or DXF file with the shapes to inlay');
-      var name = I.file.name || 'the file';
-      var r = I.file.shapes || IM.load(I.file.name || 'shape.svg', I.file.text);
+      var r = sourceShapes(I, 'load an SVG or DXF file with the shapes to inlay'), name = r.name;
       var closed = r.paths.filter(function(p){ return p.closed && p.pts.length >= 3 && Math.abs(G.area(p.pts)) > 1e-6; });
       var open = r.paths.length - closed.length;
+      if (r.single) throw new Error(name + ' is a single-line font: its letters are lines, not outlines, so they ' +
+                                            'can\'t be inlaid. Pick an outline font');
       if (!closed.length)
         throw new Error(open ? 'no closed shapes in ' + name + ': it has only open lines, and an inlay needs closed outlines'
                              : 'no usable shapes in ' + name);
@@ -35,7 +35,7 @@
       var T = G.mat(-(b.x0 + b.x1) / 2, -(b.y0 + b.y1) / 2, 1, 1, 0);
       T = G.matMul(G.mat(0, 0, I.mirror ? -k : k, k, 0), T);
       T = G.matMul(G.mat(I.cx || 0, I.cy || 0, 1, 1, I.rotate || 0), T);
-      return {name: name, open: open, rings: G.applyPaths(T, closed).map(function(p){ return p.pts; })};
+      return {name: name, open: open, warnings: r.warnings, rings: G.applyPaths(r.placed ? IDENT : T, closed).map(function(p){ return p.pts; })};
     }
 
     // depth passes, as V-Carve Studio does them: each cut finished in passes before the next
@@ -64,7 +64,7 @@
       if (!(I.angle > 0 && I.angle < 180)) throw new Error('the V-bit angle must be between 0 and 180 degrees');
       if (!(S > 0)) throw new Error('the glue gap (' + gap + ' mm) must be less than the pocket depth (' + D + ' mm)');
 
-      var pl = placed(I), warnings = [];
+      var pl = placed(I), warnings = pl.warnings.slice();
       if (pl.open) warnings.push(pl.open + (pl.open === 1 ? ' open line' : ' open lines') + ' in ' + pl.name +
                                  ' skipped: an inlay needs closed outlines (join the ends in your drawing program)');
       var rings = pl.rings;

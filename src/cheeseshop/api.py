@@ -75,6 +75,8 @@ def run_job_json(job_json: str, post_name: str):
     from the last result."""
     if _LAST.get("in") == (job_json, post_name):
         return _LAST["out"]
-    out = json.dumps(run_job(json.loads(job_json), post_name))
-    _LAST.update({"in": (job_json, post_name), "out": out})
+    res = run_job(json.loads(job_json), post_name)
+    out = json.dumps(res)
+    if res.get("ok"):   # a failure (a font still loading) is tried again next time
+        _LAST.update({"in": (job_json, post_name), "out": out})
     return out

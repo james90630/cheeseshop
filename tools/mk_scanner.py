@@ -30,6 +30,7 @@ def sub(pat, b, flags=re.S):
 sub(r'<script type="text/x-python" data-path="[^"]*">\n.*?</script>\n', "")
 sub(r'<script type="text/x-engine" data-engine="(?!gscan\.js)[^"]*">\n.*?</script>\n', "")
 rep('<script type="text/x-engine" data-engine="gscan.js">', '<script data-engine="gscan.js">')
+sub(r'<script type="application/json" id="fontcat">.*?</script>', '<script type="application/json" id="fontcat">{"families":[]}</script>')   # no lettering here
 sub(r'const PYODIDE = "[^"]*";', 'const PYODIDE = "";   // never loaded here')
 rep("const SCAN_ONLY = false;", "const SCAN_ONLY = true;")
 

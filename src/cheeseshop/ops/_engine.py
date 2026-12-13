@@ -23,10 +23,14 @@ const fs = require('fs'), path = require('path'), vm = require('vm');
 const dir = process.argv[2], order = JSON.parse(fs.readFileSync(path.join(dir, 'order.json'), 'utf8'));
 // main context: engines in a separate vm context reach globals through a slow proxy
 for (const f of order) vm.runInThisContext(fs.readFileSync(path.join(dir, f), 'utf8'), {filename: f});
-let input = ''; process.stdin.on('data', d => input += d).on('end', () => {
+// lettering: fonts from the folder in CHEESESHOP_FONTS, HarfBuzz from the module in CHEESESHOP_HB
+if (typeof CSFonts !== 'undefined') CSFonts.nodeInit(require);
+const hb = process.env.CHEESESHOP_HB && typeof CSFonts !== 'undefined'
+  ? import(require('url').pathToFileURL(process.env.CHEESESHOP_HB).href).then(m => CSFonts.setHB(m.default || m)) : Promise.resolve();
+let input = ''; process.stdin.on('data', d => input += d).on('end', () => hb.then(() => {
   const q = JSON.parse(input);
   process.stdout.write(CSEngine.run(q.name, JSON.stringify(q.params)));
-});
+}));
 """
 
 
@@ -46,9 +50,10 @@ def call(name, params):
     r = _CALLS.get(key)
     if r is None:   # an unchanged step skips the engine and the hand-over of its (large) result
         r = json.loads(_raw(name, params))
-        if len(_CALLS) >= 8:
-            _CALLS.pop(next(iter(_CALLS)))
-        _CALLS[key] = r
+        if r["ok"]:   # a failure (a font still loading, say) is tried again next time
+            if len(_CALLS) >= 8:
+                _CALLS.pop(next(iter(_CALLS)))
+            _CALLS[key] = r
     if not r["ok"]:
         raise ParamError("; ".join(r["errors"]) or f"{name} engine failed")
     return r

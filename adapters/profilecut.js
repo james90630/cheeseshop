@@ -27,15 +27,15 @@
     function at(pt){ return 'X' + pt[0].toFixed(1) + ' Y' + pt[1].toFixed(1); }
 
     CSEngine.add('profilecut', function(I){
-      if (!I.file || !I.file.text) throw new Error('load an SVG or DXF file with the shapes to cut out');
-      var name = I.file.name || 'the file';
-      var r = I.file.shapes || IM.load(I.file.name || 'shape.svg', I.file.text);
+      var r = sourceShapes(I, 'load an SVG or DXF file with the shapes to cut out'), name = r.name;
       var closed = r.paths.filter(function(p){ return p.closed && p.pts.length >= 3 && Math.abs(G.area(p.pts)) > 1e-6; });
       var open = r.paths.length - closed.length;
+      if (r.single) throw new Error(name + ' is a single-line font: its letters are lines, not outlines, so they ' +
+                                    'can be engraved (Lettering op) but not cut out. Pick an outline font');
       if (!closed.length)
         throw new Error(open ? 'no closed shapes in ' + name + ': it has only open lines, and a cutout needs closed outlines'
                              : 'no usable shapes in ' + name);
-      var warnings = [];
+      var warnings = r.warnings.slice();
       if (open) warnings.push(open + (open === 1 ? ' open line' : ' open lines') + ' in ' + name +
                               ' skipped: a cutout needs closed outlines (join the ends in your drawing program)');
 
@@ -47,7 +47,7 @@
       var T = G.mat(-(b.x0 + b.x1) / 2, -(b.y0 + b.y1) / 2, 1, 1, 0);
       T = G.matMul(G.mat(0, 0, I.mirror ? -k : k, k, 0), T);
       T = G.matMul(G.mat(I.cx || 0, I.cy || 0, 1, 1, I.rotate || 0), T);
-      var world = G.applyPaths(T, closed).map(function(p){ return ccw(p.pts); });
+      var world = G.applyPaths(r.placed ? IDENT : T, closed).map(function(p){ return ccw(p.pts); });
 
       // nesting: how many other shapes each one sits inside (odd = a hole)
       var depth = world.map(function(p, i){
