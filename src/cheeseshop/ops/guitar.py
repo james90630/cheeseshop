@@ -7,8 +7,10 @@ most parts makers): pocket 2-3/16" x 3" x 5/8" (56 x 76 x 16 mm), 25-1/2" scale,
 18.35", 1-3/4" body, 4-bolt plate holes 1-1/2" x 2". Neck sizes: 42 mm nut, 0.850"/0.890" at the
 1st/12th fret, 0.540" headstock, 4-11/16" tuner spread. Truss rod: StewMac Hot Rod low-profile
 (1/4" x 3/8" channel). Pickup routes 3/4" deep. Control cavity: 70 x 140 mm with an 8 mm cover lip, sized
-to this body. The body and headstock outlines are original shapes, not copies of any maker's; the
-body outline can also come from your own SVG or DXF drawing.
+to this body. The headstock outline is an original shape, not a copy of any maker's. The body
+outline is picked from a list of built-in shapes (_guitarshapes.py: an original offset double-cut and
+generic single-cut, double-cut, offset, slab, angular and V outlines laid out from published overall
+sizes) or comes from your own SVG or DXF drawing.
 
 The body can be shaped in 3D (_guitarbody.py): a carved arch round the top's edge, round-overs on
 both edges, an arm bevel on the top and a belly cut on the back, roughed with a flat bit and
@@ -22,6 +24,7 @@ from ._contour import cut_loop
 from . import pocket_circle
 from . import _guitar as G
 from . import _guitarbody as GB
+from . import _guitarshapes as GS
 
 META = {"id": "guitar.electric", "name": "Electric guitar (body, neck, fretboard)", "category": "Projects",
         "description": "A solid electric guitar body for a bolt-on neck, the neck and its fretboard, each on its "
@@ -29,11 +32,12 @@ META = {"id": "guitar.electric", "name": "Electric guitar (body, neck, fretboard
                        "humbucker routes), body back (control cavity, pot and switch holes, cover recess), the "
                        "back and top carves (round-overs, belly cut, arm bevel, carved arch; rough with a flat "
                        "bit, finish with a ball nose), a relief carved into the face from a picture or STL, body "
-                       "outline (the built-in shape or your own SVG / DXF); neck front (truss rod channel, tuner holes), neck back carve (rough with a "
+                       "outline (one of the built-in shapes: single-cut, double-cut, offset, slab, angular, V; or your own "
+                       "SVG / DXF); neck front (truss rod channel, tuner holes), neck back carve (rough with a "
                        "flat bit, finish with a ball nose), neck outline; fretboard radius, fret slots, dots, "
                        "outline. Make one step, duplicate it and change Work so every size stays the same. "
                        "Sizes follow the standard bolt-on fit (25-1/2\" scale, 56 x 76 x 16 mm pocket); the "
-                       "body and headstock shapes are original. Flip a blank over its long centreline for the "
+                       "body shapes are generic and the headstock is original. Flip a blank over its long centreline for the "
                        "back: the pin holes (cut with the top) line it up."}
 
 THICKNESS = "stockT"
@@ -77,8 +81,11 @@ PARAMS = {
               "help": "3/4\"; the neck without its fretboard (also the heel)"},
     "boardT": {"type": "length", "label": "Fretboard thickness", "default": 6.35, "min": 3, "help": "1/4\""},
     # ---- body ----
+    "bodyShape": {"type": "choice", "label": "Body shape", "default": GS.LABELS[0], "options": GS.LABELS + [GS.OWN],
+                  "help": "a built-in outline or your own drawing; the neck pocket, pickups and bridge stay "
+                          "where the fit puts them, placed from the neck joint"},
     "bodyFile": {"type": "file", "label": "Body outline (SVG / DXF)", "default": "", "accept": ".svg,.dxf",
-                 "help": "your own body shape (its largest closed outline); none = the built-in shape"},
+                 "help": "your own body shape (its largest closed outline)"},
     "bodyNeck": {"type": "choice", "label": "Neck points (drawing)", "default": "up", "options": ["up", "down", "left", "right"],
                  "help": "which way the neck end of the body points in your drawing"},
     "bodyLen": {"type": "length", "label": "Body length", "default": 0, "min": 0,
@@ -102,10 +109,15 @@ PARAMS = {
                "help": "3/16\" through the body; 1-1/2\" x 2\" plate pattern"},
     "marks": {"type": "bool", "label": "Bridge marks", "default": False,
               "help": "shallow ticks at the saddle line and the centreline, outside the bridge"},
+    "spots": {"type": "choice", "label": "Cavity and contours", "default": "placed for the shape",
+              "options": ["placed for the shape", "set by hand"],
+              "help": "placed: the control cavity goes in the shape's usual spot, moved and turned as little as "
+                      "needed to fit with wood round it, clear of the pickups and bridge; the arm bevel and belly "
+                      "cut go where the shape has them (none on shapes without them). By hand: the fields below"},
     "cavL": {"type": "length", "label": "Control cavity length", "default": 140, "min": 60},
     "cavW": {"type": "length", "label": "Control cavity width", "default": 70, "min": 30},
     "cavU": {"type": "length", "label": "Cavity from saddle line", "default": 40,
-             "help": "control cavity centre, + toward the tail; move it for your own outline"},
+             "help": "control cavity centre, + toward the tail"},
     "cavV": {"type": "length", "label": "Cavity off centre", "default": -95, "help": "+ = bass side, - = treble"},
     "coverL": {"type": "length", "label": "Cover length", "default": 156, "min": 0, "help": "8 mm lip round the cavity; 0 = no cover recess"},
     "coverW": {"type": "length", "label": "Cover width", "default": 86, "min": 0},
@@ -207,7 +219,7 @@ PARAMS = {
 }
 
 WHEN = {
-    "body": ["bodyFile", "bodyNeck", "bodyLen", "bodyJoint", "bodyV", "bodyMirror", "bodyT", "pickups", "bridgePU", "neckPU", "routeL", "routeW", "earL", "earW", "routeD", "screwD", "marks",
+    "body": ["bodyShape", "bodyFile", "bodyNeck", "bodyLen", "bodyJoint", "bodyV", "bodyMirror", "bodyT", "pickups", "bridgePU", "neckPU", "routeL", "routeW", "earL", "earW", "routeD", "screwD", "marks",
              "cavL", "cavW", "coverL", "coverW", "coverD", "topLeft", "pots", "potD", "switch", "switchD", "pocketD", "pocketFit"],
     "neck": ["t1", "t12", "shape", "shoulder", "hsT", "hsBlend", "heelBlend", "tunerD", "spread", "firstPost",
              "rodLen", "rodW", "rodD", "rodBehind", "access", "accessD"],
@@ -219,14 +231,19 @@ for _k in WHEN["neck"]:
     PARAMS[_k]["when"] = {"work": NECK}
 for _k in WHEN["board"]:
     PARAMS[_k]["when"] = {"work": BOARD}
+for _k in ("bodyFile", "bodyNeck", "bodyLen", "bodyJoint", "bodyV", "bodyMirror"):
+    PARAMS[_k]["when"] = {"work": BODY, "bodyShape": [GS.OWN]}
+PARAMS["spots"]["when"] = {"work": ["body back"] + BODY_CARVE + ["body outline"]}
 for _k in ("cavU", "cavV"):
-    PARAMS[_k]["when"] = {"work": ["body back"]}
+    PARAMS[_k]["when"] = {"work": ["body back"], "spots": ["set by hand"]}
 TOP_C = ["body top carve rough", "body top carve finish", "body relief"]
 BACK_C = ["body back carve rough", "body back carve finish"]
 for _k in ("archH", "archW", "roundT", "bevelD", "bevelW", "bevelPos", "bevelLen"):
     PARAMS[_k]["when"] = {"work": TOP_C + ["body outline"]}
 for _k in ("roundB", "bellyD", "bellyW", "bellyPos", "bellyLen"):
     PARAMS[_k]["when"] = {"work": BACK_C + ["body outline"]}
+for _k in ("bevelPos", "bellyPos"):
+    PARAMS[_k]["when"]["spots"] = ["set by hand"]
 PARAMS["contourSide"]["when"] = {"work": TOP_C + BACK_C + ["body outline"]}
 for _k in ("relief", "reliefU", "reliefV", "reliefW", "reliefD", "reliefAng", "reliefInv", "reliefBlur", "reliefEdge"):
     PARAMS[_k]["when"] = {"work": TOP_C}
@@ -272,19 +289,121 @@ class Spec:
         return (p["nutW"] + (p["heelW"] - p["nutW"]) * t) / 2
 
 
-def body_outline(sp):
-    """Body outline in (u, v): an original offset double-cutaway, laid out from its neck joint
-    (the pocket's open end) so any scale keeps the neck joint where the heel leaves the body.
-    Points: (distance toward the neck from the design's saddle line, v)."""
-    A = [(-197, 0), (-186, -70), (-152, -125), (-96, -156), (-30, -162), (30, -150), (80, -135),
-         (140, -127), (210, -127), (255, -116), (285, -100), (303, -86), (307, -72),
-         (298, -59), (280, -49), (266, -40), (260, -30), (259.6, -15), (260, 0), (259.6, 15),
-         (260, 30), (267, 40), (285, 50), (311, 61), (331, 74), (337, 88), (329, 102), (305, 114),
-         (268, 126), (215, 139), (145, 137), (80, 144), (20, 156), (-40, 166),
-         (-100, 160), (-150, 130), (-184, 76)]
-    J = 257.8   # the design's neck joint
-    pts = [(sp.heelStart + (J - a), b) for a, b in A]
+def body_outline(sp, key="original"):
+    """A built-in body outline in (u, v), laid out from its neck joint (the pocket's open end) so
+    any scale keeps the neck joint where the heel leaves the body. The shapes' points are
+    (distance toward the neck from the design's saddle line, v); see _guitarshapes.py."""
+    pts = [(sp.heelStart + (GS.J - a), b) for a, b in GS.SHAPES[key]["pts"]]
     return G.oriented(G.catmull(pts, closed=True), True)
+
+
+def shape_key(p):
+    """The built-in shape's key, or None for your own drawing."""
+    if p["bodyShape"] == GS.OWN:
+        if not p["bodyFile"]:
+            raise ParamError("Body shape is your own drawing: load its SVG or DXF, or pick a built-in shape")
+        return None
+    return GS.BY_LABEL[p["bodyShape"]]
+
+
+def route_boxes(p, sp):
+    """Plan boxes (u0, u1, v0, v1) the control cavity keeps clear of: the pickup routes, the bridge's
+    footprint (a hardtail's screws and string holes, about 85 x 86 round the saddle line) and the
+    neck pocket (last)."""
+    S = sp.S
+    boxes = []
+    pus = {"HH": [p["bridgePU"], p["neckPU"]], "H (bridge)": [p["bridgePU"]]}.get(p["pickups"], [])
+    for dist in pus:
+        u = S - dist
+        half_v = max(p["routeL"], p["earL"]) / 2
+        boxes.append((u - p["routeW"] / 2, u + p["routeW"] / 2, -half_v, half_v))
+    boxes.append((S - 15, S + 70, -43, 43))
+    pw = p["heelW"] / 2 + p["pocketFit"]
+    boxes.append((sp.heelStart - p["heelR"] - 8, sp.heelEnd + p["pocketFit"], -pw, pw))
+    return boxes
+
+
+def cavity_size(p):
+    """The control cavity's plan size: the bigger of the cavity and its cover recess."""
+    cover = p["coverL"] > 0 and p["coverW"] > 0
+    return max(p["cavL"], p["coverL"] if cover else 0), max(p["cavW"], p["coverW"] if cover else 0)
+
+
+def placed(p, ctx, sp, out, key, work):
+    """The params with the control cavity, arm bevel and belly cut where the shape puts them
+    (Cavity and contours = placed for the shape), or as set by hand. Adds _cavAng (degrees)."""
+    q = dict(p, _cavAng=0.0)
+    if p["spots"] == "set by hand":
+        return q
+    sh = GS.SHAPES[key or "original"]
+    for part, pos, depth in (("bevel", "bevelPos", "bevelD"), ("belly", "bellyPos", "bellyD")):
+        if sh.get(part) is None:
+            q[depth] = 0.0
+        else:
+            q[pos] = sh[part]
+    if work in ("body back",) + tuple(BODY_CARVE):
+        pu, pv, pa = sh["cav"]
+        clear = max(6.0, p["roundB"] + 1.0)   # clear of the back round-over, so the cover seats flat
+        pref = (sp.heelStart + GS.J + pu, pv, pa)
+        spot = None
+        # the sizes are set for the bigger shapes: on a smaller body the cavity shrinks (the cover keeps
+        # its lip round it) until it fits, never below 70 % or a cavity under 90 x 50
+        for k in (1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7):
+            r = dict(q, cavL=p["cavL"] * k, cavW=p["cavW"] * k,
+                     coverL=p["coverL"] and p["coverL"] - p["cavL"] * (1 - k),
+                     coverW=p["coverW"] and p["coverW"] - p["cavW"] * (1 - k))
+            if k < 1 and (r["cavL"] < 90 or r["cavW"] < 50):
+                break
+            cl, cw = cavity_size(r)
+            spot = fit_cavity(p, sp, out, cl, cw, pref, clear=clear)
+            if spot:
+                if k < 1 and work == "body back":
+                    # a size you typed gets a warning; the default sizes only a note
+                    said = ctx.note if all(p[f] == PARAMS[f]["default"] for f in ("cavL", "cavW", "coverL", "coverW")) else ctx.warn
+                    said(f"the control cavity is made {r['cavL']:.0f} x {r['cavW']:.0f} mm (cover "
+                         f"{r['coverL']:.0f} x {r['coverW']:.0f}) to fit this body; set it by hand to choose")
+                if k < 1:
+                    q.update(cavL=r["cavL"], cavW=r["cavW"], coverL=r["coverL"], coverW=r["coverW"])
+                break
+        if spot is None:
+            raise ParamError("the control cavity doesn't fit the body with wood round it, clear of the pickup "
+                             "routes and the bridge: make it or its cover smaller, or set it by hand (Cavity and "
+                             "contours)")
+        q["cavU"], q["cavV"], q["_cavAng"] = spot[0] - sp.S, spot[1], spot[2]
+    return q
+
+
+def fit_cavity(p, sp, out, L, W, pref, clear=6.0, gap=3.0):
+    """Where the control cavity (L along u, W across, the bigger of cavity and cover) goes: the
+    nearest spot to pref (cu, cv, ang) with `clear` mm of wood to the edge and `gap` mm in plan to
+    the routes cut from the top. Tries small moves first, then small turns. None when nothing fits."""
+    ef = GB.edge_field(out)
+    base = G.rect_pts(0.0, 0.0, L, W, 20)[::4]
+    boxes = [(u0 - gap, u1 + gap, v0 - gap, v1 + gap) for u0, u1, v0, v1 in route_boxes(p, sp)]
+    cu0, cv0, a0 = pref
+    cands = []
+    for dang in (0, 10, -10, 20, -20, 30, -30, 45, -45, 60, -60, 90):
+        for i in range(-24, 25):
+            for j in range(-24, 25):
+                du, dv = 5.0 * i, 5.0 * j
+                cands.append((math.hypot(du, dv) + 1.5 * abs(dang), du, dv, dang))
+    cands.sort()
+    for _, du, dv, dang in cands:
+        ang = a0 + dang
+        c, s_ = math.cos(math.radians(ang)), math.sin(math.radians(ang))
+        cu, cv = cu0 + du, cv0 + dv
+        pts = [(cu + x * c - y * s_, cv + x * s_ + y * c) for x, y in base]
+        if any(ef.coarse(u, v) < clear - 1.5 for u, v in pts):
+            continue
+        if any(u0 <= u <= u1 and v0 <= v <= v1 for u, v in pts for u0, u1, v0, v1 in boxes):
+            continue
+        poly = pts
+        if any(G.inside(poly, u, v) for u0, u1, v0, v1 in boxes
+               for u, v in ((u0, v0), (u0, v1), (u1, v0), (u1, v1), ((u0 + u1) / 2, (v0 + v1) / 2))):
+            continue
+        if all(G.inside(out, u, v) for u, v in pts) and min(G.edge_dist(out, q) for q in pts) >= clear:
+            return cu, cv, ang
+    return None
 
 
 HEAD = [(-14, 22.4), (-40, 25.5), (-100, 26.2), (-160, 25.6), (-188, 22.5), (-202, 13), (-205, 0),
@@ -365,7 +484,9 @@ def body(p, ctx, tp, sp, work, T):
     climb = c.climb(p, ctx)
     so = p["stepover"]
     step = ctx.tool.diameter * so / 100
-    out = GB.custom_outline(p, ctx, sp) if p["bodyFile"] else body_outline(sp)
+    key = shape_key(p)
+    out = body_outline(sp, key) if key else GB.custom_outline(p, ctx, sp)
+    p = placed(p, ctx, sp, out, key, work)
     S = sp.S
     pin_u = [max(q[0] for q in out) + p["pinD"] / 2 + 10, sp.heelStart - 25]   # tail, between the horns
     mirror = work in ["body back"] + BACK_C
@@ -380,6 +501,8 @@ def body(p, ctx, tp, sp, work, T):
     if any(in_pin):
         raise ParamError("a flip pin lands on the body: make Blank margin bigger")
     ctx.note(f"body blank {L:.0f} x {W:.0f} x {T:g} mm; the centreline runs along X through the blank's middle")
+    if key and key != "original":
+        ctx.note(f"body shape {GS.SHAPES[key]['label']}: {GS.SHAPES[key]['about']}")
     sd, f, pl = p["stepdown"], p["feed"], p["plunge"]
 
     if work == "body top":
@@ -436,16 +559,25 @@ def body(p, ctx, tp, sp, work, T):
 
     elif work == "body back":
         # control cavity in the treble lower bout, clear of the bridge and the pickup routes
-        cu, cv, ang = S + p["cavU"], p["cavV"], 0.0
         depth = T - p["topLeft"]
         if depth <= p["coverD"] + 2:
             raise ParamError("the control cavity would be too shallow: less Wood over the controls")
         cover = p["coverL"] > 0 and p["coverW"] > 0
-        shape = G.rect_pts(cu, cv, max(p["cavL"], p["coverL"] if cover else 0),
-                           max(p["cavW"], p["coverW"] if cover else 0), 20, ang)
-        tight = min(G.edge_dist(out, q) for q in shape[::4])
-        if not all(G.inside(out, u, v) for u, v in shape[::4]) or tight < 6:
-            raise ParamError("the control cavity doesn't fit the body with 6 mm of wood round it: make it smaller")
+        cl, cw = cavity_size(p)
+        cu, cv, ang = S + p["cavU"], p["cavV"], p["_cavAng"]
+        if p["spots"] == "set by hand":
+            shape = G.rect_pts(cu, cv, cl, cw, 20, ang)
+            tight = min(G.edge_dist(out, q) for q in shape[::4])
+            if not all(G.inside(out, u, v) for u, v in shape[::4]) or tight < 6:
+                raise ParamError("the control cavity doesn't fit the body with 6 mm of wood round it: make it smaller "
+                                 "or move it")
+            hit = [b for b in route_boxes(p, sp)[:-2] if any(b[0] - 3 <= u <= b[1] + 3 and b[2] - 3 <= v <= b[3] + 3
+                                                             for u, v in shape)]
+            if hit:
+                ctx.warn("the control cavity runs under a pickup route: they would break into each other; move it")
+        else:
+            ctx.note(f"control cavity centre {cu - S:.0f} mm behind the saddle line, {abs(cv):.0f} mm to the "
+                     f"{'treble' if cv < 0 else 'bass'} side" + (f", turned {ang:g} deg" if abs(ang) > 1e-9 else ""))
         if cover:
             tp.comment("body back: cover recess")
             G.rect_pocket(tp, ctx, frame, cu, cv, p["coverL"], p["coverW"], 25.0, p["coverD"], sd, step, f, pl, climb,
@@ -527,13 +659,17 @@ def body_checks(p, ctx, sp, out, shape, ef, relief, T, work):
         d = ef.at(u, v)
         return 0.0 if d < 0 else (shape.top if face == "top" else shape.back)(u, v, d)
 
-    def rect(cu, cv, lu, lv, n=5):
-        return [(cu + lu * (i / (n - 1) - 0.5), cv + lv * (j / (n - 1) - 0.5)) for i in range(n) for j in range(n)]
+    def rect(cu, cv, lu, lv, n=5, ang=0.0):
+        c, s_ = math.cos(math.radians(ang)), math.sin(math.radians(ang))
+        pts = [(lu * (i / (n - 1) - 0.5), lv * (j / (n - 1) - 0.5)) for i in range(n) for j in range(n)]
+        return [(cu + x * c - y * s_, cv + x * s_ + y * c) for x, y in pts]
     pus = {"HH": [p["bridgePU"], p["neckPU"]], "H (bridge)": [p["bridgePU"]]}.get(p["pickups"], [])
     routes = [rect(S - dist, 0.0, p["routeW"], max(p["routeL"], p["earL"])) for dist in pus]
     bridge = rect(S + 25, 0.0, 70, 90)
-    cav = rect(S + p["cavU"], p["cavV"], p["cavL"], p["cavW"])                   # under the pots
-    cover = rect(S + p["cavU"], p["cavV"], max(p["cavL"], p["coverL"]), max(p["cavW"], p["coverW"]))
+    ang = p.get("_cavAng", 0.0)
+    cav = rect(S + p["cavU"], p["cavV"], p["cavL"], p["cavW"], ang=ang)                   # under the pots
+    cl, cw = cavity_size(p)   # the cover recess: its rounded outline (25 mm corners) and inside
+    cover = G.rect_pts(S + p["cavU"], p["cavV"], cl, cw, 25, ang)[::3] + rect(S + p["cavU"], p["cavV"], cl - 20, cw - 20, ang=ang)
     pocket = rect(sp.heelEnd - p["heelLen"] / 2, 0.0, p["heelLen"], p["heelW"])
     if work in ("body top carve rough", "body top carve finish", "body relief"):
         z = max([drop("top", u, v) for q in routes for u, v in q] or [0.0])

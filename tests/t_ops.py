@@ -783,8 +783,10 @@ check(r["ok"] and abs(r["cut_bounds"]["min"][2] + 44.75) < 1e-6 and any("cutting
       "guitar: body outline through 44.45 + 0.3, with the bit-length warning")
 r = api.run_job(gjob("body back"))
 check(r["ok"] and abs(r["cut_bounds"]["min"][2] + 44.95) < 1e-6, f"guitar: pot holes through the 6.35 left over the cavity ({r.get('error', '')})")
-r = api.run_job(gjob("body back", cavL=260))
-check(not r["ok"] and "doesn't fit the body" in r["error"], "guitar: a control cavity too big for the body is refused")
+r = api.run_job(gjob("body back", cavL=260, spots="set by hand"))
+check(not r["ok"] and "doesn't fit the body" in r["error"], "guitar: a control cavity set by hand too big for the body is refused")
+r = api.run_job(gjob("body back", cavL=400, cavW=300))
+check(not r["ok"] and "doesn't fit the body" in r["error"], f"guitar: a placed control cavity far too big is refused ({r.get('error', '')[:60]})")
 r = api.run_job(gjob("body top", neckPU=70))
 check(not r["ok"] and "overlap" in r["error"], "guitar: overlapping pickup routes refused")
 r = api.run_job(gjob("body outline", tool=40))
@@ -858,7 +860,7 @@ r = api.run_job(gjob("board dots", tool=3.175))
 check(r["ok"], f"guitar: dots build ({r.get('error', '')})")
 
 # ---- guitar body: own outline, carved top and back, face relief ----
-from cheeseshop.ops import _guitarbody as _GB   # noqa: E402
+from cheeseshop.ops import _guitarbody as _GB, _guitarshapes as _GS   # noqa: E402
 import struct   # noqa: E402
 
 
@@ -872,14 +874,14 @@ own = _gt.body_outline(_gt.Spec(Pb))
 up = [(-v, 1000 - u) for u, v in own]   # the built-in outline drawn neck up, somewhere else on the sheet
 base = api.run_job(gjob("body outline"))["cut_bounds"]
 for neck, pts in (("up", up), ("right", [(y, -x) for x, y in up]), ("down", [(-x, -y) for x, y in up])):
-    r = api.run_job(gjob("body outline", bodyFile={"name": "b.dxf", "text": poly_dxf(pts)}, bodyJoint=-2.2, bodyNeck=neck))
+    r = api.run_job(gjob("body outline", bodyShape=_GS.OWN, bodyFile={"name": "b.dxf", "text": poly_dxf(pts)}, bodyJoint=-2.2, bodyNeck=neck))
     same = r["ok"] and all(abs(r["cut_bounds"][k][i] - base[k][i]) < 0.05 for k in ("min", "max") for i in range(3))
     check(same, f"guitar: a drawn body outline (neck {neck}) lands where the built-in one does ({r.get('error', '')})")
 big = poly_dxf([(2 * x, 2 * y) for x, y in up])
-r = api.run_job(gjob("body outline", bodyFile={"name": "b.dxf", "text": big}, bodyJoint=-2.2))
+r = api.run_job(gjob("body outline", bodyShape=_GS.OWN, bodyFile={"name": "b.dxf", "text": big}, bodyJoint=-2.2))
 check(not r["ok"] and "set Body length" in r["error"], "guitar: a drawing twice guitar size asks for Body length")
 L = max(u for u, v in own) - min(u for u, v in own)
-r = api.run_job(gjob("body outline", bodyFile={"name": "b.dxf", "text": big}, bodyJoint=-2.2, bodyLen=L))
+r = api.run_job(gjob("body outline", bodyShape=_GS.OWN, bodyFile={"name": "b.dxf", "text": big}, bodyJoint=-2.2, bodyLen=L))
 check(r["ok"] and all(abs(r["cut_bounds"][k][i] - base[k][i]) < 0.1 for k in ("min", "max") for i in (0, 1)),
       f"guitar: Body length scales a drawing back to size ({r.get('error', '')})")
 
@@ -941,6 +943,30 @@ check(m["w"] == 600 and m["h"] == 300 and m["mm"] == {"w": 40, "h": 20, "z": 6} 
       f"guitar: an STL reads top-down into a height picture ({m['w']}x{m['h']} {m['mm']}, middle {mid}, corner {g[0]})")
 r = api.run_job(gjob("body relief", tool=3.175, kind="ball", relief=m, reliefW=0, reliefD=0))
 check(r["ok"] and -4.05 < r["cut_bounds"]["min"][2] < -3.5, f"guitar: an STL relief takes its own size and depth (pyramid base 4 under the peak) ({r.get('cut_bounds', {}).get('min')}, {r.get('error', '')})")
+
+# ---- guitar body: built-in shapes ----
+check(validate(_gt.PARAMS, {"work": "body outline"})["bodyShape"] == _GS.LABELS[0], "guitar: the original body stays the default shape")
+r = api.run_job(gjob("body outline", bodyShape=_GS.OWN))
+check(not r["ok"] and "load its SVG or DXF" in r["error"], "guitar: Own drawing with no file asks for one")
+for k in _GS.ORDER:
+    lab = _GS.SHAPES[k]["label"]
+    out = _gt.body_outline(_gt.Spec(Pb), k)
+    us, vs = [u for u, v in out], [v for u, v in out]
+    L, W = max(us) - min(us), max(vs) - min(vs)
+    check(370 < L < 560 and 300 < W < 450, f"guitar: {k} body is guitar size ({L:.0f} x {W:.0f})")
+    for work in ("body top", "body back", "body outline"):
+        r = api.run_job(gjob(work, bodyShape=lab))
+        bad = [w for w in r.get("warnings", []) if "screw holes" not in w and "tool size" not in w and "bit" not in w]
+        check(r["ok"] and not bad, f"guitar: {k} {work} builds ({r.get('error', '')}{bad})")
+        if work == "body back" and r["ok"]:
+            check(any("control cavity centre" in n for n in r["notes"]), f"guitar: {k} control cavity placed for the shape")
+lp = _gt.body_outline(_gt.Spec(Pb), "single")
+L, W = max(u for u, v in lp) - min(u for u, v in lp), max(v for u, v in lp) - min(v for u, v in lp)
+check(abs(L - 438) < 8 and abs(W - 330) < 8, f"guitar: single-cut body about 17-1/4 x 13in ({L:.0f} x {W:.0f})")
+for k in ("single", "offset_s"):
+    for work, d, kind in (("body back carve rough", 12.7, "flat"), ("body top carve rough", 12.7, "flat")):
+        r = api.run_job(gjob(work, tool=d, kind=kind, bodyShape=_GS.SHAPES[k]["label"]))
+        check(r["ok"] and not r["warnings"], f"guitar: {k} {work} builds with no warnings ({r.get('error', '')}{r.get('warnings', '')})")
 
 r = api.run_job(gjob("body outline", topCarved=True, backCarved=True))
 check(r["ok"] and r["cut_bounds"]["max"][2] < -5, f"guitar: the outline after carving starts in the carve's trench ({r.get('cut_bounds', {}).get('max')})")

@@ -68,6 +68,21 @@ for work in ("body top", "body back", "body outline", "body back carve rough", "
             raise SystemExit(f"guitar {work} {post}: {r['error']}")
         open(os.path.join(out, f"guitar-{work.replace(' ', '_')}-{post}.nc"), "w", encoding="utf-8").write(r["gcode"])
         n += 1
+# every built-in body shape: the routes, the back with its placed cavity, the outline and a rough top carve
+from cheeseshop.ops import _guitarshapes as GS
+for key in GS.ORDER[1:]:
+    for work in ("body top", "body back", "body outline", "body top carve rough"):
+        d, kind = GUITAR.get(work, (6.35, "flat"))
+        tool = {"name": "t1", "diameter": d, "rpm": 18000, "type": kind, "feed": 1500, "plunge": 400}
+        params = {"work": work, "bodyShape": GS.SHAPES[key]["label"]}
+        for post in ("grbl", "fluidnc", "linuxcnc"):
+            job = {"name": work, "units": "mm", "safe_z": 5, "clearance": 1, "rapid_rate": 3000, "post": post,
+                   "tools": {"1": tool}, "steps": [{"op": "guitar.electric", "tool": 1, "params": params}]}
+            r = api.run_job(job, post)
+            if not r["ok"]:
+                raise SystemExit(f"guitar {key} {work} {post}: {r['error']}")
+            open(os.path.join(out, f"guitar-{key}-{work.replace(' ', '_')}-{post}.nc"), "w", encoding="utf-8").write(r["gcode"])
+            n += 1
 # lettering on curves, as an engraving, a cutout and an inlay
 LETTERS = [("lettering-circle-engrave", "text.lettering", {"font": "hershey_script_1", "layout": "circle", "radius": 40}, 1, "ball")]
 if HB:
