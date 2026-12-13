@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 NUMERIC = {"length", "feed", "rpm", "number", "percent", "angle", "time"}
-TYPES = NUMERIC | {"int", "bool", "choice", "points", "text", "longtext", "file", "image"}
+TYPES = NUMERIC | {"int", "bool", "choice", "points", "text", "longtext", "file", "image", "font"}
 FILES = {"file", "image"}  # loaded in the page; stored in the job as objects
 
 
@@ -40,6 +40,21 @@ def _file(label, t, v):
     return dict(v)
 
 
+FONT_SRC = ("google", "single", "own")
+
+
+def _font(label, v):
+    """A font picked in the page's font picker: {src: 'google' | 'single' | 'own', ...}."""
+    if isinstance(v, str):   # typed in a job file by hand: a single-line font id
+        v = {"src": "single", "id": v}
+    if not isinstance(v, dict) or v.get("src") not in FONT_SRC:
+        raise ParamError(f"{label}: pick a font with the button")
+    need = {"google": ("n", "f"), "single": ("id",), "own": ("key",)}[v["src"]]
+    if any(not v.get(k) for k in need):
+        raise ParamError(f"{label}: the stored font is incomplete - pick it again")
+    return dict(v)
+
+
 def _coerce(name, spec, v):
     t = spec["type"]
     label = spec.get("label", name)
@@ -60,6 +75,8 @@ def _coerce(name, spec, v):
             v = str(v)
         elif t in FILES:
             v = _file(label, t, v)
+        elif t == "font":
+            v = _font(label, v)
     except ParamError:
         raise
     except (TypeError, ValueError):

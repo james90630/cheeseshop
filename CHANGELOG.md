@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.8.0 (unreleased)
+
+- **Lettering** (Engraving): type text and carve it in a font from a library of about 2,000
+  open-licensed families (every family of github.com/google/fonts), 18 single-line engraving fonts
+  (Hershey and EMS) or a font file of your own. Several lines, capital height, letter spacing, line
+  spacing, alignment; outline fonts are shaped with HarfBuzz, so kerning, ligatures and joined
+  script letters come out as the type designer drew them, with switches for swashes, stylistic
+  alternates, stylistic sets and any other OpenType feature. Joined letters are merged into one
+  clean outline. Cut: V-carve (outline fonts), or engrave on the line at a set depth (single-line
+  fonts, or any font with a flat or ball bit).
+- **Text along curves and shapes**: straight, circle, ellipse, rounded rectangle, polygon, wave, or
+  your own line from an SVG or DXF. Text sits centred at an angle (or a % along your line), reads
+  clockwise or anticlockwise, lifts off the line by an offset, and its letters either bend to the
+  curve or stay rigid and turn.
+- **Font picker**: search by name or style, quick filters (Calligraphy, Script, Handwriting,
+  Blackletter, Brush, Serif, Sans, Display, Mono), style tags, writing system, live previews in each
+  font with your own text. Tabs for the single-line fonts (drawn from their strokes) and your own
+  fonts (TTF, OTF and WOFF, kept in this browser). A font's file is fetched the first time a job
+  uses it and kept in this browser, so it keeps working offline.
+- **Shape cutout** and **V-carve inlay** have a Source field: a drawing (as before) or lettering,
+  with the same fonts and layouts. Single-line fonts are refused there, with the reason.
+- A failed engine call (a font still loading) is no longer cached, so the next run tries again.
+- Tests: lettering in a built-in single-line font, an outline font (Pinyon Script) V-carved and on
+  every layout, cut out and inlaid, and the refusals. Lettering G-code (engraved on a circle,
+  V-carved on a wave, cut out, inlay plug) is in the scanner's clean check on GRBL, FluidNC and
+  LinuxCNC; every other op's G-code is unchanged. The outline-font tests need harfbuzzjs from npm
+  (`npm install --prefix out harfbuzzjs@1.6.4`); without it they are skipped with a note.
+
 ## 0.7.0 (2026-12-12)
 
 - **Electric guitar: your own body shape.** **Body outline (SVG / DXF)** replaces the built-in body

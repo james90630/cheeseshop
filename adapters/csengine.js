@@ -20,7 +20,7 @@ var CSEngine = (function(){
     } catch (e) {
       out = JSON.stringify({ok: false, files: [], errors: [String(e && e.message || e)], warnings: [], notes: ''});
     }
-    cache[key] = out; order.push(key);
+    if (!/^\{"ok":false/.test(out)){ cache[key] = out; order.push(key); }   // failures are tried again
     if (order.length > MAX_CACHE) delete cache[order.shift()];
     return out;
   }

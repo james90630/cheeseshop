@@ -14,13 +14,14 @@ from ..core.ir import Toolpath
 from ..core.schema import ParamError
 from . import _engine as E
 from ._contour import cut_loop
+from . import _lettering as LT
 
 PARTS = ["pocket", "plug", "pocket clearing", "plug clearing"]
 V_PARTS = ["pocket", "plug"]
 CLEARING = ["pocket clearing", "plug clearing"]
 
 META = {"id": "vcarve.inlay", "name": "V-carve inlay", "category": "Engraving",
-        "description": "Matching pocket and plug from one SVG or DXF drawing, cut with the same V-bit. "
+        "description": "Matching pocket and plug from one SVG or DXF drawing or from lettering, cut with the same V-bit. "
                        "Add a step for each part: the pocket in the base board, the mirrored plug in the "
                        "inlay wood (glued in face down, then sawn off and planed flush). Optional flat-bit "
                        "steps clear the wide floors first."}
@@ -59,6 +60,18 @@ PARAMS = {
     "plunge": {"type": "feed", "label": "Plunge feed", "default": 500, "min": 1},
 }
 
+# the shapes can also be lettering (Lettering fields, shown when Shapes is lettering)
+_FILE_ONLY = ("file", "fitWidth")
+_p, PARAMS = PARAMS, {"source": {"type": "choice", "label": "Shapes", "default": "file", "options": ["file", "lettering"],
+                                 "help": "file = the SVG / DXF below; lettering = text in a font you pick"}}
+for _k, _v in _p.items():
+    if _k in _FILE_ONLY:
+        _v["when"] = {"source": ["file"], **_v.get("when", {})}
+    PARAMS[_k] = _v
+    if _k == "file":
+        PARAMS.update(LT.fields({"source": ["lettering"]}))
+
+
 WHEN = {"border": {"part": ["plug", "plug clearing"]}, "vClear": {"part": V_PARTS},
         "clearStepover": {"part": V_PARTS, "vClear": [True]}, "flatStepover": {"part": CLEARING},
         "res": {"part": V_PARTS}, "ramp_angle": {"part": CLEARING}}
@@ -84,6 +97,8 @@ def generate(p, ctx):
     keys = ("file", "cx", "cy", "fitWidth", "rotate", "mirror", "part", "tipDia", "pocketDepth", "glueGap", "sawGap",
             "border", "passDepth", "vClear", "clearStepover", "flatStepover", "res", "feed", "plunge")
     q = {k: p[k] for k in keys}
+    if p["source"] == "lettering":
+        q.update(LT.engine_params(p, res=p["res"]), file="", fitWidth=0)
     q.update(angle=_angle(p, ctx), safeZ=ctx.safe_z, toolDia=ctx.tool.diameter)
     r = E.call("inlay", q)
     if part in V_PARTS:

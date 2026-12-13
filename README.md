@@ -44,12 +44,22 @@ them between machines as `.json`.
 | Facing / pockets / profiles | Facing, Rectangular pocket, Circular pocket / bore, Rectangle profile, Shape cutout (SVG / DXF) |
 | Holes | Drill holes, Drill grid, Bolt circle, Grill / vent holes, Counterbore |
 | Slots | Straight slot, Arc / circle groove |
-| Engraving | Dial / bezel ticks, Ruler scale, V-carve (SVG / DXF / built-in ornaments), V-carve inlay (pocket + plug), Scroll frame |
+| Engraving | Lettering (font library, text along curves), Dial / bezel ticks, Ruler scale, V-carve (SVG / DXF / built-in ornaments), V-carve inlay (pocket + plug), Scroll frame |
 | Surfacing | Dome / dish, Image relief (picture → 3D carving) |
 | Projects | Box panels (rabbet or butt), V-bit mitre box, Phone stand, Landscape speaker stand, Speaker enclosure, Rudder angle sensor (AS5600), Electric guitar (body, neck, fretboard) |
 | Testing | Test pattern |
 
 Every op also has an **Origin** (put the cut's centre, a corner or an edge middle at Place X/Y).
+
+### Lettering
+
+**Lettering** carves text in a font from the picker: about 2,000 open-licensed families from
+Google Fonts (search, filter by Calligraphy, Script, Blackletter, writing system and more, with
+previews in your own words), 18 single-line engraving fonts, or a TTF, OTF or WOFF of your own.
+Text can follow a straight line, circle, ellipse, rounded rectangle, polygon, wave or a line from
+your own SVG or DXF. Outline fonts V-carve; single-line fonts engrave on the line. Shape cutout and
+V-carve inlay can take lettering as their shape too. Fonts are fetched the first time they are used
+and kept in the browser; sources and licences are in [fonts/README.md](fonts/README.md).
 
 ### Electric guitar
 
@@ -122,15 +132,16 @@ python build.py              # -> out/cheeseshop.html
 python build.py --test       # + end-to-end op tests (Node.js runs the bundled JS engines)
 python build.py --release    # + copies the build to ./cheeseshop.html
 python tests/ui_flow.py out/cheeseshop.html   # browser check (pip install playwright; uses Edge)
+python tests/ui_lettering.py out/cheeseshop.html   # lettering and the font picker in the browser
 ```
 
 | Folder | Holds |
 | --- | --- |
 | `base/cheeseshop.base.html` | The original page. Never edited; every build starts from it. |
 | `src/cheeseshop/` | Python modules that replace or add to the page's `cheeseshop` package (ops, core, post, sim). |
-| `adapters/` | JavaScript glue for the bundled generators (`scrollframe.js` is the scroll-frame generator, `horncarve.js` the stand's 3D horn carving, `csengine.js` the engine registry, `gscan.js` the G-code scanner). |
+| `adapters/` | JavaScript glue for the bundled generators (`scrollframe.js` is the scroll-frame generator, `horncarve.js` the stand's 3D horn carving, `csengine.js` the engine registry, `gscan.js` the G-code scanner, `fontlib.js` + `lettering.js` fonts and lettering). |
 | `vendor/` | The generator engines the page bundles (box panels, V-bit box, phone stand, image carve, V-Carve Studio). Refresh with `python tools/sync_vendor.py [projects folder]`. |
-| `tools/` | Build steps: `mk_boxes.py`, `mk_groups.py` (engines), `mk_html.py` + `round4-7.py` (page patches, in order; round 7 is the scanner), `mk_scanner.py` (the scanner-only page), `extract.py` (page → folder for tests); `gcode_model.py` + `gcode_model.html` (G-code → 3D model and its viewer; not part of the build). |
+| `tools/` | Build steps: `mk_boxes.py`, `mk_groups.py` (engines), `mk_html.py` + `round4-9.py` (page patches, in order; round 7 is the scanner, round 9 the font picker), `mk_fontlist.py` (the font catalogue), `mk_fontlib.py` (built-in single-line fonts), `mk_scanner.py` (the scanner-only page), `extract.py` (page → folder for tests); `gcode_model.py` + `gcode_model.html` (G-code → 3D model and its viewer; not part of the build). |
 | `tests/` | `t_scan.js` + `mk_samples.py` (scanner checks; every op's G-code must scan clean), `ui_scan.py` (scanner in the browser), `t_ops.py` (op checks), `ui_flow.py` (browser flow), `diagnose.py` (air cuts / wasted moves), `vc_dupes.js`, `frame_view.js`, `probe.js`, and helpers. |
 | `out/` | Build output (ignored by git). |
 
@@ -153,4 +164,6 @@ drawn as one path per depth band.
 ## License
 
 MIT (see [LICENSE](LICENSE)). `vendor/vcarve-studio/js/clipper.js` is Angus Johnson's Clipper,
-under the Boost Software License (see [vendor/README.md](vendor/README.md)).
+under the Boost Software License (see [vendor/README.md](vendor/README.md)). The font catalogue, the built-in
+single-line fonts and the fonts fetched for lettering keep their own licences (OFL, Apache, UFL,
+the Hershey fonts' terms): see [fonts/README.md](fonts/README.md).

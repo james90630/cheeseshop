@@ -4,9 +4,23 @@
   // engine unchanged: closed shapes carve along the medial axis, open lines are engraved.
   var G = VC.geom, P = VC.patterns, E = VC.engine, IM = VC.importers;
   var COUNT = {acanthus: 'lobes', rosette: 'petals'};
+  var IDENT = [1, 0, 0, 1, 0, 0];
+  // the shapes to cut: the step's lettering (made in place: no fitting or moving after) or its
+  // SVG / DXF file. Shared by the V-carve, Shape cutout and V-carve inlay engines.
+  function sourceShapes(I, missing){
+    if (I.source === 'lettering'){
+      var L = CSEngine.lettering(I);
+      return {paths: L.shapes.paths, groove: L.shapes.groove, name: 'lettering in ' + L.shapes.font, placed: true, single: L.shapes.single,
+              warnings: L.warnings, notes: L.notes};
+    }
+    if (!I.file || !I.file.text) throw new Error(missing);
+    // an SVG is read into shapes on the page when it's loaded (a worker has no DOMParser)
+    var r = I.file.shapes || IM.load(I.file.name || 'shape.svg', I.file.text);
+    return {paths: r.paths, groove: r.groove, name: I.file.name || 'the file', placed: false, warnings: []};
+  }
   CSEngine.add('vcarve', function(I){
-    var paths, groove = false, name;
-    var pat = P.byId(I.source);
+    var paths, groove = false, name, placed = false, extra = [], lnote = '';
+    var pat = I.source === 'lettering' ? null : P.byId(I.source);
     if (pat){
       var prm = P.defaults(pat.id);
       ['size', 'weight', 'curl'].forEach(function(k){ if (prm[k] !== undefined && I[k] > 0) prm[k] = I[k]; });
@@ -14,11 +28,9 @@
       paths = pat.build(prm).map(function(r){ return {pts: r, closed: true}; });
       name = pat.name;
     } else {
-      if (!I.file || !I.file.text) throw new Error('load an SVG or DXF file, or pick a pattern');
-      // an SVG is read into shapes on the page when it's loaded (a worker has no DOMParser)
-      var r = I.file.shapes || IM.load(I.file.name || 'shape.svg', I.file.text);
-      if (!r.paths.length) throw new Error('no usable shapes in ' + (I.file.name || 'the file'));
-      paths = r.paths; groove = r.groove; name = I.file.name;
+      var r = sourceShapes(I, 'load an SVG or DXF file, or pick a pattern');
+      if (!r.paths.length) throw new Error('no usable shapes in ' + r.name);
+      paths = r.paths; groove = r.groove; name = r.name; placed = r.placed; extra = r.warnings; lnote = r.notes || '';
     }
     // centre on the bounding box, scale to the fit width, mirror, rotate, move to (cx, cy)
     var b = G.bbox(paths), w = b.x1 - b.x0, h = b.y1 - b.y0;
@@ -26,7 +38,7 @@
     var T = G.mat(-(b.x0 + b.x1)/2, -(b.y0 + b.y1)/2, 1, 1, 0);
     T = G.matMul(G.mat(0, 0, I.mirror ? -k : k, k, 0), T);
     T = G.matMul(G.mat(I.cx, I.cy, 1, 1, I.rotate || 0), T);
-    var world = G.applyPaths(T, paths);
+    var world = G.applyPaths(placed ? IDENT : T, paths);
     var mode = I.mode === 'auto' ? (groove ? 'engrave' : 'vcarve') : I.mode;
     var sets = [], grooves = [];
     if (mode === 'engrave') world.forEach(function(p){ grooves.push({pts: p.pts, closed: p.closed, depth: I.grooveDepth}); });
@@ -41,11 +53,11 @@
     var res = E.compute({region: E.prepareRegion(sets), grooves: grooves}, es);
     if (!res.ops.length) throw new Error('nothing to carve - the shapes may be too small for this resolution');
     var wb = G.bbox(world), st = res.stats, tg = E.toolGeom(es);
-    var warnings = [];
+    var warnings = extra.slice();
     if (I.toolDia > 0 && I.toolDia + 1e-6 < 2*tg.rmax)
       warnings.push('at full depth the V-bit cuts ' + (2*tg.rmax).toFixed(2) + ' mm wide, more than the ' + I.toolDia + ' mm tool in the step');
     return {files: [{name: 'vcarve.nc', text: E.gcode(res.ops, es)}], warnings: warnings,
-            notes: name + ': ' + (wb.x1 - wb.x0).toFixed(1) + ' x ' + (wb.y1 - wb.y0).toFixed(1) + ' mm, ' + mode +
+            notes: (lnote ? lnote + ', ' : name + ': ' + (wb.x1 - wb.x0).toFixed(1) + ' x ' + (wb.y1 - wb.y0).toFixed(1) + ' mm, ') + mode +
                    ', deepest ' + st.deepest.toFixed(2) + ' mm, ' + st.ops + ' paths'};
   });
   // frames and borders have their own op (scroll frame), sized to the carving

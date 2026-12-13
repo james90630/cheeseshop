@@ -10,10 +10,12 @@ from ..core.schema import ParamError
 from . import _common as c
 from . import _engine as E
 from . import _through
+from . import _lettering as LT
 from ._contour import Loop, cut_loop
 
 META = {"id": "profile.shape", "name": "Shape cutout (SVG / DXF)", "category": "Profiles",
-        "description": "Cuts every closed shape in an SVG or DXF file out of the sheet. Auto: outer "
+        "description": "Cuts every closed shape in an SVG or DXF file, or lettering in an outline font, out "
+                       "of the sheet. Auto: outer "
                        "outlines are cut on the outside and the holes in them on the inside, holes "
                        "first. Ramped entry on every pass, holding tabs on the last passes. Open "
                        "lines are skipped."}
@@ -48,6 +50,18 @@ PARAMS = {
 }
 
 
+# the shapes can also be lettering (Lettering fields, shown when Shapes is lettering)
+_FILE_ONLY = ("file", "fitWidth", "fitHeight")
+_p, PARAMS = PARAMS, {"source": {"type": "choice", "label": "Shapes", "default": "file", "options": ["file", "lettering"],
+                                 "help": "file = the SVG / DXF below; lettering = text in a font you pick"}}
+for _k, _v in _p.items():
+    if _k in _FILE_ONLY:
+        _v["when"] = {"source": ["file"], **_v.get("when", {})}
+    PARAMS[_k] = _v
+    if _k == "file":
+        PARAMS.update(LT.fields({"source": ["lettering"]}))
+
+
 def _orient(pts, ccw):
     a = sum(p[0] * q[1] - q[0] * p[1] for p, q in zip(pts, pts[1:] + pts[:1]))
     return pts if (a > 0) == ccw else pts[::-1]
@@ -64,6 +78,8 @@ def _start_near(pts, x, y):
 def generate(p, ctx):
     _through.note(p, ctx)
     q = {k: p[k] for k in ("file", "cx", "cy", "fitWidth", "fitHeight", "rotate", "mirror", "side")}
+    if p["source"] == "lettering":
+        q.update(LT.engine_params(p), file="", fitWidth=0, fitHeight=0)
     q["toolDia"] = ctx.tool.diameter
     r = E.call("profilecut", q)
     for w in r.get("warnings", []):

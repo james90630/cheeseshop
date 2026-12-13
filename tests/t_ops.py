@@ -947,5 +947,57 @@ check(r["ok"] and r["cut_bounds"]["max"][2] < -5, f"guitar: the outline after ca
 r = api.run_job(gjob("body outline"))
 check(r["ok"] and any("carve" in n for n in r["notes"]), "guitar: the plain outline mentions the carve works")
 
+# ---- Lettering (fonts, layouts) ----
+# single-line fonts are built into the page; outline fonts need HarfBuzz (CHEESESHOP_HB, harfbuzzjs
+# from npm) and the test font tests/fonts/PinyonScript-Regular.ttf (CHEESESHOP_FONTS)
+import os   # noqa: E402
+HAS_HB = bool(os.environ.get("CHEESESHOP_HB"))
+PINYON = {"src": "google", "n": "Pinyon Script", "l": "o", "f": "PinyonScript-|400"}
+def letter(params, tool=6.35, kind="vbit", angle=60, op="text.lettering"):
+    j = job(op, dict({"cx": 100, "cy": 60}, **params), tool)
+    j["tools"]["1"].update(type=kind, angle=angle) if kind == "vbit" else j["tools"]["1"].update(type=kind)
+    return api.run_job(j)
+r = letter({"text": "Ahoy", "font": {"src": "single", "id": "hershey_script_1"}, "height": 12})
+cb = r.get("cut_bounds")
+check(r["ok"] and abs(cb["min"][2] + 0.5) < 1e-6, f"lettering: Hershey Script 1 engraves on the line at the groove depth ({cb and cb['min']}, {r.get('error', '')})")
+if r["ok"]:
+    h = cb["max"][1] - cb["min"][1]
+    check(10 < h < 20 and abs((cb["min"][0] + cb["max"][0]) / 2 - 100) < 1, f"lettering: 12 mm capitals, centred on 100,60 (height {h:.1f})")
+r = letter({"text": "Ahoy", "font": "hershey_sans_1", "layout": "circle", "radius": 40}, kind="ball", tool=1)
+cb = r.get("cut_bounds")
+check(r["ok"] and cb["min"][1] > 60 - 1 and math.hypot(cb["max"][0] - 100, cb["max"][1] - 60) < 40 + 25,
+      f"lettering: a single-line font on a circle stays on its top half ({cb and (cb['min'][:2], cb['max'][:2])}, {r.get('error', '')})")
+r = letter({"text": "Ahoy", "font": {"src": "single", "id": "hershey_script_1"}, "mode": "vcarve"})
+check(not r["ok"] and "single-line font" in r["error"], f"lettering: V-carving a single-line font is refused: {r.get('error')}")
+r = letter({"text": "Ahoy", "font": {"src": "single", "id": "ems_felix"}})
+check(not r["ok"] and "not loaded" in r["error"], f"lettering: a font that isn't here says so: {r.get('error')}")
+r = letter({"text": "   "})
+check(not r["ok"] and "type the text" in r["error"], f"lettering: no text: {r.get('error')}")
+if HAS_HB:
+    r = letter({"text": "Ahoy", "font": PINYON, "height": 15})
+    cb = r.get("cut_bounds")
+    check(r["ok"] and -4 <= cb["min"][2] < -0.3, f"lettering: Pinyon Script V-carves ({cb and cb['min']}, {r.get('error', '')})")
+    for lay in ({"layout": "ellipse"}, {"layout": "rectangle", "letters": "rigid"}, {"layout": "polygon"}, {"layout": "wave"},
+                {"layout": "circle", "direction": "anticlockwise", "at": 270}):
+        r = letter(dict({"text": "Cheese Shop", "font": PINYON, "height": 10}, **lay))
+        check(r["ok"], f"lettering: Pinyon along {lay} ({r.get('error', '')})")
+    r = letter({"text": "Ahoy", "font": PINYON, "layout": "own line", "guide": {"name": "g.svg", "text": "<svg/>", "shapes": {
+        "paths": [{"pts": [[0, 0], [40, 20], [80, 0], [120, 20]], "closed": False}], "groove": True}}})
+    check(r["ok"], f"lettering: along your own line ({r.get('error', '')})")
+    r = letter({"text": "Ahoy", "font": PINYON, "layout": "own line"})
+    check(not r["ok"] and "Guide line" in r["error"], f"lettering: own line without a file: {r.get('error')}")
+    r = letter({"text": "Ahoy"})
+    check(not r["ok"] and "font not loaded" in r["error"] and "GreatVibes" in r["error"], f"lettering: the default font fetched by the page: {r.get('error')}")
+    r = letter({"source": "lettering", "text": "Ahoy", "font": PINYON, "height": 30, "depth": 3, "tabs": 0}, kind="flat", tool=1.5, op="profile.shape")
+    check(r["ok"], f"shape cutout: cuts out lettering ({r.get('error', '')})")
+    r = letter({"source": "lettering", "text": "Ahoy", "font": "hershey_script_1", "depth": 3}, kind="flat", tool=1.5, op="profile.shape")
+    check(not r["ok"] and "single-line font" in r["error"], f"shape cutout: a single-line font is refused: {r.get('error')}")
+    for part in ("pocket", "plug"):
+        j = job("vcarve.inlay", {"source": "lettering", "text": "Ahoy", "font": PINYON, "height": 25, "part": part, "cx": 100, "cy": 60}, 20)
+        r = api.run_job(j)
+        check(r["ok"], f"V-carve inlay: lettering {part} ({r.get('error', '')})")
+else:
+    print("note  outline-font lettering not tested: no HarfBuzz (npm install --prefix out harfbuzzjs@1.6.4)")
+
 print("\n" + (f"{fails} FAILED" if fails else "all passed"))
 sys.exit(1 if fails else 0)
