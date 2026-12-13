@@ -1,6 +1,28 @@
 # Changelog
 
-## 0.8.0 (unreleased)
+## 0.9.0 (unreleased)
+
+- **Body shapes for the electric guitar**: a Body shape list with eight common solid body outlines
+  at full size besides the original one: single-cut carved top (LP style, about 17-1/4 x 13in),
+  double-cut with pointed horns (SG style), offset double-cut (S style), single-cut slab (T style),
+  offset waist (JM style), modern double-cut with rounded horns, angular offset (EX style) and V.
+  They are drawn from published overall sizes, not traced from any maker's drawing, and the names
+  only say which family each one belongs to. Own drawing (SVG or DXF) is still there as the last
+  choice, with the same neck direction, length, shift and mirror fields as before. Every body work
+  (routes, back, outline, top and back carves, face relief) follows the shape picked.
+- **Cavity and contours** (body back, carves, outline): placed for the shape (default) puts the
+  control cavity where it fits that body with wood round it, clear of the pickup routes and the
+  bridge, and sets the arm bevel and belly cut where they suit it (none on the carved-top and slab
+  shapes). If the cavity won't fit, it is made smaller and you are told (a warning when you typed the size).
+  Set by hand gives back the cavity and contour fields as before.
+- Jobs saved with your own body drawing in 0.7 or 0.8 open on the original shape: pick Own drawing
+  (SVG / DXF) and the file is used again. A cavity you moved by hand needs Set by hand.
+- Tests: each shape builds its routes, back and outline at guitar size, the single-cut is about
+  438 x 330 mm, rough carves on two shapes have no warnings, and the drawn-outline tests use Own
+  drawing. Routes, back, outline and rough top carve of every new shape are in the scanner's clean
+  check on GRBL, FluidNC and LinuxCNC.
+
+## 0.8.0 (2026-12-13)
 
 - **Lettering** (Engraving): type text and carve it in a font from a library of about 2,000
   open-licensed families (every family of github.com/google/fonts), 18 single-line engraving fonts
