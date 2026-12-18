@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.0 (unreleased)
+## 0.9.0 (2026-12-17)
 
 - **Body shapes for the electric guitar**: a Body shape list with eight common solid body outlines
   at full size besides the original one: single-cut carved top (LP style, about 17-1/4 x 13in),
