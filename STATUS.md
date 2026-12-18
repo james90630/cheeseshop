@@ -2,9 +2,9 @@
 
 _Last updated 2026-12-17. Read this first in any session (laptop, phone or cloud), and update it when the state changes._
 
-**State:** release 0.5.0 (2026-12-11) adds the rudder angle sensor (AS5600) housing op and the G-code to 3D model tool. [CHANGELOG.md](CHANGELOG.md) has the details.
+**State:** 0.8.0 (2026-12-13) is the latest release. It added the lettering engraving op, and 0.6/0.7 added the electric guitar, shape cutout and V-carve inlay ops. 0.9.0 is unreleased: guitar body shapes, merged as PR #6. Phone and cloud sessions work through PRs on GitHub, so `git pull` before starting on the laptop. [CHANGELOG.md](CHANGELOG.md) has the details.
 
-**Next:** nothing is queued. New work for this repo defaults to here.
+**Next:** release 0.9.0. Then bring cheese-for-all's `PROMPT.md` (at 0.6.0) up to date with 0.7–0.9.
 
 **Blocked on:** nothing.
 
