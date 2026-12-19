@@ -49,7 +49,8 @@ for _k, _w in WHEN.items():
 def vbit_angle(p, ctx):
     a = p["angle"] or ctx.tool.angle
     if not a:
-        raise ParamError(f"set the V-bit angle here, or make T{ctx.tool.number} a V-bit with its angle (Tools)")
+        raise ParamError(f"set the V-bit angle here, or make T{ctx.tool.number} a V-bit with its angle (Tools)",
+                         fix={"bit": "v60"})
     return a
 
 

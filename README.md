@@ -30,12 +30,17 @@ code: [`qr/gscan-qr-card.png`](qr/gscan-qr-card.png), [`qr/cheeseshop-qr-card.pn
    to another tool). Each new step gets a bit that suits it (a V-bit for lettering, a ball nose for a
    dome…), added if the job has none; every step also has its own Change bit list.
    Nothing asks "are you sure": deletes and resets just happen, with **Undo** for 10 s.
+   The Stock step's **Material** sets every bit's feeds and rpm from the chip load (under the
+   Machine's fastest feed).
 3. **Operations**: pick a step from the list (grouped: Cut out, Pockets & holes, Carve & engrave,
    Surface, Projects, Test; type in the box to find one), set its fields, reorder, skip, duplicate
    or delete (✕ deletes at once). A closed step is one line: name, tool, depth and ✓ or ! from the
    last run. The G-code updates as you type.
-4. The gear holds the machine settings: post-processor, units, climb/conventional, safe Z,
-   clearance, rapid rate.
+4. New steps start in the middle of the stock. Each step shows the fields that shape the cut;
+   feeds, stepdown, ramps, tabs detail and Origin are under **More settings**. The help for the
+   field you're in shows under it.
+5. The gear holds the machine settings: post-processor, units, climb/conventional, safe Z,
+   clearance, rapid rate, fastest feed and spindle range.
 
 The **Preview** shows Top, Side and **Sim** (the toolpaths replayed on a block with each tool's
 shape; red marks a rapid through uncut wood). Jobs autosave in the browser; Export/Import moves
@@ -45,6 +50,11 @@ stock, tools, steps, time, status); click any part to go there.
 Saved files are named for what they hold, with the date and time: the job name if you gave one,
 otherwise the first step and how many more, e.g. `oval-profile+2_2026-12-19_1432.nc`. The same
 name is used for the G-code and the exported job (`.json`).
+
+A step that can't be cut is left out (red ✕) and the rest still make G-code; its message names
+the step (click to open it) and offers a fix when there is one (a smaller bit, the stock
+thickness, a value that fits). Clicking a cut in the preview opens its step. Switching mm / in
+converts every number.
 
 **Before cutting wood:** read the warnings, look at Sim, and air-cut a new job first.
 

@@ -56,7 +56,8 @@ def generate(p, ctx):
     a = p["angle"] or ctx.tool.angle
     if not a:
         if not engraving:
-            raise ParamError(f"set the V-bit angle here, or make T{ctx.tool.number} a V-bit with its angle (Tools)")
+            raise ParamError(f"set the V-bit angle here, or make T{ctx.tool.number} a V-bit with its angle (Tools)",
+                         fix={"bit": "v60"})
         a = 90   # engraving on the line: the angle only sizes the width warning
     q = L.engine_params(p, res=p["res"])
     q.update({k: p[k] for k in VKEYS})

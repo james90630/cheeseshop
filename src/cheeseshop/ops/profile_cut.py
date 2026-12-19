@@ -83,7 +83,8 @@ def outline(p):
         w, h = p["size_x"], p["size_y"]
         rc = 0.0 if s == "rectangle" else min(w, h) / 2 if s == "slot" else min(p["corner_r"], w / 2, h / 2)
         if s == "rounded rectangle" and p["corner_r"] > min(w, h) / 2 + 1e-9:
-            raise ParamError(f"corner radius {p['corner_r']:g} is more than half the {min(w, h):g} side")
+            raise ParamError(f"corner radius {p['corner_r']:g} is more than half the {min(w, h):g} side",
+                             fix={"set": {"corner_r": min(w, h) / 2}})
         x0, y0, x1, y1 = -w / 2, -h / 2, w / 2, h / 2
         if rc < 1e-9:
             return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]

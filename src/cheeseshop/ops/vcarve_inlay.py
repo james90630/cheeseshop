@@ -85,7 +85,8 @@ def _angle(p, ctx):
     if not a:
         if p["part"] in CLEARING:
             raise ParamError("set the V-bit angle here: the angle of the V-bit that cuts the walls in the other step")
-        raise ParamError(f"set the V-bit angle here, or make T{ctx.tool.number} a V-bit with its angle (Tools)")
+        raise ParamError(f"set the V-bit angle here, or make T{ctx.tool.number} a V-bit with its angle (Tools)",
+                         fix={"bit": "v60"})
     return a
 
 

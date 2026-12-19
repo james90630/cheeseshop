@@ -1,11 +1,11 @@
-"""Cut right through the stock: the depth comes from Setup's stock thickness (filled in by the job)."""
+"""Cut right through the stock: the depth comes from the Stock step's thickness (filled in by the job)."""
 
 ON = {"when": {"through": [True]}}
 OFF = {"when": {"through": [False]}}
 
 FIELDS = {
     "through": {"type": "bool", "label": "Through stock", "default": False,
-                "help": "depth = Setup's stock thickness + breakthrough"},
+                "help": "depth = the stock thickness (Stock step) + breakthrough"},
     "breakthrough": {"type": "length", "label": "Breakthrough", "default": 0.5, "min": 0, **ON,
                      "help": "how far past the stock bottom (into the spoilboard)"},
 }

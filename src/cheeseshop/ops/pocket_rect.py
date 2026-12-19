@@ -36,10 +36,11 @@ def generate(p, ctx):
     wx0, wy0 = p["x"] + r, p["y"] + r
     wx1, wy1 = p["x"] + p["width"] - r, p["y"] + p["length"] - r
     if wx0 > wx1 + 1e-9 or wy0 > wy1 + 1e-9:
-        raise ParamError(f"pocket is smaller than the {ctx.tool.diameter:g} tool")
+        raise ParamError(f"pocket is smaller than the {ctx.tool.diameter:g} tool",
+                         fix={"bit_under": min(p["width"], p["length"])})
     cx0, cy0, cx1, cy1 = wx0 + fa, wy0 + fa, wx1 - fa, wy1 - fa
     if cx0 > cx1 + 1e-9 or cy0 > cy1 + 1e-9:
-        raise ParamError("finish allowance is too big for this pocket")
+        raise ParamError("finish allowance is too big for this pocket", fix={"set": {"finish": 0}})
 
     loops, k = [], 0
     while True:

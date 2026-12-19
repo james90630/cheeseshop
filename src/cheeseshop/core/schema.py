@@ -7,7 +7,26 @@ FILES = {"file", "image"}  # loaded in the page; stored in the job as objects
 
 
 class ParamError(ValueError):
-    pass
+    """A setting that can't be cut. `fix`, when given, is a change the page can offer as a button:
+    {"set": {param: value}} | {"bit_under": mm} (a smaller bit) | {"bit": preset} | {"goto": "stock"}."""
+    def __init__(self, msg, fix=None):
+        super().__init__(msg)
+        self.fix = fix
+
+
+INCH = 25.4
+SCALED = {"length", "feed"}   # in an inch job these defaults and limits are divided by 25.4
+
+
+def in_units(spec, units):
+    """The op's spec with its millimetre default/min/max turned into the job's units."""
+    if units != "in" or spec.get("type") not in SCALED or spec.get("mm_only"):
+        return spec
+    out = dict(spec)
+    for k in ("default", "min", "max"):
+        if isinstance(out.get(k), (int, float)) and not isinstance(out.get(k), bool):
+            out[k] = round(out[k] / INCH, 4)
+    return out
 
 
 def parse_points(v):
@@ -83,17 +102,20 @@ def _coerce(name, spec, v):
         raise ParamError(f"{label}: '{v}' is not a valid {t}")
     if t in NUMERIC or t == "int":
         lo, hi = spec.get("min"), spec.get("max")
+        d = spec.get("default")   # the fix: back to the default when it is in range, else the limit
+        ok_d = isinstance(d, (int, float)) and (lo is None or d >= lo) and (hi is None or d <= hi)
         if lo is not None and v < lo:
-            raise ParamError(f"{label} must be at least {lo}")
+            raise ParamError(f"{label} must be at least {lo:g}", fix={"set": {name: d if ok_d else lo}})
         if hi is not None and v > hi:
-            raise ParamError(f"{label} must be at most {hi}")
+            raise ParamError(f"{label} must be at most {hi:g}", fix={"set": {name: hi}})
     return v
 
 
-def validate(schema: dict, raw: dict | None) -> dict:
+def validate(schema: dict, raw: dict | None, units: str = "mm") -> dict:
     raw = raw or {}
     out = {}
     for name, spec in schema.items():
+        spec = in_units(spec, units)
         if spec["type"] not in TYPES:
             raise ParamError(f"schema error: unknown type {spec['type']} for {name}")
         v = raw.get(name)

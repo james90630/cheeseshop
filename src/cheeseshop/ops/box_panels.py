@@ -12,7 +12,7 @@ META = {"id": "box.panels", "name": "Box panels", "category": "Projects",
 
 PANELS = ("top", "bottom", "front", "back", "left", "right")
 SAFE = 5  # the engine's own retract height
-THICKNESS = "stockT"   # filled from Setup's stock thickness when that is set
+THICKNESS = "stockT"   # filled from the Stock step's thickness when that is set
 
 PARAMS = {
     "x": {"type": "length", "label": "Sheet corner X", "default": 0},

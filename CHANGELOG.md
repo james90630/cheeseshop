@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.12.0 (2026-12-19)
+
+Ease of use: no dead ends, sensible starting points, less on screen.
+
+- **A step that can't be cut no longer stops the job.** It is left out (a red ✕ on the step, a
+  "LEFT OUT" comment in the G-code, "1 left out" in the status) and every other step still makes
+  G-code.
+- **Fix buttons.** Errors that have an obvious fix offer it: Use a smaller bit (a hole or pocket
+  smaller than the bit; a fitting tool already in the job, else a common bit, else one half the
+  size), Use a 60° V-bit, Set corner radius to half the side, Set finish to 0, Open Stock (through
+  cuts and work zeros that need the stock), or the field's default for a number out of range.
+- **Numbers out of range** turn red while you type and are limited to the nearest allowed value
+  when you leave the field, with a notice.
+- **Messages name their step**: "Step 2 · Pocket: circle / bore" opens that step; so does clicking
+  a cut in the Top preview (the cut is outlined for a moment; the pointer shows which step it is).
+- **New steps start on the stock**: centred on it when its size is set (facing and drill grids
+  cover all of it; projects still lay out their own sheet). Defaults recentres too.
+- **Inches done properly**: switching units converts the stock, heights, bits, feeds and every
+  step's sizes (Undo puts them back), and an inch job uses the ops' defaults and limits in inches.
+- **Feeds and speeds**: a Material on the Stock step (softwood, hardwood, plywood, MDF, acrylic,
+  HDPE, aluminium) and Fastest feed / spindle range in Machine. Changing the bit, adding a tool or a
+  bit picked for a new step sets its rpm, feed and plunge from the chip load (the scanner's
+  figures); changing the material re-suggests every tool's (Undo); Suggest feeds in Tools does it
+  on demand.
+- **Less on screen**: feeds, stepdown, entry, ramps, tabs detail, finishing, OpenType extras and
+  the Origin fields sit under **More settings** in each step (with how many are changed); the
+  fields that shape the cut stay in view.
+- **Help on the spot**: the help for the field you are in shows under it (works on a phone).
+- **Your last settings**: a new step that starts from your last settings for that operation says
+  so, with Defaults and Keep.
+- Messages say "Stock step" and "Machine" (no more "Setup").
+- Tests: step left out, fixes, inch defaults, More settings flags (Python); fix button, message
+  links, More settings, limiting, preview click, unit switch, material feeds, settings notice
+  (browser).
+
 ## 0.11.0 (2026-12-19)
 
 - **Change the bit on the fly.** Every tool in Tools and every step has a **Change bit** list of

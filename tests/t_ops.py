@@ -574,8 +574,9 @@ check(r["ok"] and g.count("G2 ") + g.count("G3 ") < 400,
       f"counterbore defaults: the 6.6 mm hole with a 6.35 bit plunges instead of a tight helix ({g.count('G2 ') + g.count('G3 ')} arcs)")
 ji = job("pocket.rect", {})
 ji["units"] = "in"
+ji["tools"]["1"]["diameter"] = 0.25
 r = api.run_job(ji)
-check(r["ok"] and any("inch job" in w for w in r["warnings"]), "inch job: warned that the defaults are mm values")
+check(r["ok"] and not any("inch job" in w for w in r["warnings"]), "inch job: the defaults are in inches now, so no 'defaults are mm' warning")
 r = api.run_job(job("surface.dome", {"tip": "ball"}))
 check(r["ok"] and any("computed as flat" in w for w in r["warnings"]), "dome: ball tip with a flat tool is computed as flat, with a warning")
 jb = job("surface.dome", {"tip": "ball"})
@@ -704,6 +705,35 @@ short = [o["id"] for o in meta.values() if not o.get("hidden") and not (0 < len(
 check(not short, f"picker: every op has a one-line description of 66 characters or less ({short})")
 r = api.run_job(job("profile.rect", {"tabs_per_side": 1}))
 check(r["ok"], "an old job's rectangle profile still builds")
+
+# ---- 0.12: a step that can't be cut is left out; errors carry a fix; inch defaults; More settings ----
+j2 = job("pocket.circle", {"cx": 50, "cy": 50, "diameter": 4})
+j2["steps"].append({"op": "pocket.rect", "tool": 1, "params": {}})
+r = api.run_job(j2)
+se = r.get("step_errors") or []
+check(r["ok"] and len(se) == 1 and se[0]["step"] == 1 and se[0]["fix"] == {"bit_under": 4.0} and "Pocket: rectangle" in r["gcode"]
+      and "LEFT OUT" in r["gcode"], f"one bad step is left out, the rest still make G-code ({se})")
+check(len(r.get("step_boxes") or []) == 1 and r["step_boxes"][0]["step"] == 2, "each cut step reports its area for the preview")
+r = api.run_job(job("pocket.circle", {"cx": 50, "cy": 50, "diameter": 4}))
+check(not r["ok"] and r.get("step") == 1 and r.get("fix") == {"bit_under": 4.0}, "a job with nothing to cut fails with the step and its fix")
+r = api.run_job(job("pocket.rect", {"depth": -2}))
+check(not r["ok"] and r.get("fix") == {"set": {"depth": 5}}, f"a number out of range offers its default back ({r.get('fix')})")
+r = api.run_job(job("profile.cut", {"shape": "rounded rectangle", "corner_r": 40}))
+check(not r["ok"] and r.get("fix") == {"set": {"corner_r": 25.0}}, f"a corner radius too big offers half the side ({r.get('fix')})")
+r = api.run_job(job("profile.cut", {"through": True}))
+check(not r["ok"] and r.get("fix") == {"goto": "stock"} and "Stock step" in r["error"], "Through without a stock thickness points to the Stock step")
+ji = job("pocket.rect", {})
+ji["units"] = "in"
+ji["tools"]["1"]["diameter"] = 0.25
+r = api.run_job(ji)
+cb = r.get("cut_bounds") or {"min": [0, 0, 0], "max": [0, 0, 0]}
+check(r["ok"] and abs(cb["max"][0] + 0.125 - 60 / 25.4) < 1e-3 and abs(cb["min"][2] + 5 / 25.4) < 1e-3,
+      f"an inch job uses the op's defaults in inches (60 mm pocket = 2.362 in, 5 mm deep = 0.197 in) ({cb})")
+P = {o["id"]: o for o in api.list_ops()}
+adv = {k for k, v in P["pocket.rect"]["params"].items() if v.get("adv")}
+check({"feed", "plunge", "stepdown", "direction", "place"} <= adv and not {"x", "width", "depth"} & adv,
+      f"machining details are marked for More settings, the cut's own fields are not ({sorted(adv)})")
+check(not P["text.lettering"]["params"]["direction"].get("adv"), "lettering's reading direction stays in view")
 
 # ---- V-carve inlay (pocket + plug) ----
 # a 40 x 24 plate with a round island left of centre, placed on 100,100 (X 80..120, Y 88..112);

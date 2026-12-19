@@ -313,3 +313,31 @@ pre.g .flash{outline:1px solid var(--gold-hi);background:rgba(227,167,47,.3)}
   .oprow .ob{grid-column:2}
   .fp-back{padding:0} .fp{height:100%;border-radius:0} .fp-row .pv{font-size:28px}
 }
+
+/* ---- 0.12: help under the field being edited, More settings, messages with their step, notices ---- */
+/* the help floats under the field being edited, over what is below it: nothing moves when focus leaves */
+label.f,div.f{position:relative}
+.fh{display:none;position:absolute;left:0;top:100%;margin-top:3px;z-index:20;min-width:100%;max-width:340px;width:max-content;
+  padding:5px 8px;background:var(--panel-2);border:1px solid var(--line-strong);border-radius:var(--r);box-shadow:0 4px 12px rgba(0,0,0,.45);
+  font:12px/1.35 var(--ui);color:var(--muted);text-transform:none;letter-spacing:0;white-space:normal;pointer-events:none}
+.f:focus-within > .fh{display:block}
+.grid > .f:nth-child(3n) > .fh{left:auto;right:0}
+.in.bad,label.bad .in,.in.bad input{border-color:var(--stop)!important}
+.in.bad input{color:var(--stop)}
+details.more{margin-top:10px;border-top:1px solid var(--line);padding-top:6px}
+details.more > summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;font:600 12px var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:4px 0}
+details.more > summary::-webkit-details-marker{display:none}
+details.more > summary::before{content:"+";font:600 14px var(--mono);color:var(--gold);width:12px}
+details.more[open] > summary::before{content:"−"}
+details.more > summary .cnt{font:12px var(--mono);color:var(--dim);text-transform:none;letter-spacing:0}
+details.more > .grid{margin-top:6px}
+details.more .subh{font:600 11px var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:12px 0 4px}
+.memnote{display:flex;align-items:center;gap:8px;margin:0 0 8px;padding:6px 8px;border:1px solid var(--line);border-radius:var(--r);background:var(--panel-2);font-size:12.5px;color:var(--muted)}
+.memnote span{flex:1}
+.memnote .ib{height:24px;padding:0 8px;font-size:12px}
+.memnote .ib:first-of-type{margin-left:auto}
+.msgs .lnk{background:none;border:0;padding:0;font:600 13px var(--label);letter-spacing:.03em;color:inherit;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.msgs .fixit{margin-left:8px;height:22px;padding:0 9px;border-radius:var(--r);border:1px solid currentColor;background:none;color:inherit;font:600 12px var(--label);letter-spacing:.04em;cursor:pointer;vertical-align:1px}
+.msgs .fixit:hover{background:var(--gold);border-color:var(--gold);color:var(--accent-ink)}
+.step.flash{box-shadow:0 0 0 2px var(--gold-hi);transition:box-shadow .3s}
+.toolbtns{display:grid;grid-template-columns:1fr 1fr;gap:8px}

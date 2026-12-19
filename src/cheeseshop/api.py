@@ -57,12 +57,12 @@ def run_job(job: dict, post_name: str = "grbl"):
                     warnings.append(f"{ax} travel {a['bounds']['min'][i]:g} to "
                                     f"{a['bounds']['max'][i]:g} exceeds machine limits {lim}")
         warnings += stock_warnings(job, a.get("cut_bounds"))
-        if job.get("units") == "in":
-            warnings.insert(0, "inch job: the defaults are millimetre values; check every depth and size")
         return {"ok": True, "gcode": gcode, "lines": gcode.count("\n"),
-                "warnings": warnings, "notes": getattr(tp, "notes", []), **a}
+                "warnings": warnings, "notes": getattr(tp, "notes", []),
+                "step_errors": getattr(tp, "step_errors", []), "step_boxes": getattr(tp, "step_boxes", []), **a}
     except (JobError, KeyError, ValueError) as e:
-        return {"ok": False, "error": str(e.args[0] if e.args else e)}
+        return {"ok": False, "error": str(e.args[0] if e.args else e),
+                "fix": getattr(e, "fix", None), "step": getattr(e, "step", None)}
 
 
 # string wrappers for Pyodide

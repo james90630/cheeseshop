@@ -17,7 +17,7 @@ def stepover(default=45, max_=90):
 
 DIRECTION = {"direction": {"type": "choice", "label": "Cut direction", "default": "auto",
                            "options": ["auto", "climb", "conventional"],
-                           "help": "auto = the job's Setup setting"}}
+                           "help": "auto = the Machine setting (gear)"}}
 
 RAMP = {"ramp_angle": {"type": "angle", "label": "Ramp angle", "default": 3, "min": 0, "max": 30,
                        "help": "slope for ramp and helix entries"}}

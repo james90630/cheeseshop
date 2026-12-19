@@ -9,7 +9,11 @@ from .. import ops
 
 
 class JobError(ValueError):
-    pass
+    """The job can't make any G-code. `fix` as for ParamError; `step` = the step it is about."""
+    def __init__(self, msg, fix=None, step=None):
+        super().__init__(msg)
+        self.fix = fix
+        self.step = step
 
 
 BIT_TYPES = ("flat", "ball", "vbit", "drill")
@@ -109,7 +113,9 @@ def cut_box(tp, r):
 
 
 def build(job: dict):
-    """Returns (Toolpath, warnings). Raises JobError with the failing step."""
+    """Returns (Toolpath, warnings). A step that can't be cut is left out and listed in
+    tp.step_errors ({step, error, fix}); the rest still make G-code. Raises JobError only when no
+    step can be cut, or the job itself is wrong."""
     units = job.get("units", "mm")
     safe_z = float(job.get("safe_z", 5))
     clearance = float(job.get("clearance", 1))
@@ -131,6 +137,7 @@ def build(job: dict):
     steps = [s for s in job.get("steps", []) if s.get("enabled", True)]
     if not steps:
         raise JobError("add an operation to generate G-code")
+    step_errors = []
 
     for idx, step in enumerate(job.get("steps", []), 1):
         if not step.get("enabled", True):
@@ -138,99 +145,123 @@ def build(job: dict):
         try:
             mod = ops.get(step["op"])
         except KeyError as e:
-            raise JobError(f"step {idx}: {e.args[0]}")
+            step_errors.append({"step": idx, "error": f"step {idx}: {e.args[0]}", "fix": None})
+            continue
         label = f"step {idx} ({mod.META['name']})"
-        tn = int(step.get("tool", 1))
-        if tn not in tools:
-            raise JobError(f"{label}: tool T{tn} is not in the tool table")
-        tool = tools[tn]
         try:
-            params = validate(mod.PARAMS, step.get("params"))
-            # feeds left at 0 come from the tool; a job-wide stock thickness fills the op's own
-            for k, spec in mod.PARAMS.items():
-                if spec["type"] == "feed" and spec.get("tool_feed") and params[k] == 0:
-                    params[k] = tool.plunge if "plunge" in spec.get("label", "").lower() else tool.feed
-            if stock_t > 0 and getattr(mod, "THICKNESS", None):
-                params[mod.THICKNESS] = stock_t
-            if params.get("through"):   # cut right through: the depth follows the stock
-                if stock_t <= 0:
-                    raise ParamError("Through stock needs Setup's stock thickness")
-                params["depth"] = stock_t + params["breakthrough"]
-        except ParamError as e:
-            raise JobError(f"{label}: {e}")
+            cut = _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direction, spinup,
+                        stock_t, areas, warnings, notes, occupied, spans)
+        except (ValueError, KeyError, TypeError) as e:   # ParamError is a ValueError
+            msg = e.args[0] if e.args else e
+            step_errors.append({"step": idx, "error": f"{label}: {msg}", "fix": getattr(e, "fix", None)})
+            tp.comment(f"{idx}: {mod.META['name']} LEFT OUT - {msg}")
+            continue
+        cur = cut
 
-        if tn != cur:
-            if cur is not None:
-                tp.spindle(0)
-            tp.rapid(z=safe_z)
-            tp.tool_change(tool.number, tool.name, tool.diameter, first=cur is None, shape=tool.kind, angle=tool.angle)
-            tp.spindle(tool.rpm)
-            tp.dwell(spinup)
-            cur = tn
+    if len(step_errors) == len(steps):   # nothing to cut: the first step's error is the job's
+        e = step_errors[0]
+        raise JobError(e["error"], fix=e["fix"], step=e["step"])
+    _finish(job, tp, notes, spans, areas, step_errors)
+    return tp, warnings
 
-        ctx = Ctx(tool=tool, units=units, safe_z=safe_z, clearance=clearance, direction=direction, prev=list(areas))
-        i0 = len(tp.moves)
-        tp.comment(f"{idx}: {mod.META['name']} with T{tn}")
-        # an unchanged step (same op, settings, tool, heights - and the steps above, for an op that
-        # fits itself round them) is not generated again: editing one step reruns only that step
-        key = hash(json.dumps([mod.META["id"], params, vars(tool), safe_z, clearance, direction,
-                               areas if getattr(mod, "USES_PREV", False) else None], sort_keys=True, default=str))
-        hit = _STEPS.get(key)
-        if hit is None:
-            try:
-                sub = mod.generate(params, ctx)
-            except ParamError as e:
-                raise JobError(f"{label}: {e}")
-            if params.get("place", "as set") != "as set":
-                box = cut_box(sub, tool.radius)
-                if box:
-                    ax, ay = anchor(box, params["place"])
-                    shift(sub, params["place_x"] - ax, params["place_y"] - ay)
-            hit = (list(sub.moves), (sub.x, sub.y, sub.z), list(ctx.warnings), list(ctx.notes),
-                   cut_cells(sub, ctx.top), cut_box(sub, tool.radius))
-            if len(_STEPS) >= 48:
-                _STEPS.pop(next(iter(_STEPS)))
-            _STEPS[key] = hit
-        sub = Toolpath()
-        sub.moves = list(hit[0])
-        sub.x, sub.y, sub.z = hit[1]
-        ctx.warnings[:] = hit[2]
-        ctx.notes[:] = hit[3]
-        cells, box = hit[4], hit[5]
-        ok_bits = BITS.get(mod.META["id"], {"flat"})
-        if tool.kind not in ok_bits:
-            warnings.append(f"{label}: T{tn} is a {BIT_NAME[tool.kind]}; this operation expects a "
-                            + " or ".join(BIT_NAME[b] for b in sorted(ok_bits)))
-        for prev_id, prev_label, prev_cells in occupied:
-            if prev_id != mod.META["id"]:
-                both = len(cells & prev_cells)
-                small = min(len(cells), len(prev_cells))
-                # a real share of both, or most of a small step (a few holes inside a pocket)
-                if (both > 20 and both > 0.02 * small) or (both >= 3 and both >= 0.5 * small):
-                    warnings.append(f"{label} cuts where {prev_label} already cut (about {both * CELL * CELL:.0f} mm²) - "
-                                    "check the positions if that isn't meant")
-        occupied.append((mod.META["id"], label, cells))
-        tp.extend(sub)
+
+def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direction, spinup,
+          stock_t, areas, warnings, notes, occupied, spans):
+    """Adds one step's moves to tp; returns the tool now in the spindle. Raises ParamError (and
+    adds nothing to tp) when the step can't be cut."""
+    tn = int(step.get("tool", 1))
+    if tn not in tools:
+        raise ParamError(f"tool T{tn} is not in the tool table", fix={"tool": min(tools)})
+    tool = tools[tn]
+    params = validate(mod.PARAMS, step.get("params"), units)
+    # feeds left at 0 come from the tool; a job-wide stock thickness fills the op's own
+    for k, spec in mod.PARAMS.items():
+        if spec["type"] == "feed" and spec.get("tool_feed") and params[k] == 0:
+            params[k] = tool.plunge if "plunge" in spec.get("label", "").lower() else tool.feed
+    if stock_t > 0 and getattr(mod, "THICKNESS", None):
+        params[mod.THICKNESS] = stock_t
+    if params.get("through"):   # cut right through: the depth follows the stock
+        if stock_t <= 0:
+            raise ParamError("Through stock needs the stock thickness: set it in the Stock step", fix={"goto": "stock"})
+        params["depth"] = stock_t + params["breakthrough"]
+
+    ctx = Ctx(tool=tool, units=units, safe_z=safe_z, clearance=clearance, direction=direction, prev=list(areas))
+    # an unchanged step (same op, settings, tool, heights - and the steps above, for an op that
+    # fits itself round them) is not generated again: editing one step reruns only that step
+    key = hash(json.dumps([mod.META["id"], params, vars(tool), safe_z, clearance, direction,
+                           areas if getattr(mod, "USES_PREV", False) else None], sort_keys=True, default=str))
+    hit = _STEPS.get(key)
+    if hit is None:
+        sub = mod.generate(params, ctx)   # before anything goes into tp, so a failing step leaves no trace
+        if params.get("place", "as set") != "as set":
+            box = cut_box(sub, tool.radius)
+            if box:
+                ax, ay = anchor(box, params["place"])
+                shift(sub, params["place_x"] - ax, params["place_y"] - ay)
+        hit = (list(sub.moves), (sub.x, sub.y, sub.z), list(ctx.warnings), list(ctx.notes),
+               cut_cells(sub, ctx.top), cut_box(sub, tool.radius))
+        if len(_STEPS) >= 48:
+            _STEPS.pop(next(iter(_STEPS)))
+        _STEPS[key] = hit
+
+    if tn != cur:
+        if cur is not None:
+            tp.spindle(0)
         tp.rapid(z=safe_z)
-        spans.append((key, idx, i0, len(tp.moves)))
-        if box:
-            areas.append({"step": idx, "name": mod.META["name"], "box": box})
-        warnings += [f"{label}: {w}" for w in ctx.warnings]
-        notes += [f"{idx}: {n}" for n in ctx.notes]
+        tp.tool_change(tool.number, tool.name, tool.diameter, first=cur is None, shape=tool.kind, angle=tool.angle)
+        tp.spindle(tool.rpm)
+        tp.dwell(spinup)
+        cur = tn
+    i0 = len(tp.moves)
+    tp.comment(f"{idx}: {mod.META['name']} with T{tn}")
+    sub = Toolpath()
+    sub.moves = list(hit[0])
+    sub.x, sub.y, sub.z = hit[1]
+    ctx.warnings[:] = hit[2]
+    ctx.notes[:] = hit[3]
+    cells, box = hit[4], hit[5]
+    ok_bits = BITS.get(mod.META["id"], {"flat"})
+    if tool.kind not in ok_bits:
+        warnings.append(f"{label}: T{tn} is a {BIT_NAME[tool.kind]}; this operation expects a "
+                        + " or ".join(BIT_NAME[b] for b in sorted(ok_bits)))
+    for prev_id, prev_label, prev_cells in occupied:
+        if prev_id != mod.META["id"]:
+            both = len(cells & prev_cells)
+            small = min(len(cells), len(prev_cells))
+            # a real share of both, or most of a small step (a few holes inside a pocket)
+            if (both > 20 and both > 0.02 * small) or (both >= 3 and both >= 0.5 * small):
+                warnings.append(f"{label} cuts where {prev_label} already cut (about {both * CELL * CELL:.0f} mm²) - "
+                                "check the positions if that isn't meant")
+    occupied.append((mod.META["id"], label, cells))
+    tp.extend(sub)
+    tp.rapid(z=safe_z)
+    spans.append((key, idx, i0, len(tp.moves)))
+    if box:
+        areas.append({"step": idx, "name": mod.META["name"], "box": box})
+    warnings += [f"{label}: {w}" for w in ctx.warnings]
+    notes += [f"{idx}: {n}" for n in ctx.notes]
+    return cur
 
+
+def _finish(job, tp, notes, spans, areas, step_errors):
     tp.spindle(0)
     # work zero: with a stock size, the machine can be zeroed on its centre or another corner
     zero = job.get("zero", "front-left")
     sw, sd = float(job.get("stock_w") or 0), float(job.get("stock_d") or 0)
     if zero != "front-left":
         if not (sw > 0 and sd > 0):
-            raise JobError(f"work zero '{zero}' needs the stock width and depth (Setup)")
+            raise JobError(f"work zero '{zero}' needs the stock width and depth (Stock step)", fix={"goto": "stock"})
         zx, zy = anchor((0, 0, sw, sd), {"centre": "centre", "back-left": "top-left", "front-right": "bottom-right",
                                          "back-right": "top-right"}[zero])
         shift(tp, -zx, -zy)
+    else:
+        zx = zy = 0.0
+    tp.step_errors = step_errors
+    # each step's cut area in machine coordinates, for picking a step by clicking the preview
+    tp.step_boxes = [{"step": a["step"], "box": [a["box"][0] - zx, a["box"][1] - zy, a["box"][2] - zx, a["box"][3] - zy]}
+                     for a in areas]
     tp.notes = notes
     # where each step's moves are (for per-step G-code / preview caching); the work-zero shift
     # is part of the key, as it moves every step
     z0 = (zero, sw, sd)
     tp.spans = [((k, idx, z0), i0, i1) for k, idx, i0, i1 in spans]
-    return tp, warnings

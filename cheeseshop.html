@@ -323,6 +323,34 @@ pre.g .flash{outline:1px solid var(--gold-hi);background:rgba(227,167,47,.3)}
   .oprow .ob{grid-column:2}
   .fp-back{padding:0} .fp{height:100%;border-radius:0} .fp-row .pv{font-size:28px}
 }
+
+/* ---- 0.12: help under the field being edited, More settings, messages with their step, notices ---- */
+/* the help floats under the field being edited, over what is below it: nothing moves when focus leaves */
+label.f,div.f{position:relative}
+.fh{display:none;position:absolute;left:0;top:100%;margin-top:3px;z-index:20;min-width:100%;max-width:340px;width:max-content;
+  padding:5px 8px;background:var(--panel-2);border:1px solid var(--line-strong);border-radius:var(--r);box-shadow:0 4px 12px rgba(0,0,0,.45);
+  font:12px/1.35 var(--ui);color:var(--muted);text-transform:none;letter-spacing:0;white-space:normal;pointer-events:none}
+.f:focus-within > .fh{display:block}
+.grid > .f:nth-child(3n) > .fh{left:auto;right:0}
+.in.bad,label.bad .in,.in.bad input{border-color:var(--stop)!important}
+.in.bad input{color:var(--stop)}
+details.more{margin-top:10px;border-top:1px solid var(--line);padding-top:6px}
+details.more > summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;font:600 12px var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:4px 0}
+details.more > summary::-webkit-details-marker{display:none}
+details.more > summary::before{content:"+";font:600 14px var(--mono);color:var(--gold);width:12px}
+details.more[open] > summary::before{content:"−"}
+details.more > summary .cnt{font:12px var(--mono);color:var(--dim);text-transform:none;letter-spacing:0}
+details.more > .grid{margin-top:6px}
+details.more .subh{font:600 11px var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:12px 0 4px}
+.memnote{display:flex;align-items:center;gap:8px;margin:0 0 8px;padding:6px 8px;border:1px solid var(--line);border-radius:var(--r);background:var(--panel-2);font-size:12.5px;color:var(--muted)}
+.memnote span{flex:1}
+.memnote .ib{height:24px;padding:0 8px;font-size:12px}
+.memnote .ib:first-of-type{margin-left:auto}
+.msgs .lnk{background:none;border:0;padding:0;font:600 13px var(--label);letter-spacing:.03em;color:inherit;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.msgs .fixit{margin-left:8px;height:22px;padding:0 9px;border-radius:var(--r);border:1px solid currentColor;background:none;color:inherit;font:600 12px var(--label);letter-spacing:.04em;cursor:pointer;vertical-align:1px}
+.msgs .fixit:hover{background:var(--gold);border-color:var(--gold);color:var(--accent-ink)}
+.step.flash{box-shadow:0 0 0 2px var(--gold-hi);transition:box-shadow .3s}
+.toolbtns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 </style>
 </head>
 <body>
@@ -387,7 +415,7 @@ pre.g .flash{outline:1px solid var(--gold-hi);background:rgba(227,167,47,.3)}
 
 params -> Operation -> Toolpath IR -> Post-processor -> G-code
 """
-__version__ = "0.11.0"
+__version__ = "0.12.0"
 </script>
 <script type="text/x-python" data-path="cheeseshop/__main__.py">
 import sys
@@ -454,12 +482,12 @@ def run_job(job: dict, post_name: str = "grbl"):
                     warnings.append(f"{ax} travel {a['bounds']['min'][i]:g} to "
                                     f"{a['bounds']['max'][i]:g} exceeds machine limits {lim}")
         warnings += stock_warnings(job, a.get("cut_bounds"))
-        if job.get("units") == "in":
-            warnings.insert(0, "inch job: the defaults are millimetre values; check every depth and size")
         return {"ok": True, "gcode": gcode, "lines": gcode.count("\n"),
-                "warnings": warnings, "notes": getattr(tp, "notes", []), **a}
+                "warnings": warnings, "notes": getattr(tp, "notes", []),
+                "step_errors": getattr(tp, "step_errors", []), "step_boxes": getattr(tp, "step_boxes", []), **a}
     except (JobError, KeyError, ValueError) as e:
-        return {"ok": False, "error": str(e.args[0] if e.args else e)}
+        return {"ok": False, "error": str(e.args[0] if e.args else e),
+                "fix": getattr(e, "fix", None), "step": getattr(e, "step", None)}
 
 
 # string wrappers for Pyodide
@@ -749,7 +777,11 @@ from .. import ops
 
 
 class JobError(ValueError):
-    pass
+    """The job can't make any G-code. `fix` as for ParamError; `step` = the step it is about."""
+    def __init__(self, msg, fix=None, step=None):
+        super().__init__(msg)
+        self.fix = fix
+        self.step = step
 
 
 BIT_TYPES = ("flat", "ball", "vbit", "drill")
@@ -849,7 +881,9 @@ def cut_box(tp, r):
 
 
 def build(job: dict):
-    """Returns (Toolpath, warnings). Raises JobError with the failing step."""
+    """Returns (Toolpath, warnings). A step that can't be cut is left out and listed in
+    tp.step_errors ({step, error, fix}); the rest still make G-code. Raises JobError only when no
+    step can be cut, or the job itself is wrong."""
     units = job.get("units", "mm")
     safe_z = float(job.get("safe_z", 5))
     clearance = float(job.get("clearance", 1))
@@ -871,6 +905,7 @@ def build(job: dict):
     steps = [s for s in job.get("steps", []) if s.get("enabled", True)]
     if not steps:
         raise JobError("add an operation to generate G-code")
+    step_errors = []
 
     for idx, step in enumerate(job.get("steps", []), 1):
         if not step.get("enabled", True):
@@ -878,102 +913,126 @@ def build(job: dict):
         try:
             mod = ops.get(step["op"])
         except KeyError as e:
-            raise JobError(f"step {idx}: {e.args[0]}")
+            step_errors.append({"step": idx, "error": f"step {idx}: {e.args[0]}", "fix": None})
+            continue
         label = f"step {idx} ({mod.META['name']})"
-        tn = int(step.get("tool", 1))
-        if tn not in tools:
-            raise JobError(f"{label}: tool T{tn} is not in the tool table")
-        tool = tools[tn]
         try:
-            params = validate(mod.PARAMS, step.get("params"))
-            # feeds left at 0 come from the tool; a job-wide stock thickness fills the op's own
-            for k, spec in mod.PARAMS.items():
-                if spec["type"] == "feed" and spec.get("tool_feed") and params[k] == 0:
-                    params[k] = tool.plunge if "plunge" in spec.get("label", "").lower() else tool.feed
-            if stock_t > 0 and getattr(mod, "THICKNESS", None):
-                params[mod.THICKNESS] = stock_t
-            if params.get("through"):   # cut right through: the depth follows the stock
-                if stock_t <= 0:
-                    raise ParamError("Through stock needs Setup's stock thickness")
-                params["depth"] = stock_t + params["breakthrough"]
-        except ParamError as e:
-            raise JobError(f"{label}: {e}")
+            cut = _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direction, spinup,
+                        stock_t, areas, warnings, notes, occupied, spans)
+        except (ValueError, KeyError, TypeError) as e:   # ParamError is a ValueError
+            msg = e.args[0] if e.args else e
+            step_errors.append({"step": idx, "error": f"{label}: {msg}", "fix": getattr(e, "fix", None)})
+            tp.comment(f"{idx}: {mod.META['name']} LEFT OUT - {msg}")
+            continue
+        cur = cut
 
-        if tn != cur:
-            if cur is not None:
-                tp.spindle(0)
-            tp.rapid(z=safe_z)
-            tp.tool_change(tool.number, tool.name, tool.diameter, first=cur is None, shape=tool.kind, angle=tool.angle)
-            tp.spindle(tool.rpm)
-            tp.dwell(spinup)
-            cur = tn
+    if len(step_errors) == len(steps):   # nothing to cut: the first step's error is the job's
+        e = step_errors[0]
+        raise JobError(e["error"], fix=e["fix"], step=e["step"])
+    _finish(job, tp, notes, spans, areas, step_errors)
+    return tp, warnings
 
-        ctx = Ctx(tool=tool, units=units, safe_z=safe_z, clearance=clearance, direction=direction, prev=list(areas))
-        i0 = len(tp.moves)
-        tp.comment(f"{idx}: {mod.META['name']} with T{tn}")
-        # an unchanged step (same op, settings, tool, heights - and the steps above, for an op that
-        # fits itself round them) is not generated again: editing one step reruns only that step
-        key = hash(json.dumps([mod.META["id"], params, vars(tool), safe_z, clearance, direction,
-                               areas if getattr(mod, "USES_PREV", False) else None], sort_keys=True, default=str))
-        hit = _STEPS.get(key)
-        if hit is None:
-            try:
-                sub = mod.generate(params, ctx)
-            except ParamError as e:
-                raise JobError(f"{label}: {e}")
-            if params.get("place", "as set") != "as set":
-                box = cut_box(sub, tool.radius)
-                if box:
-                    ax, ay = anchor(box, params["place"])
-                    shift(sub, params["place_x"] - ax, params["place_y"] - ay)
-            hit = (list(sub.moves), (sub.x, sub.y, sub.z), list(ctx.warnings), list(ctx.notes),
-                   cut_cells(sub, ctx.top), cut_box(sub, tool.radius))
-            if len(_STEPS) >= 48:
-                _STEPS.pop(next(iter(_STEPS)))
-            _STEPS[key] = hit
-        sub = Toolpath()
-        sub.moves = list(hit[0])
-        sub.x, sub.y, sub.z = hit[1]
-        ctx.warnings[:] = hit[2]
-        ctx.notes[:] = hit[3]
-        cells, box = hit[4], hit[5]
-        ok_bits = BITS.get(mod.META["id"], {"flat"})
-        if tool.kind not in ok_bits:
-            warnings.append(f"{label}: T{tn} is a {BIT_NAME[tool.kind]}; this operation expects a "
-                            + " or ".join(BIT_NAME[b] for b in sorted(ok_bits)))
-        for prev_id, prev_label, prev_cells in occupied:
-            if prev_id != mod.META["id"]:
-                both = len(cells & prev_cells)
-                small = min(len(cells), len(prev_cells))
-                # a real share of both, or most of a small step (a few holes inside a pocket)
-                if (both > 20 and both > 0.02 * small) or (both >= 3 and both >= 0.5 * small):
-                    warnings.append(f"{label} cuts where {prev_label} already cut (about {both * CELL * CELL:.0f} mm²) - "
-                                    "check the positions if that isn't meant")
-        occupied.append((mod.META["id"], label, cells))
-        tp.extend(sub)
+
+def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direction, spinup,
+          stock_t, areas, warnings, notes, occupied, spans):
+    """Adds one step's moves to tp; returns the tool now in the spindle. Raises ParamError (and
+    adds nothing to tp) when the step can't be cut."""
+    tn = int(step.get("tool", 1))
+    if tn not in tools:
+        raise ParamError(f"tool T{tn} is not in the tool table", fix={"tool": min(tools)})
+    tool = tools[tn]
+    params = validate(mod.PARAMS, step.get("params"), units)
+    # feeds left at 0 come from the tool; a job-wide stock thickness fills the op's own
+    for k, spec in mod.PARAMS.items():
+        if spec["type"] == "feed" and spec.get("tool_feed") and params[k] == 0:
+            params[k] = tool.plunge if "plunge" in spec.get("label", "").lower() else tool.feed
+    if stock_t > 0 and getattr(mod, "THICKNESS", None):
+        params[mod.THICKNESS] = stock_t
+    if params.get("through"):   # cut right through: the depth follows the stock
+        if stock_t <= 0:
+            raise ParamError("Through stock needs the stock thickness: set it in the Stock step", fix={"goto": "stock"})
+        params["depth"] = stock_t + params["breakthrough"]
+
+    ctx = Ctx(tool=tool, units=units, safe_z=safe_z, clearance=clearance, direction=direction, prev=list(areas))
+    # an unchanged step (same op, settings, tool, heights - and the steps above, for an op that
+    # fits itself round them) is not generated again: editing one step reruns only that step
+    key = hash(json.dumps([mod.META["id"], params, vars(tool), safe_z, clearance, direction,
+                           areas if getattr(mod, "USES_PREV", False) else None], sort_keys=True, default=str))
+    hit = _STEPS.get(key)
+    if hit is None:
+        sub = mod.generate(params, ctx)   # before anything goes into tp, so a failing step leaves no trace
+        if params.get("place", "as set") != "as set":
+            box = cut_box(sub, tool.radius)
+            if box:
+                ax, ay = anchor(box, params["place"])
+                shift(sub, params["place_x"] - ax, params["place_y"] - ay)
+        hit = (list(sub.moves), (sub.x, sub.y, sub.z), list(ctx.warnings), list(ctx.notes),
+               cut_cells(sub, ctx.top), cut_box(sub, tool.radius))
+        if len(_STEPS) >= 48:
+            _STEPS.pop(next(iter(_STEPS)))
+        _STEPS[key] = hit
+
+    if tn != cur:
+        if cur is not None:
+            tp.spindle(0)
         tp.rapid(z=safe_z)
-        spans.append((key, idx, i0, len(tp.moves)))
-        if box:
-            areas.append({"step": idx, "name": mod.META["name"], "box": box})
-        warnings += [f"{label}: {w}" for w in ctx.warnings]
-        notes += [f"{idx}: {n}" for n in ctx.notes]
+        tp.tool_change(tool.number, tool.name, tool.diameter, first=cur is None, shape=tool.kind, angle=tool.angle)
+        tp.spindle(tool.rpm)
+        tp.dwell(spinup)
+        cur = tn
+    i0 = len(tp.moves)
+    tp.comment(f"{idx}: {mod.META['name']} with T{tn}")
+    sub = Toolpath()
+    sub.moves = list(hit[0])
+    sub.x, sub.y, sub.z = hit[1]
+    ctx.warnings[:] = hit[2]
+    ctx.notes[:] = hit[3]
+    cells, box = hit[4], hit[5]
+    ok_bits = BITS.get(mod.META["id"], {"flat"})
+    if tool.kind not in ok_bits:
+        warnings.append(f"{label}: T{tn} is a {BIT_NAME[tool.kind]}; this operation expects a "
+                        + " or ".join(BIT_NAME[b] for b in sorted(ok_bits)))
+    for prev_id, prev_label, prev_cells in occupied:
+        if prev_id != mod.META["id"]:
+            both = len(cells & prev_cells)
+            small = min(len(cells), len(prev_cells))
+            # a real share of both, or most of a small step (a few holes inside a pocket)
+            if (both > 20 and both > 0.02 * small) or (both >= 3 and both >= 0.5 * small):
+                warnings.append(f"{label} cuts where {prev_label} already cut (about {both * CELL * CELL:.0f} mm²) - "
+                                "check the positions if that isn't meant")
+    occupied.append((mod.META["id"], label, cells))
+    tp.extend(sub)
+    tp.rapid(z=safe_z)
+    spans.append((key, idx, i0, len(tp.moves)))
+    if box:
+        areas.append({"step": idx, "name": mod.META["name"], "box": box})
+    warnings += [f"{label}: {w}" for w in ctx.warnings]
+    notes += [f"{idx}: {n}" for n in ctx.notes]
+    return cur
 
+
+def _finish(job, tp, notes, spans, areas, step_errors):
     tp.spindle(0)
     # work zero: with a stock size, the machine can be zeroed on its centre or another corner
     zero = job.get("zero", "front-left")
     sw, sd = float(job.get("stock_w") or 0), float(job.get("stock_d") or 0)
     if zero != "front-left":
         if not (sw > 0 and sd > 0):
-            raise JobError(f"work zero '{zero}' needs the stock width and depth (Setup)")
+            raise JobError(f"work zero '{zero}' needs the stock width and depth (Stock step)", fix={"goto": "stock"})
         zx, zy = anchor((0, 0, sw, sd), {"centre": "centre", "back-left": "top-left", "front-right": "bottom-right",
                                          "back-right": "top-right"}[zero])
         shift(tp, -zx, -zy)
+    else:
+        zx = zy = 0.0
+    tp.step_errors = step_errors
+    # each step's cut area in machine coordinates, for picking a step by clicking the preview
+    tp.step_boxes = [{"step": a["step"], "box": [a["box"][0] - zx, a["box"][1] - zy, a["box"][2] - zx, a["box"][3] - zy]}
+                     for a in areas]
     tp.notes = notes
     # where each step's moves are (for per-step G-code / preview caching); the work-zero shift
     # is part of the key, as it moves every step
     z0 = (zero, sw, sd)
     tp.spans = [((k, idx, z0), i0, i1) for k, idx, i0, i1 in spans]
-    return tp, warnings
 </script>
 <script type="text/x-python" data-path="cheeseshop/core/paths.py">
 """Shared toolpath building blocks."""
@@ -1093,7 +1152,26 @@ FILES = {"file", "image"}  # loaded in the page; stored in the job as objects
 
 
 class ParamError(ValueError):
-    pass
+    """A setting that can't be cut. `fix`, when given, is a change the page can offer as a button:
+    {"set": {param: value}} | {"bit_under": mm} (a smaller bit) | {"bit": preset} | {"goto": "stock"}."""
+    def __init__(self, msg, fix=None):
+        super().__init__(msg)
+        self.fix = fix
+
+
+INCH = 25.4
+SCALED = {"length", "feed"}   # in an inch job these defaults and limits are divided by 25.4
+
+
+def in_units(spec, units):
+    """The op's spec with its millimetre default/min/max turned into the job's units."""
+    if units != "in" or spec.get("type") not in SCALED or spec.get("mm_only"):
+        return spec
+    out = dict(spec)
+    for k in ("default", "min", "max"):
+        if isinstance(out.get(k), (int, float)) and not isinstance(out.get(k), bool):
+            out[k] = round(out[k] / INCH, 4)
+    return out
 
 
 def parse_points(v):
@@ -1169,17 +1247,20 @@ def _coerce(name, spec, v):
         raise ParamError(f"{label}: '{v}' is not a valid {t}")
     if t in NUMERIC or t == "int":
         lo, hi = spec.get("min"), spec.get("max")
+        d = spec.get("default")   # the fix: back to the default when it is in range, else the limit
+        ok_d = isinstance(d, (int, float)) and (lo is None or d >= lo) and (hi is None or d <= hi)
         if lo is not None and v < lo:
-            raise ParamError(f"{label} must be at least {lo}")
+            raise ParamError(f"{label} must be at least {lo:g}", fix={"set": {name: d if ok_d else lo}})
         if hi is not None and v > hi:
-            raise ParamError(f"{label} must be at most {hi}")
+            raise ParamError(f"{label} must be at most {hi:g}", fix={"set": {name: hi}})
     return v
 
 
-def validate(schema: dict, raw: dict | None) -> dict:
+def validate(schema: dict, raw: dict | None, units: str = "mm") -> dict:
     raw = raw or {}
     out = {}
     for name, spec in schema.items():
+        spec = in_units(spec, units)
         if spec["type"] not in TYPES:
             raise ParamError(f"schema error: unknown type {spec['type']} for {name}")
         v = raw.get(name)
@@ -1210,6 +1291,26 @@ PLACE = {
 }
 
 
+# Fields for how the bit cuts rather than what is cut: the page shows them under "More settings".
+# An op can say otherwise with "adv": True / False on the field.
+ADVANCED = {"feed", "plunge", "direction", "stepdown", "stepover", "entry", "ramp_angle", "breakthrough", "finish", "pattern",
+            "fStep", "rStep", "rDown", "rAllow", "fDir", "passDepth", "res", "clearStepover", "tipDia", "flatClear",
+            "peck", "retract", "dwell", "travel", "order", "route", "tab_spacing", "tab_width", "tab_height", "tab_holes",
+            "tabW", "tabH", "tabWidth", "tabHeight", "kerning", "ligatures", "contextual", "swash", "salt", "ss",
+            "features", "tracking", "lineSpacing", "guideOffset", "flip", "mirror", "slotStep", "allow", "band",
+            "gap", "partGap", "rotateOn", "finish_stepover", "allowance", "toolSmooth", "denoise", "gamma"}
+PLACE_KEYS = set(PLACE)
+
+
+def advanced(key, spec):
+    if "adv" in spec:
+        return spec
+    cut_dir = key != "direction" or spec.get("label") == "Cut direction"   # lettering's direction is the text's
+    if key in PLACE_KEYS or (key in ADVANCED and cut_dir):
+        return {**spec, "adv": True}
+    return spec
+
+
 def _discover():
     for info in pkgutil.iter_modules(__path__):
         if info.name.startswith("_"):
@@ -1219,7 +1320,7 @@ def _discover():
             oid = mod.META["id"]
             if oid in _REGISTRY:
                 raise RuntimeError(f"duplicate op id {oid}")
-            mod.PARAMS = {**PLACE, **{k: tool_feed(k, v) for k, v in mod.PARAMS.items()}}
+            mod.PARAMS = {k: advanced(k, v) for k, v in {**PLACE, **{k: tool_feed(k, v) for k, v in mod.PARAMS.items()}}.items()}
             _REGISTRY[oid] = mod
 
 
@@ -1263,7 +1364,7 @@ def stepover(default=45, max_=90):
 
 DIRECTION = {"direction": {"type": "choice", "label": "Cut direction", "default": "auto",
                            "options": ["auto", "climb", "conventional"],
-                           "help": "auto = the job's Setup setting"}}
+                           "help": "auto = the Machine setting (gear)"}}
 
 RAMP = {"ramp_angle": {"type": "angle", "label": "Ramp angle", "default": 3, "min": 0, "max": 30,
                        "help": "slope for ramp and helix entries"}}
@@ -3251,14 +3352,14 @@ def outline(G, corner, r):
     return pts
 </script>
 <script type="text/x-python" data-path="cheeseshop/ops/_through.py">
-"""Cut right through the stock: the depth comes from Setup's stock thickness (filled in by the job)."""
+"""Cut right through the stock: the depth comes from the Stock step's thickness (filled in by the job)."""
 
 ON = {"when": {"through": [True]}}
 OFF = {"when": {"through": [False]}}
 
 FIELDS = {
     "through": {"type": "bool", "label": "Through stock", "default": False,
-                "help": "depth = Setup's stock thickness + breakthrough"},
+                "help": "depth = the stock thickness (Stock step) + breakthrough"},
     "breakthrough": {"type": "length", "label": "Breakthrough", "default": 0.5, "min": 0, **ON,
                      "help": "how far past the stock bottom (into the spoilboard)"},
 }
@@ -3432,7 +3533,7 @@ META = {"id": "box.panels", "name": "Box panels", "category": "Projects",
 
 PANELS = ("top", "bottom", "front", "back", "left", "right")
 SAFE = 5  # the engine's own retract height
-THICKNESS = "stockT"   # filled from Setup's stock thickness when that is set
+THICKNESS = "stockT"   # filled from the Stock step's thickness when that is set
 
 PARAMS = {
     "x": {"type": "length", "label": "Sheet corner X", "default": 0},
@@ -3720,7 +3821,7 @@ def generate(p, ctx):
     tp = Toolpath()
     r = ctx.tool.radius
     if p["diameter"] / 2 <= r:
-        raise ParamError(f"area is smaller than the {ctx.tool.diameter:g} tool")
+        raise ParamError(f"area is smaller than the {ctx.tool.diameter:g} tool", fix={"bit_under": p["diameter"]})
     if p["tip"] == "ball" and getattr(ctx.tool, "kind", "flat") != "ball":
         # computed for a ball, cut with a flat end mill, the bit's corners would dig in: plan for a flat
         ctx.warn(f"Bit end is ball but T{ctx.tool.number} is a {getattr(ctx.tool, 'kind', 'flat')} bit: computed as flat")
@@ -5283,7 +5384,8 @@ def generate(p, ctx):
     a = p["angle"] or ctx.tool.angle
     if not a:
         if not engraving:
-            raise ParamError(f"set the V-bit angle here, or make T{ctx.tool.number} a V-bit with its angle (Tools)")
+            raise ParamError(f"set the V-bit angle here, or make T{ctx.tool.number} a V-bit with its angle (Tools)",
+                         fix={"bit": "v60"})
         a = 90   # engraving on the line: the angle only sizes the width warning
     q = L.engine_params(p, res=p["res"])
     q.update({k: p[k] for k in VKEYS})
@@ -5325,7 +5427,7 @@ def generate(p, ctx):
     r = ctx.tool.radius
     Rw = p["diameter"] / 2 - r  # tool-center radius at the wall
     if Rw < -1e-9:
-        raise ParamError(f"hole is smaller than the {ctx.tool.diameter:g} tool")
+        raise ParamError(f"hole is smaller than the {ctx.tool.diameter:g} tool", fix={"bit_under": p["diameter"]})
     Rw = max(Rw, 0.0)
     fa = p["finish"]
     if fa >= Rw - 1e-9 and fa > 0:
@@ -5434,10 +5536,11 @@ def generate(p, ctx):
     wx0, wy0 = p["x"] + r, p["y"] + r
     wx1, wy1 = p["x"] + p["width"] - r, p["y"] + p["length"] - r
     if wx0 > wx1 + 1e-9 or wy0 > wy1 + 1e-9:
-        raise ParamError(f"pocket is smaller than the {ctx.tool.diameter:g} tool")
+        raise ParamError(f"pocket is smaller than the {ctx.tool.diameter:g} tool",
+                         fix={"bit_under": min(p["width"], p["length"])})
     cx0, cy0, cx1, cy1 = wx0 + fa, wy0 + fa, wx1 - fa, wy1 - fa
     if cx0 > cx1 + 1e-9 or cy0 > cy1 + 1e-9:
-        raise ParamError("finish allowance is too big for this pocket")
+        raise ParamError("finish allowance is too big for this pocket", fix={"set": {"finish": 0}})
 
     loops, k = [], 0
     while True:
@@ -5597,7 +5700,8 @@ def outline(p):
         w, h = p["size_x"], p["size_y"]
         rc = 0.0 if s == "rectangle" else min(w, h) / 2 if s == "slot" else min(p["corner_r"], w / 2, h / 2)
         if s == "rounded rectangle" and p["corner_r"] > min(w, h) / 2 + 1e-9:
-            raise ParamError(f"corner radius {p['corner_r']:g} is more than half the {min(w, h):g} side")
+            raise ParamError(f"corner radius {p['corner_r']:g} is more than half the {min(w, h):g} side",
+                             fix={"set": {"corner_r": min(w, h) / 2}})
         x0, y0, x1, y1 = -w / 2, -h / 2, w / 2, h / 2
         if rc < 1e-9:
             return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
@@ -7244,7 +7348,8 @@ for _k, _w in WHEN.items():
 def vbit_angle(p, ctx):
     a = p["angle"] or ctx.tool.angle
     if not a:
-        raise ParamError(f"set the V-bit angle here, or make T{ctx.tool.number} a V-bit with its angle (Tools)")
+        raise ParamError(f"set the V-bit angle here, or make T{ctx.tool.number} a V-bit with its angle (Tools)",
+                         fix={"bit": "v60"})
     return a
 
 
@@ -7341,7 +7446,8 @@ def _angle(p, ctx):
     if not a:
         if p["part"] in CLEARING:
             raise ParamError("set the V-bit angle here: the angle of the V-bit that cuts the walls in the other step")
-        raise ParamError(f"set the V-bit angle here, or make T{ctx.tool.number} a V-bit with its angle (Tools)")
+        raise ParamError(f"set the V-bit angle here, or make T{ctx.tool.number} a V-bit with its angle (Tools)",
+                         fix={"bit": "v60"})
     return a
 
 
@@ -22373,18 +22479,49 @@ function run() {   // one run at a time; edits made meanwhile are run once it's 
 /* ---------- Job pane ---------- */
 const UNIT = t => ({ mmv: "mm", mmf: "mm/min", length: job.units === "in" ? "in" : "mm", feed: job.units === "in" ? "in/min" : "mm/min", rpm: "rpm", percent: "%", angle: "°", time: "s" }[t] || "");
 
+// An inch job shows and uses the ops' millimetre defaults and limits in inches (as the Python side does)
+const IN = () => job.units === "in";
+const SCALED_T = new Set(["length", "feed"]);
+const toUnits = (spec, v) => IN() && SCALED_T.has(spec.type) && !spec.mm_only && typeof v === "number" ? +(v / 25.4).toFixed(4) : v;
+const dflt = spec => toUnits(spec, spec.default);
+const mmOf = v => IN() ? v * 25.4 : v;            // a job-unit length or feed in mm
+const fromMm = (v, dp) => IN() ? +(v / 25.4).toFixed(dp ?? 4) : +(+v).toFixed(dp ?? 3);
+function convertParams(op, params, f, dp) {        // a step's (or remembered) settings into the other units
+  const cv = v => v === "" || v == null || isNaN(+v) ? v : +(+v * f).toFixed(dp);
+  for (const [k, v] of Object.entries(params || {})) {
+    const sp = op?.params[k];
+    if (!sp || sp.mm_only) continue;
+    if (SCALED_T.has(sp.type)) params[k] = cv(v);
+    else if (sp.type === "points" && Array.isArray(v)) params[k] = v.map(p => p.map(cv));
+    else if (sp.type === "points" && typeof v === "string")
+      params[k] = v.split(/[;\n]/).map(c => c.trim()).filter(Boolean).map(c => c.split(/[\s,]+/).filter(Boolean).map(cv).join(",")).join("; ");
+  }
+  return params;
+}
+function convertUnits(to) {
+  const f = to === "in" ? 1 / 25.4 : 25.4, dp = to === "in" ? 4 : 3;
+  const cv = v => v === "" || v == null || isNaN(+v) ? v : +(+v * f).toFixed(dp);
+  for (const k of ["stock_w", "stock_d", "stock_t", "safe_z", "clearance", "rapid_rate", "max_feed"]) if (job[k] != null) job[k] = cv(job[k]);
+  for (const t of Object.values(job.tools)) for (const k of ["diameter", "feed", "plunge"]) if (t[k] != null) t[k] = cv(t[k]);
+  for (const st of job.steps) convertParams(OPMAP[st.op], st.params, f, dp);
+  for (const [id, m] of Object.entries(opMem)) convertParams(OPMAP[id], m.params, f, dp);
+  memSave();
+  job.units = to;
+}
+
 function field(spec, key, value, path) {
-  const val = value ?? spec.default ?? "";
+  const val = value ?? dflt(spec) ?? "";
   const lab = `<span class="l">${esc(spec.label || key)}${UNIT(spec.type) ? ` <span class="u">${UNIT(spec.type)}</span>` : ""}</span>`;
   const tip = `title="${esc((spec.label || key) + (spec.help ? ": " + spec.help : ""))}"`;
+  const fh = spec.help ? `<span class="fh">${esc(spec.help)}</span>` : "";
   const d = `data-path="${path}" data-type="${spec.type}"`;
   switch (spec.type) {
-    case "bool": return `<div class="f wide" ${tip}>${lab}${seg(path, "bool", [[true, "On"], [false, "Off"]], !!val)}</div>`;
+    case "bool": return `<div class="f wide" ${tip}>${lab}${seg(path, "bool", [[true, "On"], [false, "Off"]], !!val)}${fh}</div>`;
     case "choice":
       // a long list (phones, patterns) would be a wall of buttons: a drop-down instead
-      if (spec.options.length > 8) return `<label class="f wide" ${tip}>${lab}<select ${d}>${spec.options.map(o => `<option${String(o) === String(val) ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`;
-      return `<div class="f wide" ${tip}>${lab}${seg(path, "choice", spec.options.map(o => [o, o]), val)}</div>`;
-    case "longtext": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="5" spellcheck="false">${esc(val)}</textarea></label>`;
+      if (spec.options.length > 8) return `<label class="f wide" ${tip}>${lab}<select ${d}>${spec.options.map(o => `<option${String(o) === String(val) ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>${fh}</label>`;
+      return `<div class="f wide" ${tip}>${lab}${seg(path, "choice", spec.options.map(o => [o, o]), val)}${fh}</div>`;
+    case "longtext": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="5" spellcheck="false">${esc(val)}</textarea>${fh}</label>`;
     case "file": case "image": {
       const has = val && typeof val === "object" && (val.text || val.data);
       const info = !has ? "none loaded" : spec.type === "image" ? `${esc(val.name || "picture")} · ${val.w} × ${val.h} px` : `${esc(val.name || "file")} · ${(val.text.length / 1024).toFixed(1)} KB`;
@@ -22394,13 +22531,13 @@ function field(spec, key, value, path) {
       const f = fontValue(val);
       return `<div class="f wide" ${tip}>${lab}<span class="filebox"><button type="button" class="ib" data-act="pickfont" data-path="${path}">${SVG('<path d="M3 19L8.5 5h1L15 19M5.2 14h7.6"/><path d="M15.5 12.5c1-1.4 2.4-2 3.7-1.6 1.2.4 1.5 1.6 1.3 3.1L20 19M20.4 15.2c-2.4-.4-4.6.2-4.7 2-.1 1.4 1.4 2.1 2.8 1.6 1.2-.4 1.8-1.4 1.9-2.7"/>')}Choose</button><span class="fname fontname" style="${fontCss(f, fontLabel(f))}">${esc(fontLabel(f))}</span></span></div>`;
     }
-    case "points": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="2" placeholder="x,y; x,y">${esc(Array.isArray(val) ? val.map(p => p.join(",")).join("; ") : val)}</textarea></label>`;
-    case "text": return `<label class="f wide" ${tip}>${lab}<input ${d} value="${esc(val)}"></label>`;
+    case "points": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="2" placeholder="x,y; x,y">${esc(Array.isArray(val) ? val.map(p => p.join(",")).join("; ") : val)}</textarea>${fh}</label>`;
+    case "text": return `<label class="f wide" ${tip}>${lab}<input ${d} value="${esc(val)}">${fh}</label>`;
     default: {
       const step = spec.type === "int" ? 1 : "any";
-      const mm = `${spec.min != null ? `min="${spec.min}"` : ""} ${spec.max != null ? `max="${spec.max}"` : ""}`;
+      const mm = `${spec.min != null ? `min="${toUnits(spec, spec.min)}"` : ""} ${spec.max != null ? `max="${toUnits(spec, spec.max)}"` : ""}`;
       const u = UNIT(spec.type);
-      return `<label class="f" ${tip}><span class="l">${esc(spec.label || key)}</span><span class="in"><input type="number" inputmode="decimal" step="${step}" ${mm} ${d} value="${esc(val)}">${u ? `<i class="u">${u}</i>` : ""}</span></label>`;
+      return `<label class="f" ${tip}><span class="l">${esc(spec.label || key)}</span><span class="in"><input type="number" inputmode="decimal" step="${step}" ${mm} ${d} value="${esc(val)}">${u ? `<i class="u">${u}</i>` : ""}</span>${fh}</label>`;
     }
   }
 }
@@ -22427,21 +22564,21 @@ const BITS = [   // key, name, diameter mm, type, V angle, can plunge
   ["v60", "60° V-bit, 1/2 in", 12.7, "vbit", 60], ["v90", "90° V-bit, 1/2 in", 12.7, "vbit", 90],
   ["surf-1", "1 in surfacing bit", 25.4, "flat", 0, false], ["drill-1/8", "1/8 in drill", 3.175, "drill"],
   ["drill-1/4", "1/4 in drill", 6.35, "drill"]];
-const bitPick = attrs => `<select class="bitpick" ${attrs} aria-label="Change bit" title="Pick a bit: sets the name, size and type; feeds and rpm stay">
+const bitPick = attrs => `<select class="bitpick" ${attrs} aria-label="Change bit" title="Pick a bit: sets the name, size, type, and feeds and rpm for the Stock step's material">
   <option value="">Change bit…</option>${BITS.map(b => `<option value="${b[0]}">${esc(b[1])}</option>`).join("")}</select>`;
 const toolNums = () => Object.keys(job.tools).map(Number).sort((a, b) => a - b);
 const stepsUsing = n => job.steps.map((s, i) => +s.tool === +n ? i + 1 : 0).filter(Boolean);
 const nextTool = () => Math.max(0, ...toolNums()) + 1;
-const newTool = n => ({ name: `Tool ${n}`, diameter: job.units === "in" ? 0.125 : 3.175, rpm: 18000, center_cut: true, type: "flat", angle: 0, feed: 1000, plunge: 300 });
+const newTool = n => suggestFeeds({ name: `Tool ${n}`, diameter: fromMm(3.175), rpm: 18000, center_cut: true, type: "flat", angle: 0, feed: fromMm(1000, 1), plunge: fromMm(300, 1) });
 const stepList = a => (a.length > 1 ? "steps " : "step ") + a.join(", ");
 function toolText(n) {
   const t = job.tools[n];
   if (!t) return `T${n} (missing)`;
   return `T${n} · ${t.name || "bit"} · Ø${+(+t.diameter).toFixed(3)} ${UNIT("length")}${t.type === "vbit" && t.angle ? " " + t.angle + "°" : ""}`;
 }
-function setBit(t, key) {
+function setBit(t, key) {   // the bit's name, size and type, and feeds for it
   const b = BITS.find(x => x[0] === key), k = job.units === "in" ? 1 / 25.4 : 1;
-  return Object.assign(t, { name: b[1], diameter: +(b[2] * k).toFixed(4), type: b[3], angle: b[4] || 0, center_cut: b[5] !== false });
+  return suggestFeeds(Object.assign(t, { name: b[1], diameter: +(b[2] * k).toFixed(4), type: b[3], angle: b[4] || 0, center_cut: b[5] !== false }));
 }
 // a bit picked in a step: change that step's tool if no other step uses it, else give the step its own
 function applyBit(key, toolN, stepI) {
@@ -22478,6 +22615,39 @@ const BIT_FOR = {
   "drill.grill": [["drill", "flat"], null], "path.arc": [["flat", "ball", "vbit"], null], "slot.line": [["flat", "ball", "vbit"], null],
   "test.grid": [ALLB, null], "stand.landscape": [["flat", "ball"], null], "guitar.electric": [["flat", "ball"], null]};
 const FALLBACK_BIT = { flat: "flat-1/4", ball: "ball-1/4", vbit: "v60", drill: "drill-1/8" };
+// A new step is placed on the middle of the stock (when its size is set). Projects lay out their own sheet.
+function centreOnStock(opId, p) {
+  const W = +job.stock_w, D = +job.stock_d, op = OPMAP[opId];
+  if (!(W > 0 && D > 0) || !op || /^(guitar|box|stand|marine)\./.test(opId)) return p;
+  const P = op.params, g = k => +(p[k] ?? dflt(P[k])), r = v => +(+v).toFixed(IN() ? 4 : 2), out = { ...p };
+  if (opId === "facing.zigzag" || opId === "drill.grid") return Object.assign(out, { x: 0, y: 0, width: r(W), length: r(D) });
+  if (P.cx && P.cy) return Object.assign(out, { cx: r(W / 2), cy: r(D / 2) });
+  if (P.origin && P.origin.options?.includes("centre") && P.x && P.y) return Object.assign(out, { origin: "centre", x: r(W / 2), y: r(D / 2) });
+  if (P.x && P.y && P.width && (P.length || P.height)) {
+    const lk = P.length ? "length" : "height";
+    return Object.assign(out, { x: r(Math.max(0, (W - g("width")) / 2)), y: r(Math.max(0, (D - g(lk)) / 2)) });
+  }
+  if (opId === "slot.line") {
+    const dx = g("x1") - g("x0"), dy = g("y1") - g("y0");
+    return Object.assign(out, { x0: r(W / 2 - dx / 2), y0: r(D / 2 - dy / 2), x1: r(W / 2 + dx / 2), y1: r(D / 2 + dy / 2) });
+  }
+  if (opId === "engrave.ruler") {
+    const L = g("length");
+    return (p.axis ?? P.axis?.default) === "Y" ? Object.assign(out, { x: r(W / 2), y: r(Math.max(0, (D - L) / 2)) })
+      : Object.assign(out, { x: r(Math.max(0, (W - L) / 2)), y: r(D / 2) });
+  }
+  if (P.points?.type === "points") {   // a list of holes: move its middle to the stock's
+    const raw = p.points ?? dflt(P.points);
+    const pts = String(raw).split(/[;\n]/).map(c => c.trim()).filter(Boolean).map(c => c.split(/[\s,]+/).filter(Boolean).map(Number));
+    if (pts.length && pts.every(q => q.length === 2 && q.every(Number.isFinite))) {
+      const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]);
+      const mx = (Math.min(...xs) + Math.max(...xs)) / 2, my = (Math.min(...ys) + Math.max(...ys)) / 2;
+      out.points = pts.map(([x, y]) => `${r(x - mx + W / 2)},${r(y - my + D / 2)}`).join("; ");
+    }
+  }
+  return out;
+}
+
 function autoTool(opId, remembered) {
   const [types, preset] = BIT_FOR[opId] || [["flat"], "flat-1/4"];
   const pb = preset && BITS.find(b => b[0] === preset);
@@ -22497,6 +22667,39 @@ function autoTool(opId, remembered) {
   return { tool: n, added: `T${n}, a ${job.tools[n].name}` };
 }
 
+// Feeds and speeds: the scanner's chip-load figures (inch per tooth at 1/8, 1/4, 3/8, 1/2 in) for the
+// Stock step's material, aimed at the low end and kept under the machine's fastest feed.
+const MATERIALS = {   // id: [label, chip ranges, plunge share of the feed]
+  softwood: ["Softwood", [[.003, .005], [.009, .011], [.015, .018], [.019, .021]], .33],
+  hardwood: ["Hardwood", [[.002, .004], [.008, .010], [.013, .015], [.016, .018]], .25],
+  plywood: ["Plywood", [[.003, .006], [.010, .012], [.015, .017], [.019, .021]], .33],
+  mdf: ["MDF", [[.004, .007], [.013, .016], [.020, .023], [.024, .027]], .33],
+  acrylic: ["Acrylic", [[.002, .004], [.006, .008], [.008, .010], [.010, .012]], .25],
+  hdpe: ["HDPE", [[.003, .006], [.007, .010], [.010, .012], [.012, .016]], .33],
+  aluminium: ["Aluminium", [[.0005, .001], [.001, .002], [.002, .003], [.003, .004]], .2]};
+function chipLo(mat, d) {   // the low end of the chip load, mm per tooth, for a cutting diameter d mm
+  const A = [3.175, 6.35, 9.525, 12.7], t = (MATERIALS[mat] || MATERIALS.softwood)[1];
+  d = Math.max(0.2, d);
+  if (d <= A[0]) return t[0][0] * d / A[0] * 25.4;
+  if (d >= A[3]) return t[3][0] * 25.4;
+  for (let a = 0; a < 3; a++) if (d <= A[a + 1]) return (t[a][0] + (t[a + 1][0] - t[a][0]) * (d - A[a]) / (A[a + 1] - A[a])) * 25.4;
+}
+function suggestFeeds(t) {   // sets t.rpm, t.feed, t.plunge for the job's material and machine; returns t
+  const mat = job.material || "softwood", d = mmOf(+t.diameter || 3.175);
+  // V-bits and ball noses cut with less than their diameter at a usual depth
+  const deff = t.type === "vbit" && t.angle > 0 ? Math.max(0.3, Math.min(d, 2 * 1.5 * Math.tan(t.angle * Math.PI / 360)))
+    : t.type === "ball" ? d * 0.87 : d;
+  const z = d < 1.6 ? 1 : 2, chip = chipLo(mat, deff) * (t.type === "drill" ? 0.5 : 1);
+  const top = mmOf(+job.max_feed || fromMm(3000, 1)), rlo = +job.rpm_min || 8000, rhi = +job.rpm_max || 24000;
+  let r = Math.min(Math.max(+t.rpm || 18000, rlo), rhi), f = r * z * chip;
+  if (f > top) { r = Math.min(Math.max(top / (z * chip), rlo), rhi); f = Math.min(top, r * z * chip); }
+  const share = t.type === "drill" ? 1 : (MATERIALS[mat] || MATERIALS.softwood)[2];
+  t.rpm = Math.round(r / 100) * 100;
+  t.feed = fromMm(Math.round(f), 1);
+  t.plunge = fromMm(Math.max(20, Math.round(Math.min(f * share, top / 3))), 1);
+  return t;
+}
+
 // Nothing is refused and nothing asks "are you sure": a change that removes something says what it
 // did, with Undo for 10 s.
 const snap = () => ({ job: structuredClone(job), section });
@@ -22504,9 +22707,9 @@ let undoTimer = 0;
 function undoBar(msg, before) {
   let bar = $("#undo");
   if (!bar) { bar = document.createElement("div"); bar.id = "undo"; bar.setAttribute("role", "status"); document.body.appendChild(bar); }
-  bar.innerHTML = `<span>${esc(msg)}</span><button type="button">Undo</button>`;
+  bar.innerHTML = `<span>${esc(msg)}</span>${before ? '<button type="button">Undo</button>' : ""}`;
   bar.hidden = false;
-  bar.querySelector("button").onclick = () => {
+  if (before) bar.querySelector("button").onclick = () => {
     job = normalize(before.job); section = before.section; bar.hidden = true; clearTimeout(undoTimer);
     renderJob(); schedule();
   };
@@ -22733,10 +22936,18 @@ function renderJob() {
     const op = OPMAP[s.op];
     const isOpen = open.has(s.id);
     if (!op) return `<div class="step"><div class="step-h"><span class="n">${i + 1}</span><span class="name" style="color:var(--stop)">Unknown ${esc(s.op)}</span>${ib("del", i, "del", "Delete step", "del")}</div></div>`;
-    const fields = Object.entries(op.params).filter(([, spec]) => shown(spec, s.params, op.params))
-      .map(([k, spec]) => spec.stock && +job.stock_t > 0
+    const one = ([k, spec]) => spec.stock && +job.stock_t > 0
         ? field(Object.assign({}, spec, { label: spec.label + " (Stock)", help: "the job's stock thickness, shared with the Stock step and every operation that uses one" }), k, job.stock_t, "stock_t")
-        : field(spec, k, s.params[k], `steps.${i}.params.${k}`)).join("");
+        : field(spec, k, s.params[k], `steps.${i}.params.${k}`);
+    // the fields that shape the cut first; machining details and the Origin move under More settings
+    const vis = Object.entries(op.params).filter(([, spec]) => shown(spec, s.params, op.params));
+    const POS = new Set(["place", "place_x", "place_y"]);
+    const basic = vis.filter(([k, sp]) => !sp.adv && !POS.has(k)), adv = vis.filter(([k, sp]) => sp.adv && !POS.has(k)), pos = vis.filter(([k]) => POS.has(k));
+    const changed = [...adv, ...pos].filter(([k, sp]) => s.params[k] !== undefined && s.params[k] !== "" && String(s.params[k]) !== String(dflt(sp))).length;
+    const fields = basic.map(one).join("") + `</div><details class="more" data-id="${s.id}"${moreOpen.has(s.id) ? " open" : ""}>
+      <summary>More settings <span class="cnt">${adv.length + pos.length} · ${changed ? changed + " changed" : "defaults"}</span></summary>
+      <div class="grid">${adv.map(one).join("")}</div>
+      ${pos.length ? `<div class="subh">Place by a point of the cut</div><div class="grid">${pos.map(one).join("")}</div>` : ""}</details><div>`;
     const fl = stepFlag(i);
     return `<div class="step ${isOpen ? "open" : ""} ${s.enabled ? "" : "off"}" data-id="${s.id}">
       <div class="step-h" data-act="toggle" data-i="${i}" title="${esc(op.name)}${op.blurb ? ": " + esc(op.blurb) : ""}${fl.tip ? " | " + esc(fl.tip) : ""}">
@@ -22750,7 +22961,7 @@ function renderJob() {
           ${ib("del", i, "del", "Delete", "del")}
         </span>
       </div>
-      <div class="step-b"><div class="bitline"><span class="l">Bit</span><span class="bitnow">${esc(toolText(s.tool))}</span>${bitPick(`data-step="${i}"`)}</div>${op.description ? `<details class="about"><summary>About this operation</summary><p>${esc(op.description)}</p></details>` : ""}<div class="grid">${fields}</div></div></div>`;
+      <div class="step-b">${s.fromMem ? `<div class="memnote">Using your last ${esc(op.name)} settings<button class="ib" data-act="reset" data-i="${i}">Defaults</button><button class="ib" data-act="memok" data-i="${i}">Keep</button></div>` : ""}<div class="bitline"><span class="l">Bit</span><span class="bitnow">${esc(toolText(s.tool))}</span>${bitPick(`data-step="${i}"`)}</div>${op.description ? `<details class="about"><summary>About this operation</summary><p>${esc(op.description)}</p></details>` : ""}<div class="grid">${fields}</div></div></div>`;
   }).join("").replace(/data-act="up" data-i="0"/, '$& disabled').replace(new RegExp(`data-act="down" data-i="${last}"`), '$& disabled');
 
   const tools = Object.keys(job.tools).sort((a, b) => a - b).map(n => {
@@ -22787,20 +22998,25 @@ function renderJob() {
       </div>
       <div class="f wide" title="Where the machine's X0 Y0 is on the stock. Anything but front-left needs the width and depth."><span class="l">Work zero</span>${seg("zero", "text", [["front-left", "Front-left"], ["centre", "Centre"], ["back-left", "Back-left"], ["front-right", "Front-right"], ["back-right", "Back-right"]], job.zero || "front-left")}</div>
       <div class="help">Z0 = the top of the stock.</div>
+      <div class="f wide" title="Sets the feeds and rpm suggested for every bit"><span class="l">Material</span>${seg("material", "text", Object.entries(MATERIALS).map(([k, m]) => [k, m[0]]), job.material || "softwood")}<span class="fh">feeds and rpm of every bit follow it</span></div>
       ${next("tools", "Next: tools")}`,
     setup: `
       <div class="f wide"><span class="l">Machine</span>${seg("post", "text", POSTS.map(p => [p.name, POSTSHORT[p.name] || p.label]), job.post)}</div>
-      <div class="f wide" title="inches: every number, including the defaults, is read as inches; check each field"><span class="l">Units</span>${seg("units", "text", [["mm", "Millimeters"], ["in", "Inches"]], job.units === "in" ? "in" : "mm")}</div>
+      <div class="f wide" title="Switching converts every size, depth and feed in the job (Undo puts them back)"><span class="l">Units</span>${seg("units", "text", [["mm", "Millimeters"], ["in", "Inches"]], job.units === "in" ? "in" : "mm")}</div>
       <div class="f wide" title="Default for every operation set to auto. Climb: better finish, needs a rigid machine with no backlash. Conventional: safer on belt-driven or loose machines."><span class="l">Cut direction</span>${seg("direction", "text", [["climb", "Climb"], ["conventional", "Conventional"]], job.direction || "climb")}</div>
       <div class="grid" style="margin-top:6px">
         ${field({ type: "length", label: "Safe Z" }, "", job.safe_z, "safe_z")}
         ${field({ type: "length", label: "Clearance", help: "above stock top" }, "", job.clearance, "clearance")}
         ${field({ type: "feed", label: "Rapid", help: "for time estimates" }, "", job.rapid_rate, "rapid_rate")}
+        ${field({ type: "feed", label: "Fastest feed", help: "the suggested feeds stay under it" }, "", job.max_feed ?? fromMm(3000, 1), "max_feed")}
+        ${field({ type: "rpm", label: "Spindle min", help: "slowest rpm the spindle runs" }, "", job.rpm_min ?? 8000, "rpm_min")}
+        ${field({ type: "rpm", label: "Spindle max", help: "fastest rpm" }, "", job.rpm_max ?? 24000, "rpm_max")}
       </div>`,
     tools: `
       <div class="tool-head"><span></span><span>Name</span><span>Ø ${UNIT("length")}</span><span>rpm</span><span title="Center-cutting (can plunge)">Plunge</span><span></span></div>
       <div class="tools">${tools}</div>
-      <button class="ib wide-btn" data-act="addtool">${SVG(IC.plus)}Add tool</button>
+      <div class="toolbtns"><button class="ib wide-btn" data-act="addtool">${SVG(IC.plus)}Add tool</button>
+      <button class="ib wide-btn" data-act="feeds" title="Feeds and rpm for every tool from the chip load for ${esc(MATERIALS[job.material || "softwood"][0].toLowerCase())} (Stock step), under the Fastest feed (Machine)">Suggest feeds</button></div>
       ${next("ops", "Next: operations")}`,
     ops: `
       ${stockSet ? "" : `<div class="help hint">No stock size yet: set it to see the block in the preview and catch cuts that run off it. <button class="ib" data-act="sec" data-v="stock">Stock</button></div>`}
@@ -22826,6 +23042,7 @@ const GROUP_KEY = "cheeseshop.groups.v1";
 let groupOpen = (() => { try { return JSON.parse(localStorage.getItem(GROUP_KEY) || "null"); } catch (e) { return null; } })()
   || { cut: true, holes: true, carve: true, surface: true, projects: false, test: false };
 let pickerOpen = false, opQuery = "";
+const moreOpen = new Set();   // steps whose More settings are open
 function opGroups() {
   const rank = id => { const k = OP_ORDER.indexOf(id); return k < 0 ? 999 : k; };
   return GROUPS.map(([k, name, cats]) => [k, name, OPS.filter(o => !o.hidden && cats.includes(o.category))
@@ -22867,7 +23084,7 @@ function filterOps(q) {   // narrow the open picker as you type, without redrawi
 
 // a closed step's one line: its size or depth, and whether the last run warned about it
 function stepSummary(s, op) {
-  const v = k => s.params[k] ?? op.params[k]?.default, u = UNIT("length");
+  const v = k => s.params[k] ?? (op.params[k] && dflt(op.params[k])), u = UNIT("length");
   if (op.params.through && v("through")) return "through";
   if (op.params.depth && v("depth") !== undefined && v("depth") !== "") return `${+(+v("depth")).toFixed(3)} ${u} deep`;
   return "";
@@ -22875,7 +23092,9 @@ function stepSummary(s, op) {
 function stepFlag(i) {
   if (!result || !job.steps[i]?.enabled) return { cls: "", mark: "", tip: "" };
   const tag = `step ${i + 1} (`;
-  if (!result.ok) return result.error?.startsWith(tag) ? { cls: "err", mark: "✕", tip: result.error } : { cls: "", mark: "", tip: "" };
+  if (!result.ok) return result.step === i + 1 || result.error?.startsWith(tag) ? { cls: "err", mark: "✕", tip: result.error } : { cls: "", mark: "", tip: "" };
+  const se = (result.step_errors || []).find(e => e.step === i + 1);
+  if (se) return { cls: "err", mark: "✕", tip: se.error + " (left out of the G-code)" };
   const w = (result.warnings || []).filter(x => x.startsWith(tag));
   return w.length ? { cls: "warn", mark: "!", tip: w.join(" | ") } : { cls: "ok", mark: "✓", tip: "" };
 }
@@ -22886,14 +23105,14 @@ function renderDro() {
   if (!el || SCAN_ONLY) return;
   const u = job.units === "in" ? "in" : "mm", n = v => +(+v || 0).toFixed(2);
   const stock = +job.stock_w > 0 && +job.stock_d > 0 ? `${n(job.stock_w)}×${n(job.stock_d)}${+job.stock_t > 0 ? "×" + n(job.stock_t) : ""}` : "not set";
-  const ok = result?.ok, nw = ok ? (result.warnings || []).length : 0;
+  const ok = result?.ok, nw = ok ? (result.warnings || []).length : 0, ne = ok ? (result.step_errors || []).length : 0;
   const parts = [["setup", "Machine", POSTSHORT[job.post] || job.post || "–"], ["setup", "Units", u],
     ["stock", "Stock " + u, stock, stock === "not set" ? "warn" : ""],
     ["tools", "Tools", Object.keys(job.tools).sort((a, b) => a - b).map(k => "T" + k).join(" ") || "none"],
     ["ops", "Steps", String(job.steps.filter(s => s.enabled).length)],
     ["ops", "Est. time", ok ? "~" + fmtTime(result.time_s) : "–"],
-    ["ops", "Status", !job.steps.length ? "empty" : !result || (!ok && !result.error) ? "…" : !ok ? "error" : nw ? `${nw} warning${nw > 1 ? "s" : ""}` : "ok",
-     !job.steps.length || !result || (!ok && !result.error) ? "" : !ok ? "err" : nw ? "warn" : "ok"]];
+    ["ops", "Status", !job.steps.length ? "empty" : !result || (!ok && !result.error) ? "…" : !ok ? "error" : ne ? `${ne} left out` : nw ? `${nw} warning${nw > 1 ? "s" : ""}` : "ok",
+     !job.steps.length || !result || (!ok && !result.error) ? "" : !ok || ne ? "err" : nw ? "warn" : "ok"]];
   el.innerHTML = parts.map(([sec, k, v, cls]) => `<button data-act="sec" data-v="${sec}" title="Open ${sec === "setup" ? "machine settings" : sec}"><span class="k">${esc(k)}</span><span class="v ${cls || ""}">${esc(v)}</span></button>`).join("");
 }
 
@@ -22950,7 +23169,7 @@ function setPath(path, raw, type, el) {
   else if (type === "int") v = raw === "" ? "" : parseInt(raw, 10);
   else if (!["text", "longtext", "choice", "points", "font"].includes(type)) v = raw === "" ? "" : parseFloat(raw);
   o[keys.at(-1)] = v;
-  if (keys[0] === "steps" && (keys[2] === "params" || keys[2] === "tool") && job.steps[+keys[1]]) remember(job.steps[+keys[1]]);
+  if (keys[0] === "steps" && (keys[2] === "params" || keys[2] === "tool") && job.steps[+keys[1]]) { remember(job.steps[+keys[1]]); delete job.steps[+keys[1]].fromMem; }
 }
 
 $("#pane-job").addEventListener("input", e => {
@@ -22958,6 +23177,11 @@ $("#pane-job").addEventListener("input", e => {
   if (el.matches(".opq")) return filterOps(el.value);
   if (el.matches(".bitpick")) return applyBit(el.value, el.dataset.tool, el.dataset.step === undefined ? undefined : +el.dataset.step);
   if (!el.dataset.path) return;
+  if (el.type === "number" && el.value !== "") {   // out of range: marked, and the last good value kept until you leave
+    const v = +el.value, bad = (el.min !== "" && v < +el.min) || (el.max !== "" && v > +el.max);
+    el.closest(".in, label")?.classList.toggle("bad", bad);
+    if (bad) return;
+  }
   setPath(el.dataset.path, el.value, el.dataset.type, el);
   if (el.tagName === "SELECT") renderJob();   // other fields may show or hide with it
   if (/^stock_/.test(el.dataset.path)) { sim = null; if (!view.userMoved) fit(); draw(); }
@@ -23008,6 +23232,23 @@ function onAct(e) {
     t.setAttribute("aria-pressed", on); t.classList.toggle("on", on);
     return schedule();
   }
+  if (a === "pick" && t.dataset.path === "units" && t.dataset.v !== (IN() ? "in" : "mm")) {
+    const before = snap();
+    convertUnits(t.dataset.v); renderJob(); schedule();
+    return undoBar(`Every size and feed is converted to ${t.dataset.v === "in" ? "inches" : "millimetres"}`, before);
+  }
+  if (a === "pick" && t.dataset.path === "material" && t.dataset.v !== (job.material || "softwood")) {
+    const before = snap();
+    job.material = t.dataset.v; Object.values(job.tools).forEach(suggestFeeds); renderJob(); schedule();
+    return undoBar(`Feeds and rpm of ${toolNums().map(n => "T" + n).join(", ")} set for ${MATERIALS[t.dataset.v][0].toLowerCase()}`, before);
+  }
+  if (a === "feeds") {
+    const before = snap();
+    Object.values(job.tools).forEach(suggestFeeds); renderJob(); schedule();
+    return undoBar(`Feeds and rpm of every tool set for ${MATERIALS[job.material || "softwood"][0].toLowerCase()}`, before);
+  }
+  if (a === "gostep") return openStep(i);
+  if (a === "fix") return applyFix(i, JSON.parse(t.dataset.fix));
   if (a === "pick") {
     const v = t.dataset.type === "bool" ? t.dataset.v === "true" : t.dataset.v;
     setPath(t.dataset.path, v, t.dataset.type === "bool" ? "text" : t.dataset.type, t);
@@ -23019,7 +23260,8 @@ function onAct(e) {
   if (a === "add") {
     const m = recall(t.dataset.op);
     const at = autoTool(t.dataset.op, m.tool);
-    const ns = { id: uid(), op: t.dataset.op, tool: at.tool, enabled: true, params: m.params };
+    const ns = { id: uid(), op: t.dataset.op, tool: at.tool, enabled: true, params: centreOnStock(t.dataset.op, m.params) };
+    if (Object.keys(m.params).length) ns.fromMem = true;
     if (at.added) said = `Added ${at.added}, for ${OPMAP[t.dataset.op]?.name || t.dataset.op}`;
     S.push(ns); open.clear(); open.add(ns.id);
     pickerOpen = false; opQuery = "";
@@ -23028,7 +23270,8 @@ function onAct(e) {
   if (a === "up") [S[i - 1], S[i]] = [S[i], S[i - 1]];
   if (a === "down") [S[i + 1], S[i]] = [S[i], S[i + 1]];
   if (a === "dup") { const c = structuredClone(S[i]); c.id = uid(); S.splice(i + 1, 0, c); open.add(c.id); }
-  if (a === "reset") { S[i].params = {}; delete opMem[S[i].op]; memSave(); said = `Step ${i + 1} is back to its defaults`; }
+  if (a === "reset") { S[i].params = centreOnStock(S[i].op, {}); delete S[i].fromMem; delete opMem[S[i].op]; memSave(); said = `Step ${i + 1} is back to its defaults`; }
+  if (a === "memok") delete S[i].fromMem;
   if (a === "addtool") { const n = nextTool(); job.tools[n] = newTool(n); }
   if (a === "deltool") {   // steps on it move to the nearest tool left; the last tool gives way to a fresh T1
     const n = +t.dataset.n, used = stepsUsing(n);
@@ -23065,6 +23308,15 @@ $("#pane-job").addEventListener("mouseup", e => {
 });
 $("#pane-job").addEventListener("focusout", e => {
   const el = e.target;
+  if (el.type === "number" && el.value !== "" && el.dataset.path) {   // limit an out-of-range number to the nearest it can be
+    const v = +el.value, lo = el.min !== "" ? +el.min : -Infinity, hi = el.max !== "" ? +el.max : Infinity;
+    if (v < lo || v > hi) {
+      const c = Math.min(hi, Math.max(lo, v)), lab = el.closest(".f")?.querySelector(".l")?.firstChild?.textContent?.trim() || "That field";
+      el.value = c; el.closest(".in, label")?.classList.remove("bad");
+      setPath(el.dataset.path, String(c), el.dataset.type, el); schedule();
+      undoBar(`${lab} ${v < lo ? "can't be under" : "can't be over"} ${c}: set to ${c}`, null);
+    }
+  }
   if (el.dataset.prev === undefined) return;
   if (el.value === "") { el.value = el.dataset.prev; setPath(el.dataset.path, el.value, el.dataset.type, el); schedule(); }
   delete el.dataset.prev;
@@ -23079,7 +23331,10 @@ $("#pane-job").addEventListener("keydown", e => {
   }
 });
 $("#pane-job").addEventListener("click", onAct);
-$("#pane-job").addEventListener("toggle", e => { if (e.target.matches?.(".scanset")) scanSetOpen = e.target.open; }, true);
+$("#pane-job").addEventListener("toggle", e => {
+  if (e.target.matches?.(".scanset")) scanSetOpen = e.target.open;
+  if (e.target.matches?.("details.more")) e.target.open ? moreOpen.add(e.target.dataset.id) : moreOpen.delete(e.target.dataset.id);
+}, true);
 $("#pane-job").addEventListener("focusout", () => setTimeout(() => { if (scanPending) renderScanRes(); }));
 $("#scanfile").addEventListener("change", async e => {
   const f = e.target.files[0]; e.target.value = "";
@@ -23094,6 +23349,7 @@ document.addEventListener("drop", async e => {
   loadScan(f.name, await f.text());
 });
 $("#proj").addEventListener("click", onAct);
+$("#msgs").addEventListener("click", onAct);
 $("#dro").addEventListener("click", onAct);
 
 // Saves go into one folder picked on the first save and remembered after
@@ -23162,19 +23418,77 @@ function renderOutput() {
     if (m) { m.className = "flag " + f.cls; m.textContent = f.mark; }
   });
 }
+// a message about a step: "Step 2 · Pocket: circle" opens it; a fix, when there is one, is a button
+function msgRow(cls, text, step, fix) {
+  text = String(text || "");
+  const mt = /^step (\d+)\b/.exec(text);
+  step = step || (mt ? +mt[1] : 0);
+  const s = job.steps[step - 1], name = s && OPMAP[s.op]?.name;
+  if (s && text.startsWith(`step ${step} (${name})`)) text = text.slice(`step ${step} (${name})`.length).replace(/^:?\s*/, "");
+  else if (mt) text = text.slice(mt[0].length).replace(/^:?\s*/, "");
+  const go = s ? `<button class="lnk" data-act="gostep" data-i="${step - 1}" title="Open step ${step}">Step ${step}${name ? " · " + esc(name) : ""}</button>` : "";
+  const fx = s && fix ? `<button class="fixit" data-act="fix" data-i="${step - 1}" data-fix="${esc(JSON.stringify(fix))}">${esc(fixLabel(s, fix))}</button>` : "";
+  return `<div class="${cls}">${go}${go ? " " : ""}${esc(text)}${fx}</div>`;
+}
+function fixLabel(s, fix) {
+  if (fix.set) return Object.entries(fix.set).map(([k, v]) => `Set ${OPMAP[s.op]?.params[k]?.label || k} to ${+(+v).toFixed(4)}`).join(", ");
+  if (fix.bit_under) return "Use a smaller bit";
+  if (fix.bit) return `Use a ${BITS.find(b => b[0] === fix.bit)?.[1] || fix.bit}`;
+  if (fix.goto) return `Open ${fix.goto === "stock" ? "Stock" : fix.goto}`;
+  if (fix.tool) return `Use T${fix.tool}`;
+  return "Fix";
+}
+function openStep(i, field) {   // show one step, open, scrolled into view and flashed
+  const s = job.steps[i];
+  if (!s) return;
+  if (scanOn) setScan(false);
+  section = "ops"; open.add(s.id); renderJob(); showTab("job");
+  const el = $(`#pane-job .step[data-id="${s.id}"]`);
+  if (!el) return;
+  el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1200);
+  hiStep = i + 1; draw(); clearTimeout(hiTimer); hiTimer = setTimeout(() => { hiStep = 0; draw(); }, 2000);
+  if (field) el.querySelector(`[data-path="steps.${i}.params.${field}"]`)?.focus();
+}
+let hiStep = 0, hiTimer = 0;
+function applyFix(i, fix) {
+  const s = job.steps[i], before = snap();
+  let msg = "";
+  if (fix.set) { Object.assign(s.params, fix.set); msg = `Step ${i + 1}: ${fixLabel(s, fix).replace(/^Set/, "set")}`; open.add(s.id); }
+  else if (fix.goto) { section = fix.goto; renderJob(); showTab("job"); $(`[data-path="stock_t"]`)?.focus(); return; }
+  else if (fix.tool) { s.tool = fix.tool; msg = `Step ${i + 1} now uses T${fix.tool}`; }
+  else if (fix.bit || fix.bit_under) {
+    const cur = job.tools[s.tool], type = fix.bit ? BITS.find(b => b[0] === fix.bit)?.[3] : (cur?.type || "flat");
+    const fits = n => (job.tools[n].type || "flat") === type && (fix.bit_under ? +job.tools[n].diameter < fix.bit_under - 1e-9 : true)
+      && (!fix.bit || type !== "vbit" || +job.tools[n].angle > 0);
+    const have = toolNums().filter(fits).sort((a, b) => job.tools[b].diameter - job.tools[a].diameter)[0];
+    if (have) { s.tool = have; msg = `Step ${i + 1} now uses T${have}, a ${job.tools[have].name}`; }
+    else {
+      const lim = fix.bit_under && mmOf(fix.bit_under);
+      const key = fix.bit || BITS.filter(b => b[3] === type && b[2] < lim - 1e-9).sort((a, b) => b[2] - a[2])[0]?.[0];
+      if (key) return applyBit(key, undefined, i);
+      const n = nextTool();   // smaller than any common bit: a bit of half the size, to edit in Tools
+      job.tools[n] = suggestFeeds({ ...newTool(n), name: `${+fromMm(lim / 2)} ${UNIT("length")} ${type === "ball" ? "ball nose" : "flat end mill"}`, diameter: fromMm(lim / 2), type });
+      s.tool = n; msg = `Step ${i + 1} now uses T${n}, a ${job.tools[n].name}`;
+    }
+  }
+  renderJob(); schedule(); undoBar(msg, before);
+}
 function renderOutput0() {
   const m = $("#msgs"), st = $("#stats"), g = $("#gcode");
   if (!result.ok) {
     const empty = scanOn ? !scanFile || !result.error : !job.steps.some(s => s.enabled);
-    m.innerHTML = empty ? `<div style="color:var(--muted)">${scanOn ? (scanFile ? "" : "Load a G-code file to scan it.") : "Add an operation to start."}</div>` : `<div class="err">${esc(result.error)}</div>`;
+    m.innerHTML = empty ? `<div style="color:var(--muted)">${scanOn ? (scanFile ? "" : "Load a G-code file to scan it.") : "Add an operation to start."}</div>`
+      : scanOn ? `<div class="err">${esc(result.error)}</div>` : msgRow("err", result.error, result.step, result.fix);
     if (empty) { st.innerHTML = ""; g.innerHTML = ""; draw(); }
     $("#cv").style.opacity = .35;
     return;
   }
   $("#cv").style.opacity = 1;
   m.innerHTML = (saveFailed ? `<div class="warn">This job is too big for the browser to keep (or storage is off) - use Export to save it.</div>` : "") +
+    (scanOn ? "" : (result.step_errors || []).map(e => msgRow("err", e.error + " - left out of the G-code", e.step, e.fix)).join("")) +
     (result.notes || []).map(n => `<div class="note">${esc(n)}</div>`).join("") +
-    result.warnings.map(w => `<div class="warn">${esc(w)}</div>`).join("");
+    result.warnings.map(w => scanOn ? `<div class="warn">${esc(w)}</div>` : msgRow("warn", w)).join("");
   const b = result.cut_bounds || result.bounds;
   st.innerHTML = [["Lines", result.lines], ["Cycle time", "~" + fmtTime(result.time_s)], ["X cut", rng(b, 0)], ["Y cut", rng(b, 1)], ["Z cut", rng(b, 2)]]
     .map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${k}</span></div>`).join("");
@@ -23304,6 +23618,12 @@ function draw() {
     ctx.strokeStyle = `rgba(${Math.round(156 + 90 * d)},${Math.round(114 + 110 * d)},${Math.round(36 + 102 * d)},${.45 + .55 * d})`;
     ctx.stroke(bands[b]); ctx.stroke(holes[b]);
   }
+  const hb = !side && hiStep && (result?.step_boxes || []).find(b => b.step === hiStep);
+  if (hb) {
+    ctx.save(); ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5; ctx.strokeStyle = "#f5c35a";
+    ctx.strokeRect(X(hb.box[0]) - 4, Y(hb.box[3]) - 4, (hb.box[2] - hb.box[0]) * view.s + 8, (hb.box[3] - hb.box[1]) * view.s + 8);
+    ctx.restore();
+  }
 }
 
 // the stock: its outline from above, or its thickness from the side
@@ -23416,7 +23736,29 @@ cv.addEventListener("pointermove", e => {
   }
   view.userMoved = true; draw();
 });
-const up = e => { ptrs.delete(e.pointerId); pinch0 = null; };
+let downAt = null;
+cv.addEventListener("pointerdown", e => { downAt = ptrs.size === 1 ? [e.offsetX, e.offsetY, performance.now()] : null; });
+const up = e => {
+  ptrs.delete(e.pointerId); pinch0 = null;
+  if (e.type !== "pointerup" || !downAt || ptrs.size) return;
+  const [x0, y0, t0] = downAt; downAt = null;
+  if (Math.hypot(e.offsetX - x0, e.offsetY - y0) > 5 || performance.now() - t0 > 600) return;   // a drag, not a click
+  const i = stepAt(e.offsetX, e.offsetY);
+  if (i >= 0) openStep(i);
+};
+function stepAt(px, py) {   // the step whose cut is under the screen point (the smallest one there), or -1
+  if (scanOn || view.mode === "side" || !result?.ok) return -1;
+  const wx = (px - view.ox) / view.s, wy = (view.oy - py) / view.s, pad = 4 / view.s;
+  const hits = (result.step_boxes || []).filter(({ box: b }) => wx >= b[0] - pad && wx <= b[2] + pad && wy >= b[1] - pad && wy <= b[3] + pad)
+    .sort((a, b) => (a.box[2] - a.box[0]) * (a.box[3] - a.box[1]) - (b.box[2] - b.box[0]) * (b.box[3] - b.box[1]));
+  return hits.length ? hits[0].step - 1 : -1;
+}
+cv.addEventListener("pointermove", e => {
+  if (ptrs.size) return;
+  const i = stepAt(e.offsetX, e.offsetY);
+  cv.style.cursor = i >= 0 ? "pointer" : "";
+  cv.title = i >= 0 ? `Step ${i + 1} · ${OPMAP[job.steps[i]?.op]?.name || ""}: click to open it` : "";
+});
 cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
 cv.addEventListener("wheel", e => { e.preventDefault(); zoomAt(e.offsetX, e.offsetY, Math.exp(-e.deltaY * .0015)); view.userMoved = true; draw(); }, { passive: false });
 cv.addEventListener("dblclick", () => { fit(); draw(); });

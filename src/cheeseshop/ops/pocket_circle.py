@@ -30,7 +30,7 @@ def generate(p, ctx):
     r = ctx.tool.radius
     Rw = p["diameter"] / 2 - r  # tool-center radius at the wall
     if Rw < -1e-9:
-        raise ParamError(f"hole is smaller than the {ctx.tool.diameter:g} tool")
+        raise ParamError(f"hole is smaller than the {ctx.tool.diameter:g} tool", fix={"bit_under": p["diameter"]})
     Rw = max(Rw, 0.0)
     fa = p["finish"]
     if fa >= Rw - 1e-9 and fa > 0:

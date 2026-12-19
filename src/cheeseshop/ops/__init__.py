@@ -17,6 +17,26 @@ PLACE = {
 }
 
 
+# Fields for how the bit cuts rather than what is cut: the page shows them under "More settings".
+# An op can say otherwise with "adv": True / False on the field.
+ADVANCED = {"feed", "plunge", "direction", "stepdown", "stepover", "entry", "ramp_angle", "breakthrough", "finish", "pattern",
+            "fStep", "rStep", "rDown", "rAllow", "fDir", "passDepth", "res", "clearStepover", "tipDia", "flatClear",
+            "peck", "retract", "dwell", "travel", "order", "route", "tab_spacing", "tab_width", "tab_height", "tab_holes",
+            "tabW", "tabH", "tabWidth", "tabHeight", "kerning", "ligatures", "contextual", "swash", "salt", "ss",
+            "features", "tracking", "lineSpacing", "guideOffset", "flip", "mirror", "slotStep", "allow", "band",
+            "gap", "partGap", "rotateOn", "finish_stepover", "allowance", "toolSmooth", "denoise", "gamma"}
+PLACE_KEYS = set(PLACE)
+
+
+def advanced(key, spec):
+    if "adv" in spec:
+        return spec
+    cut_dir = key != "direction" or spec.get("label") == "Cut direction"   # lettering's direction is the text's
+    if key in PLACE_KEYS or (key in ADVANCED and cut_dir):
+        return {**spec, "adv": True}
+    return spec
+
+
 def _discover():
     for info in pkgutil.iter_modules(__path__):
         if info.name.startswith("_"):
@@ -26,7 +46,7 @@ def _discover():
             oid = mod.META["id"]
             if oid in _REGISTRY:
                 raise RuntimeError(f"duplicate op id {oid}")
-            mod.PARAMS = {**PLACE, **{k: tool_feed(k, v) for k, v in mod.PARAMS.items()}}
+            mod.PARAMS = {k: advanced(k, v) for k, v in {**PLACE, **{k: tool_feed(k, v) for k, v in mod.PARAMS.items()}}.items()}
             _REGISTRY[oid] = mod
 
 

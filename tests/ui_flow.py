@@ -126,6 +126,78 @@ with sync_playwright() as pw:
     check(pg.evaluate("job.steps.at(-1).tool") == 1 and pg.evaluate("Object.keys(job.tools).length") == 1, "a pocket uses the flat end mill already there")
     pg.click(f'button[data-act="del"][data-i="2"]')
 
+    # 0.12: no dead ends, sensible starting points
+    ready = "document.querySelector('#status').dataset.state === 'ready' && result && (result.ok || result.error)"
+    cut = pg.evaluate("(s => [s.op, s.params.cx, s.params.cy])(job.steps.find(s => s.op === 'profile.cut'))")
+    check(cut == ["profile.cut", 100, 50], f"a new Profile cut starts in the middle of the 200 x 100 stock ({cut})")
+    n0 = pg.evaluate("job.steps.length")
+    pg.click('[data-act="addop"]')
+    pg.click('button[data-act="add"][data-op="pocket.circle"]')
+    pg.fill(f'input[data-path="steps.{n0}.params.diameter"]', "4")
+    pg.locator(f'input[data-path="steps.{n0}.params.diameter"]').blur()
+    pg.wait_for_function(f"result && result.ok && (result.step_errors || []).some(e => e.step === {n0 + 1})", timeout=60000)
+    check(pg.locator(".msgs .err .fixit").count() == 1, "a step that can't be cut is left out, the rest still make G-code, and its message offers a fix")
+    check(pg.locator(f".step:nth-child({n0 + 1}) .flag.err").count() == 1 or pg.evaluate(f"stepFlag({n0}).cls") == "err", "the step left out shows a red ✕")
+    pg.click(".msgs .err .fixit")
+    t = pg.evaluate(f"(t => [t.type, t.diameter])(job.tools[job.steps[{n0}].tool])")
+    check(t[0] == "flat" and t[1] < 4, f"Use a smaller bit gives the 4 mm hole a bit that fits ({t})")
+    pg.wait_for_function(f"result && result.ok && !(result.step_errors || []).length", timeout=60000)
+    check(True, "and the hole is cut again")
+
+    # messages name their step and open it
+    pg.evaluate("open.clear(); renderJob()")
+    lnk = pg.locator(".msgs .lnk").first
+    if lnk.count():
+        lnk.click()
+        check(pg.locator(".step.open").count() == 1, "clicking 'Step N' in a message opens that step")
+
+    # More settings: machining details are folded away
+    pg.evaluate(f"open.clear(); open.add(job.steps[{n0}].id); renderJob()")
+    feed_vis = pg.locator(f'.step.open input[data-path="steps.{n0}.params.feed"]').is_visible()
+    pg.click(".step.open details.more > summary")
+    feed_vis2 = pg.locator(f'.step.open input[data-path="steps.{n0}.params.feed"]').is_visible()
+    check(not feed_vis and feed_vis2, "feeds, stepdown, entry and Origin wait under More settings")
+
+    # a number out of range is limited when you leave it, with a notice
+    pg.fill(f'input[data-path="steps.{n0}.params.depth"]', "-3")
+    pg.locator(f'input[data-path="steps.{n0}.params.depth"]').blur()
+    d = pg.evaluate(f"+job.steps[{n0}].params.depth")
+    check(d > 0 and "can't be under" in pg.inner_text("#undo"), f"a depth of -3 is set to the least it can be ({d})")
+
+    # clicking a cut in the preview opens its step
+    pg.wait_for_function(ready, timeout=60000)
+    pt = pg.evaluate("""(() => { const b = result.step_boxes.find(b => b.step === 1).box, r = cv.getBoundingClientRect();
+        return [r.left + X((b[0] + b[2]) / 2), r.top + Y((b[1] + b[3]) / 2)]; })()""")
+    pg.evaluate("open.clear(); renderJob()")
+    pg.mouse.click(pt[0], pt[1])
+    check(pg.evaluate("open.has(job.steps[0].id)"), "clicking a cut in the preview opens its step")
+
+    # inches: every size converts, and back
+    pg.evaluate("section = 'setup'; renderJob()")
+    pg.click('button[data-path="units"][data-v="in"]')
+    w = pg.evaluate("[job.stock_w, job.tools[1].diameter]")
+    check(abs(w[0] - 7.874) < 1e-3 and abs(w[1] - 0.25) < 1e-3, f"switching to inches converts the stock and the bits ({w})")
+    pg.click('button[data-path="units"][data-v="mm"]')
+    w = pg.evaluate("[job.stock_w, job.tools[1].diameter]")
+    check(abs(w[0] - 200) < 0.01 and abs(w[1] - 6.35) < 0.01, f"and back to millimetres ({w})")
+
+    # material sets the feeds
+    pg.evaluate("section = 'stock'; renderJob()")
+    f0 = pg.evaluate("job.tools[1].feed")
+    pg.click('button[data-path="material"][data-v="aluminium"]')
+    f1 = pg.evaluate("job.tools[1].feed")
+    check(f1 < f0, f"picking aluminium slows the feeds ({f0} → {f1})")
+    pg.click("#undo button")
+
+    # a new step that reuses your last settings says so
+    pg.evaluate("opMem['surface.dome'] = {params: {height: 5}, tool: 1}; memSave(); section = 'ops'; renderJob()")
+    pg.click('[data-act="addop"]')
+    pg.click('button[data-act="add"][data-op="surface.dome"]')
+    check(pg.locator(".step.open .memnote").count() == 1, "a step started from your last settings says so")
+    pg.click('.step.open .memnote button[data-act="reset"]')
+    h = pg.evaluate("job.steps.at(-1).params.height")
+    check(h is None and pg.locator(".memnote").count() == 0, f"Defaults puts the op's own settings back ({h})")
+
     # a job without a stock size nudges to the Stock step
     pg.evaluate("job.stock_w = 0; renderJob()")
     check(pg.locator("text=No stock size yet").count() == 1, "without a stock size the Operations step points back to Stock")

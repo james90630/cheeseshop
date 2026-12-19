@@ -101,7 +101,7 @@ def generate(p, ctx):
     tp = Toolpath()
     r = ctx.tool.radius
     if p["diameter"] / 2 <= r:
-        raise ParamError(f"area is smaller than the {ctx.tool.diameter:g} tool")
+        raise ParamError(f"area is smaller than the {ctx.tool.diameter:g} tool", fix={"bit_under": p["diameter"]})
     if p["tip"] == "ball" and getattr(ctx.tool, "kind", "flat") != "ball":
         # computed for a ball, cut with a flat end mill, the bit's corners would dig in: plan for a flat
         ctx.warn(f"Bit end is ball but T{ctx.tool.number} is a {getattr(ctx.tool, 'kind', 'flat')} bit: computed as flat")
