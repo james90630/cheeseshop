@@ -4,7 +4,8 @@ from ..core.paths import relocate, z_levels, approach, ramp_entry, rect_corners,
 from ..core.schema import ParamError
 from . import _common as c
 
-META = {"id": "pocket.rect", "name": "Rectangular pocket", "category": "Pockets",
+META = {"id": "pocket.rect", "name": "Pocket: rectangle", "category": "Pockets",
+        "blurb": "Clear a rectangular recess to a depth",
         "description": "Clears a rectangle. Offset: closed loops from the center out. Spiral: "
                        "one continuous path out, no stops. Zig-zag: back-and-forth rows, then a "
                        "wall pass. Corners keep the tool radius."}

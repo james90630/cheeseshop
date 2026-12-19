@@ -7,7 +7,8 @@ from . import _common as c
 from ._contour import circle, rrect, cut_loop, peck
 from . import pocket_circle, pocket_rect
 
-META = {"id": "marine.rudder_sensor", "name": "Rudder angle sensor (AS5600)", "category": "Projects",
+META = {"id": "marine.rudder_sensor", "name": "Rudder sensor housing", "category": "Projects",
+        "blurb": "Housing for an AS5600 rudder angle sensor",
         "description": "Housing for an AS5600 magnetic angle module, from one sheet of HDPE or acetal: "
                        "a base with the board pocket (potted in epoxy), cable channel, mounting flange "
                        "and screw pilots; a bearing cap (fit it upside down) with the magnet chamber and "

@@ -29,6 +29,8 @@ for op in api.list_ops():
     params = {}
     if op["id"] == "profile.shape":   # a plate with a hole, cut through with tabs
         params = {"through": True, "file": {"name": "plate.dxf", "text": PLATE}}
+    if op["id"] == "profile.cut":   # an oval cut through with tabs (every shape is checked in t_ops)
+        params = {"through": True, "shape": "oval"}
     if op["id"] == "vcarve.inlay":   # the plug (its pocket is a plain V-carve), plate with a hole
         params = {"part": "plug", "file": {"name": "plate.dxf", "text": PLATE}}
     if op["id"] == "text.lettering":   # the page fetches the default font; here a font that's at hand
@@ -87,7 +89,7 @@ for key in GS.ORDER[1:]:
 LETTERS = [("lettering-circle-engrave", "text.lettering", {"font": "hershey_script_1", "layout": "circle", "radius": 40}, 1, "ball")]
 if HB:
     LETTERS += [("lettering-wave-vcarve", "text.lettering", {"font": LETTER_FONT, "layout": "wave"}, 6.35, "vbit"),
-                ("lettering-cutout", "profile.shape", {"source": "lettering", "font": LETTER_FONT, "text": "Ahoy", "height": 30,
+                ("lettering-cutout", "profile.cut", {"shape": "lettering", "font": LETTER_FONT, "text": "Ahoy", "height": 30,
                                                        "depth": 3}, 1.5, "flat"),
                 ("lettering-inlay-plug", "vcarve.inlay", {"source": "lettering", "font": LETTER_FONT, "text": "Ahoy", "height": 25,
                                                           "part": "plug"}, 6.35, "vbit")]

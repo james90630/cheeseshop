@@ -36,8 +36,7 @@ def main():
     step(os.path.join(HERE, "tools", "mk_boxes.py"), VENDOR, ENG)
     step(os.path.join(HERE, "tools", "mk_groups.py"), VENDOR, os.path.join(HERE, "adapters"), ENG)
     page = os.path.join(OUT, "cheeseshop.html")
-    step(os.path.join(HERE, "tools", "mk_html.py"), os.path.join(HERE, "base", "cheeseshop.base.html"),
-         page, os.path.join(HERE, "src"), ENG)
+    step(os.path.join(HERE, "tools", "mk_html.py"), page, os.path.join(HERE, "src"), ENG)
     if shutil.which("node"):   # every script in the page must at least parse
         subprocess.run(["node", os.path.join(HERE, "tests", "check_page.js"), page], check=True)
     if "--test" in sys.argv:

@@ -2,6 +2,7 @@ from ..core.schema import ParamError
 from . import _engine as E
 
 META = {"id": "vcarve.design", "name": "V-carve", "category": "Engraving",
+        "blurb": "V-carve a drawing or ornament",
         "description": "V-carves closed shapes along their medial axis (deep in wide parts, rising "
                        "to a point in corners) and engraves open lines. Shapes come from an SVG or "
                        "DXF file or from the built-in Victorian ornaments (frames: use Scroll frame). Optional flat-bottom "

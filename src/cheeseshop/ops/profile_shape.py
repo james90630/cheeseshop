@@ -13,7 +13,8 @@ from . import _through
 from . import _lettering as LT
 from ._contour import Loop, cut_loop
 
-META = {"id": "profile.shape", "name": "Shape cutout (SVG / DXF)", "category": "Profiles",
+META = {"id": "profile.shape", "name": "Shape cutout (old)", "category": "Profiles",
+        "blurb": "Cut out SVG / DXF shapes; use Profile cut", "hidden": True,
         "description": "Cuts every closed shape in an SVG or DXF file, or lettering in an outline font, out "
                        "of the sheet. Auto: outer "
                        "outlines are cut on the outside and the holes in them on the inside, holes "

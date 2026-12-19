@@ -20,7 +20,8 @@ from . import _lsound as S
 from ._contour import cut_loop
 from .speaker_box import nest, travel_order
 
-META = {"id": "stand.landscape", "name": "Landscape speaker stand", "category": "Projects",
+META = {"id": "stand.landscape", "name": "Phone stand: landscape", "category": "Projects",
+        "blurb": "Sideways phone stand with speaker horn",
         "description": "Landscape phone stand, volume buttons on top: a small two-layer block holds the "
                        "phone's speaker end (its long edge stands on the table, buttons free), hides at "
                        "most 3 mm of the screen, and plays the bottom speaker through a horn sized by an "

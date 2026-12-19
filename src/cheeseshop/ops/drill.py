@@ -2,6 +2,7 @@ from ..core.ir import Toolpath
 from . import _through
 
 META = {"id": "drill.points", "name": "Drill holes", "category": "Holes",
+        "blurb": "Drill at a list of points",
         "description": "Straight or peck drilling at a list of points. "
                        "Cycles are expanded into G0/G1, so it runs on GRBL too."}
 

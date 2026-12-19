@@ -1,0 +1,1490 @@
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const uid = () => Math.random().toString(36).slice(2, 10);
+
+// the job is kept in this browser (autosave) and comes back on the next visit; Export/Import
+// moves it between browsers
+const blankJob = (post = "grbl") => ({ name: "Untitled job", units: "mm", post, direction: "climb", safe_z: 5, clearance: 1, rapid_rate: 3000,
+  tools: { "1": { name: "1/4 flat end mill", diameter: 6.35, rpm: 18000, center_cut: true, type: "flat", angle: 0, feed: 1000, plunge: 300 } }, steps: [] });
+const SAVE_KEY = "cheeseshop.job.v1";
+let saveFailed = false;
+function restoreJob() {
+  try { const j = JSON.parse(localStorage.getItem(SAVE_KEY) || "null"); return j && Array.isArray(j.steps) && j.tools ? j : null; }
+  catch (e) { return null; }
+}
+
+let api = null, OPS = [], OPMAP = {}, POSTS = [], result = null;
+let job = normalize(restoreJob() || blankJob());
+const open = new Set();
+
+function normalize(j) { (j.steps || []).forEach(s => { s.id ||= uid(); s.params ||= {}; if (s.enabled === undefined) s.enabled = true; }); j.tools ||= {}; return j; }
+function save() {
+  try { localStorage.setItem(SCAN_KEY, JSON.stringify(Object.assign({}, scanOpts, { tools: {}, fs: {} }))); } catch (e) {}
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(job)); saveFailed = false; }
+  catch (e) { saveFailed = true; }   // storage off or full (a big picture): shown in the output pane
+}
+
+function setStatus(state, text) { const s = $("#status"); s.dataset.state = state; s.textContent = text; }
+
+/* ---------- Python ---------- */
+
+// Runs the Python library: inside a Web Worker (so the page never freezes while a job is
+// computed), or in the page itself if workers aren't available. Results come back with the
+// preview points as flat Float32Arrays (x, y, z per point), transferred
+// rather than copied.
+function cheeseHost(post) {
+  let api = null;
+  return async function (m) {
+    if (m.type === "init") {
+      try {
+        const py = await loadPyodide();
+        for (const [p, text] of m.files) {
+          const path = "/home/pyodide/" + p;
+          py.FS.mkdirTree(path.slice(0, path.lastIndexOf("/")));
+          py.FS.writeFile(path, text);
+        }
+        py.runPython("import sys, importlib\nif '/home/pyodide' not in sys.path: sys.path.insert(0, '/home/pyodide')\nimportlib.invalidate_caches()");
+        api = py.pyimport("cheeseshop.api");
+        post({ type: "ready", meta: api.list_ops_json() });
+      } catch (err) { post({ type: "error", error: String(err && err.message || err) }); }
+    } else if (m.type === "scan") {
+      const t0 = performance.now(), transfer = [];
+      let r;
+      try { r = GScan.scan(m.text, JSON.parse(m.opts)); }
+      catch (err) { r = { ok: false, error: String(err && err.message || err) }; }
+      if (r.ok && r.segments) r.segments = r.segments.map(sg => {
+        const a = new Float32Array(sg.p);
+        transfer.push(a.buffer);
+        return { k: sg.k, t: sg.t, p: a };
+      });
+      post({ type: "result", id: m.id, ms: performance.now() - t0, result: r }, transfer);
+    } else if (m.type === "run") {
+      const t0 = performance.now(), transfer = [];
+      let r;
+      if (typeof CSFonts !== "undefined") {
+        for (const [k, b] of m.fonts || []) CSFonts.put(k, b);
+        if (m.hb && !CSFonts.hbReady()) try { await CSFonts.loadHB(); } catch (e) { /* the op says it isn't loaded */ }
+      }
+      try { r = JSON.parse(api.run_job_json(m.job, m.post)); }
+      catch (err) { r = { ok: false, error: String(err && err.message || err) }; }
+      if (r.ok && r.segments) r.segments = r.segments.map(sg => {   // points arrive flat: x, y, z, x, y, z ...
+        const a = new Float32Array(sg.p);
+        transfer.push(a.buffer);
+        return { k: sg.k, t: sg.t, p: a };
+      });
+      post({ type: "result", id: m.id, ms: performance.now() - t0, result: r }, transfer);
+    }
+  };
+}
+const PYODIDE = "https://cdn.jsdelivr.net/npm/pyodide@0.29.5/pyodide.js";
+let worker = null, runId = 0, busy = false, queued = false, alive = false;
+const pyFiles = () => [...document.querySelectorAll('script[type="text/x-python"]')].map(b => [b.dataset.path, b.textContent.replace(/^\n/, "")]);
+const engineCode = () => [...document.querySelectorAll("script[data-engine]")].map(b => b.textContent).join("\n;\n");
+function bootFailed(msg) {
+  setStatus("error", "Python failed to load");
+  $("#pane-job").innerHTML = `<div class="empty" style="color:var(--stop)">${esc(msg)}</div>`;
+}
+function onHost(m) {
+  if (m.type === "alive") { alive = true; return; }
+  if (m.type === "ready") {
+    const meta = JSON.parse(m.meta);
+    OPS = meta.ops; POSTS = meta.posts;
+    OPS.forEach(o => OPMAP[o.id] = o);
+    api = true;
+    setStatus("ready", "Ready");
+    renderJob(); run();
+  } else if (m.type === "error") {
+    bootFailed(m.error.includes("loadPyodide") ? "Couldn't reach the Pyodide CDN. Connect to the internet once; your browser caches it afterwards." : m.error);
+  } else if (m.type === "result") {
+    busy = false;
+    lastRunMs = m.ms;
+    if (m.id === runId) { result = m.result; renderOutput(); }
+    if (queued) { queued = false; run(); } else setStatus(api || SCAN_ONLY ? "ready" : "loading", api || SCAN_ONLY ? "Ready" : "Loading Python");
+  }
+}
+function bootScanOnly() {
+  try {
+    const src = "postMessage({ type: 'alive' });\n" + engineCode() + "\n" + cheeseHost.toString() +
+      "\nconst host = cheeseHost((m, t) => postMessage(m, t || []));\nself.onmessage = e => host(e.data);";
+    worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+    worker.onmessage = e => onHost(e.data);
+    worker.onerror = e => { e.preventDefault(); scanInPage(); };
+  } catch (e) { scanInPage(); }
+  setStatus("ready", "Ready");
+  result = { ok: false, error: "" };
+  renderJob(); renderOutput();
+}
+function scanInPage() {   // no worker: GScan is a plain script on this page
+  const host = cheeseHost(m => setTimeout(() => onHost(m)));
+  worker = { postMessage: m => host(m) };
+  busy = false; run();
+}
+async function boot() {
+  if (SCAN_ONLY) return bootScanOnly();
+  const files = pyFiles();
+  if (!files.length) return bootFailed("No Python bundle found in this page.");
+  try {   // normal case: the library runs in a worker built from this page's own scripts
+    const src = "postMessage({ type: 'alive' });\n" + engineCode() + "\n" + cheeseHost.toString() +
+      `\nimportScripts(${JSON.stringify(PYODIDE)});\nconst host = cheeseHost((m, t) => postMessage(m, t || []));\nself.onmessage = e => host(e.data);`;
+    worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+    worker.onmessage = e => onHost(e.data);
+    worker.onerror = e => { e.preventDefault(); worker = null; bootInPage(files); };
+    worker.postMessage({ type: "init", files });
+    // a browser that won't start the worker (some lock down file:// pages) gets the page fallback
+    setTimeout(() => { if (!alive && worker && worker.terminate) { worker.terminate(); bootInPage(files); } }, 4000);
+  } catch (e) { bootInPage(files); }
+}
+function bootInPage(files) {   // fallback: same host, on the page (it freezes while computing)
+  (0, eval)(engineCode());
+  const s = document.createElement("script");
+  s.src = PYODIDE;
+  s.onload = () => {
+    const host = cheeseHost(m => setTimeout(() => onHost(m)));
+    worker = { postMessage: m => host(m) };
+    worker.postMessage({ type: "init", files });
+  };
+  s.onerror = () => bootFailed("Couldn't reach the Pyodide CDN. Connect to the internet once; your browser caches it afterwards.");
+  document.head.appendChild(s);
+}
+
+/* ---------- Fonts (Lettering) ---------- */
+// The font list, fetching and keeping font files, and the picker. A font field's value is
+// {src: "google", n, l, f, d, w} (a catalogue family), {src: "single", id} or {src: "own", key, name}.
+const FontStore = (() => {   // font files kept in this browser: fetched ones, and your own
+  let db = null;
+  const open = () => db || (db = new Promise((ok, no) => {
+    const r = indexedDB.open("cheeseshop.fonts", 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore("files"); r.result.createObjectStore("own"); };
+    r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+  }));
+  const tx = (store, mode, fn) => open().then(d => new Promise((ok, no) => {
+    const t = d.transaction(store, mode), q = fn(t.objectStore(store));
+    t.oncomplete = () => ok(q && q.result); t.onerror = () => no(t.error); t.onabort = () => no(t.error);
+  }));
+  return {
+    get: (store, k) => tx(store, "readonly", s => s.get(k)).catch(() => undefined),
+    put: (store, k, v) => tx(store, "readwrite", s => s.put(v, k)).catch(() => {}),
+    del: (store, k) => tx(store, "readwrite", s => s.delete(k)).catch(() => {}),
+    all: store => tx(store, "readonly", s => s.getAll()).catch(() => []),
+  };
+})();
+let FONTCAT = null;
+const fontCat = () => FONTCAT || (FONTCAT = JSON.parse(document.getElementById("fontcat")?.textContent || '{"families":[]}'));
+function fontLib() {   // the font helpers (adapters/fontlib.js) on the page too
+  if (typeof CSFonts === "undefined") {
+    const b = document.querySelector('script[data-engine="fontlib.js"]');
+    if (b) (0, eval)(b.textContent);
+  }
+  return typeof CSFonts === "undefined" ? null : CSFonts;
+}
+function fontValue(v) {
+  if (typeof v === "string" && v) return { src: "single", id: v };
+  return v && typeof v === "object" && v.src ? v : null;
+}
+function fontLabel(f) {
+  f = fontValue(f);
+  if (!f) return "none";
+  if (f.src === "google") return f.n;
+  if (f.src === "own") return f.name || "your font";
+  const s = fontLib()?.SINGLE.find(x => x.id === f.id);
+  return s ? s.name : f.id;
+}
+const cssName = n => String(n).replace(/['"\\<>;{}]/g, "");
+const fontLinks = new Set();
+function fontCss(f, text) {   // the style that shows text in a font (a catalogue family: its letters fetched from Google Fonts)
+  if (!f) return "";
+  if (f.src === "own") { ownFace(f.key); return `font-family:'csown-${cssName(f.key)}',var(--ui)`; }
+  if (f.src !== "google") return "";
+  previewFont(f.n, text);
+  return `font-family:'${cssName(f.n)}',var(--ui)`;
+}
+function previewFont(name, text) {   // a small font file with just these letters, for showing a family
+  const chars = [...new Set([...String(text || name)].filter(c => c.trim()))].join("") || name;
+  const href = "https://fonts.googleapis.com/css2?family=" + encodeURIComponent(name).replace(/%20/g, "+") + "&text=" + encodeURIComponent(chars);
+  if (fontLinks.has(href)) return;
+  fontLinks.add(href);
+  const l = document.createElement("link");
+  l.rel = "stylesheet"; l.href = href;
+  document.head.appendChild(l);
+}
+const ownFaces = new Set();
+function ownFace(key) {   // your font, for showing on the page
+  if (ownFaces.has(key) || !window.FontFace) return;
+  ownFaces.add(key);
+  FontStore.get("files", "o:" + key).then(b => {
+    if (!b) return;
+    new FontFace("csown-" + key, b).load().then(ff => document.fonts.add(ff), () => {});
+  });
+}
+async function fontData(k) {   // a font's file: kept in this browser, or fetched (and then kept)
+  let v = await FontStore.get("files", k.key);
+  if (v != null) return v;
+  if (k.own) return null;
+  for (const u of k.urls || []) {
+    try {
+      const r = await fetch(u);
+      if (!r.ok) continue;
+      v = k.kind === "svgfont" ? await r.text() : new Uint8Array(await r.arrayBuffer());
+      if (k.kind === "svgfont" && !/<glyph/.test(v)) continue;
+      FontStore.put("files", k.key, v);
+      return v;
+    } catch (e) { /* the next address */ }
+  }
+  return null;
+}
+let fontsTo = null, fontsSent = new Set();
+async function jobFonts(j) {   // the font files a run needs that the worker doesn't have yet
+  const lib = fontLib();
+  if (!lib || !j.steps) return {};
+  const steps = j.steps.map(s => {   // fields left at their default use the op's default font
+    const op = OPMAP[s.op], p = {};
+    if (op) for (const [k, sp] of Object.entries(op.params)) if (sp.default !== undefined) p[k] = sp.default;
+    return { ...s, params: { ...p, ...s.params } };
+  });
+  const need = lib.needs({ steps });
+  if (!need.fonts.length) return {};
+  if (fontsTo !== worker) { fontsTo = worker; fontsSent = new Set(); }
+  const fonts = [];
+  for (const k of need.fonts) {
+    if (fontsSent.has(k.key) || k.bundled) continue;
+    setStatus("loading", "Fetching " + k.label);
+    const b = await fontData(k);
+    if (b == null) continue;   // the op says it couldn't be loaded
+    fonts.push([k.key, b]);
+    fontsSent.add(k.key);
+  }
+  setStatus("loading", "Working…");
+  return { fonts, hb: need.outline };
+}
+
+// your own font files: TTF and OTF as they are, WOFF unpacked to TTF / OTF (WOFF2 needs
+// Brotli and glyph rebuilding the browser can't do for us: convert it first)
+async function fontFileBytes(f) {
+  let b = new Uint8Array(await f.arrayBuffer());
+  const tag = String.fromCharCode(...b.slice(0, 4));
+  if (tag === "wOF2") throw new Error("WOFF2 files can't be read here: convert it to TTF or OTF first (any font converter does it)");
+  if (tag === "wOFF") b = await unwoff(b);
+  else if (!["\0\x01\0\0", "OTTO", "true", "ttcf"].includes(tag)) throw new Error(f.name + " isn't a TTF, OTF or WOFF font file");
+  return b;
+}
+async function unwoff(w) {
+  const dv = new DataView(w.buffer, w.byteOffset, w.byteLength), n = dv.getUint16(12);
+  const tabs = [];
+  for (let i = 0; i < n; i++) {
+    const o = 44 + i * 20;
+    tabs.push({ tag: dv.getUint32(o), off: dv.getUint32(o + 4), comp: dv.getUint32(o + 8), len: dv.getUint32(o + 12), sum: dv.getUint32(o + 16) });
+  }
+  for (const t of tabs) {
+    const raw = w.subarray(t.off, t.off + t.comp);
+    t.data = t.comp < t.len ? new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer()) : raw;
+  }
+  let size = 12 + 16 * n;
+  for (const t of tabs) size += (t.len + 3) & ~3;
+  const out = new Uint8Array(size), ov = new DataView(out.buffer);
+  let es = 0; while ((2 << es) <= n) es++;
+  ov.setUint32(0, dv.getUint32(4)); ov.setUint16(4, n);
+  ov.setUint16(6, 16 << es); ov.setUint16(8, es); ov.setUint16(10, n * 16 - (16 << es));
+  let at = 12 + 16 * n;
+  tabs.forEach((t, i) => {
+    const o = 12 + i * 16;
+    ov.setUint32(o, t.tag); ov.setUint32(o + 4, t.sum); ov.setUint32(o + 8, at); ov.setUint32(o + 12, t.len);
+    out.set(t.data.subarray(0, t.len), at);
+    at += (t.len + 3) & ~3;
+  });
+  return out;
+}
+function fontFileName(b, fallback) {   // the family name inside a font file (its name table)
+  try {
+    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    let base = 0;
+    if (dv.getUint32(0) === 0x74746366) base = dv.getUint32(12);   // a collection: its first font
+    const n = dv.getUint16(base + 4);
+    for (let i = 0; i < n; i++) {
+      const o = base + 12 + i * 16;
+      if (dv.getUint32(o) !== 0x6e616d65) continue;   // 'name'
+      const t = dv.getUint32(o + 8), cnt = dv.getUint16(t + 2), str = t + dv.getUint16(t + 4), found = {};
+      for (let r = 0; r < cnt; r++) {
+        const q = t + 6 + r * 12, pid = dv.getUint16(q), id = dv.getUint16(q + 6), len = dv.getUint16(q + 8), off = str + dv.getUint16(q + 10);
+        if (id !== 4 && id !== 1) continue;
+        let s = "";
+        if (pid === 3 || pid === 0) for (let c = 0; c < len; c += 2) s += String.fromCharCode(dv.getUint16(off + c));
+        else if (pid === 1) for (let c = 0; c < len; c++) s += String.fromCharCode(dv.getUint8(off + c));
+        if (s && !found[id]) found[id] = s;
+      }
+      return found[4] || found[1] || fallback;
+    }
+  } catch (e) { /* the file name will do */ }
+  return fallback;
+}
+function hashBytes(b) {   // a short id for a font file (FNV-1a and the size)
+  let h = 0x811c9dc5;
+  for (let i = 0; i < b.length; i++) { h ^= b[i]; h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(16).padStart(8, "0") + b.length.toString(16);
+}
+
+const FontPicker = (() => {
+  const KIND = { s: "Serif", a: "Sans", d: "Display", h: "Handwriting", m: "Mono" };
+  const LIC = { o: "OFL", a: "Apache", u: "UFL", h: "Hershey" };
+  // the quick filters: calligraphy first, because that is what most lettering is for
+  const CHIPS = [
+    ["all", "All", () => true],
+    ["call", "Calligraphy", r => r.t.includes("formal script")],
+    ["script", "Script", r => r.t.some(t => /script|handwritten/.test(t))],
+    ["hand", "Handwriting", r => r.k.includes("h")],
+    ["black", "Blackletter", r => r.t.includes("blackletter") || r.t.includes("medieval")],
+    ["brush", "Brush", r => r.t.includes("brush")],
+    ["serif", "Serif", r => r.k.includes("s")],
+    ["sans", "Sans", r => r.k.includes("a")],
+    ["display", "Display", r => r.k.includes("d")],
+    ["mono", "Mono", r => r.k.includes("m")],
+  ];
+  let el = null, path = "", tab = "lib", chip = "call", q = "", ws = "", style = "", sample = "", rows = null, io = null;
+  const $f = s => el.querySelector(s);
+  function data() {
+    if (rows) return rows;
+    rows = fontCat().families.map((r, i) => {
+      const x = r[3] || {};
+      return { i, n: r[0], k: r[1][0] + (x.k || ""), l: r[1][1], f: r[2], d: x.d, w: x.w, p: x.p || "", s: x.s || [], t: x.t || [],
+               lo: r[0].toLowerCase() };
+    });
+    return rows;
+  }
+  function value(r) {
+    const v = { src: "google", n: r.n, l: r.l, f: r.f };
+    if (r.d) v.d = r.d;
+    if (r.w) v.w = r.w;
+    return v;
+  }
+  function current() {
+    const keys = path.split(".");
+    let o = job;
+    for (const k of keys) o = o?.[k];
+    return fontValue(o);
+  }
+  function build() {
+    el = document.createElement("div");
+    el.className = "fp-back"; el.hidden = true;
+    const styles = [...new Set(data().flatMap(r => r.t))].sort();
+    const scripts = {};
+    data().forEach(r => r.s.forEach(s => scripts[s] = (scripts[s] || 0) + 1));
+    el.innerHTML = `<div class="fp" role="dialog" aria-modal="true" aria-label="Choose a font">
+  <div class="fp-head"><input type="search" id="fp-q" placeholder="Search ${data().length.toLocaleString()} font families" aria-label="Search fonts"><button type="button" class="ib" data-fp="close" title="Close" aria-label="Close">${SVG('<path d="M6 6l12 12M18 6L6 18"/>')}</button></div>
+  <div class="fp-tabs">
+    <button type="button" class="ib" data-fp="tab" data-v="lib">Font library</button>
+    <button type="button" class="ib" data-fp="tab" data-v="single">Single-line (engraving)</button>
+    <button type="button" class="ib" data-fp="tab" data-v="own">Your fonts</button>
+  </div>
+  <div class="fp-filt" id="fp-filt">
+    ${CHIPS.map(([k, n]) => `<button type="button" class="ib" data-fp="chip" data-v="${k}">${n}</button>`).join("")}
+    <select id="fp-style" aria-label="Style"><option value="">Any style</option>${styles.map(t => `<option>${esc(t)}</option>`).join("")}</select>
+    <select id="fp-ws" aria-label="Writing system"><option value="">Any writing system</option><option value="latin">Latin only</option>${Object.keys(scripts).sort().map(s => `<option value="${esc(s)}">${esc(s[0].toUpperCase() + s.slice(1).replace(/-/g, " "))} (${scripts[s]})</option>`).join("")}</select>
+    <input id="fp-sample" placeholder="Preview text" aria-label="Preview text">
+  </div>
+  <div class="fp-list" id="fp-list"></div>
+  <div class="fp-foot"><span id="fp-note"></span><span id="fp-count"></span></div>
+</div>`;
+    document.body.appendChild(el);
+    el.addEventListener("click", e => {
+      if (e.target === el) return close();
+      const t = e.target.closest("[data-fp]");
+      if (!t) return;
+      const a = t.dataset.fp;
+      if (a === "close") return close();
+      if (a === "tab") { tab = t.dataset.v; return show(); }
+      if (a === "chip") { chip = t.dataset.v; return show(); }
+      if (a === "lib") return choose(value(data()[+t.dataset.i]));
+      if (a === "single") return choose({ src: "single", id: t.dataset.v });
+      if (a === "own") return choose({ src: "own", key: t.dataset.v, name: t.dataset.n });
+      if (a === "ownload") return $("#fontfile").click();
+      if (a === "owndel") { e.stopPropagation(); FontStore.del("own", t.dataset.v); FontStore.del("files", "o:" + t.dataset.v); return show(); }
+    });
+    el.addEventListener("keydown", e => { if (e.key === "Escape") { e.stopPropagation(); close(); } });
+    let tq = 0;
+    $f("#fp-q").addEventListener("input", e => { clearTimeout(tq); tq = setTimeout(() => { q = e.target.value.trim().toLowerCase(); show(); }, 120); });
+    $f("#fp-style").addEventListener("change", e => { style = e.target.value; show(); });
+    $f("#fp-ws").addEventListener("change", e => { ws = e.target.value; show(); });
+    let ts = 0;
+    $f("#fp-sample").addEventListener("input", e => { clearTimeout(ts); ts = setTimeout(() => { sample = e.target.value; show(); }, 300); });
+    io = new IntersectionObserver(es => es.forEach(en => {
+      if (!en.isIntersecting) return;
+      io.unobserve(en.target);
+      const r = data()[+en.target.dataset.i];
+      previewFont(r.n, previewText());
+    }), { root: $f("#fp-list"), rootMargin: "300px" });
+  }
+  const previewText = () => sample.trim() || "Calligraphy";
+  function libRows() {
+    const f = CHIPS.find(c => c[0] === chip)[2], words = q.split(/\s+/).filter(Boolean);
+    return data().filter(r => f(r) && (!style || r.t.includes(style)) &&
+      (!ws || (ws === "latin" ? (!r.p || r.p === "Latn") : r.s.includes(ws))) &&
+      words.every(w => r.lo.includes(w) || r.t.some(t => t.includes(w))));
+  }
+  function meta(r) {
+    const fs = fontLib()?.files(r.f) || [];
+    const wts = r.w ? `weights ${r.w[0]} to ${r.w[1]}` : `${new Set(fs.map(x => x.weight)).size} weight${new Set(fs.map(x => x.weight)).size > 1 ? "s" : ""}`;
+    return [KIND[r.k[0]], r.t[0], wts, fs.some(x => x.italic) ? "italic" : "", LIC[r.l]].filter(Boolean).join(" · ");
+  }
+  function show() {
+    el.querySelectorAll('[data-fp="tab"]').forEach(b => b.classList.toggle("on", b.dataset.v === tab));
+    el.querySelectorAll('[data-fp="chip"]').forEach(b => b.classList.toggle("on", b.dataset.v === chip));
+    $f("#fp-filt").style.display = tab === "lib" ? "" : "none";
+    $f("#fp-q").style.visibility = tab === "lib" ? "" : "hidden";
+    const list = $f("#fp-list"), cur = current(), text = previewText();
+    io.disconnect();
+    if (tab === "lib") {
+      const rs = libRows();
+      list.innerHTML = rs.length ? rs.map(r => `<button type="button" class="fp-row${cur?.src === "google" && cur.n === r.n ? " cur" : ""}" data-fp="lib" data-i="${r.i}"><span class="n">${esc(r.n)}</span><span class="m">${esc(meta(r))}</span><span class="pv" style="font-family:'${cssName(r.n)}',var(--ui)">${esc(text)}</span></button>`).join("")
+        : `<div class="fp-empty">No family matches. Clear the search or pick another filter.</div>`;
+      list.querySelectorAll(".fp-row").forEach(b => io.observe(b));
+      $f("#fp-count").textContent = `${rs.length.toLocaleString()} of ${data().length.toLocaleString()}`;
+      $f("#fp-note").textContent = "Google Fonts families (OFL, Apache, UFL). A font's file is fetched the first time a job uses it, then kept in this browser.";
+    } else if (tab === "single") {
+      const lib = fontLib();
+      list.innerHTML = lib.SINGLE.map(s => `<button type="button" class="fp-row${cur?.src === "single" && cur.id === s.id ? " cur" : ""}" data-fp="single" data-v="${s.id}"><span class="n">${esc(s.name)}</span><span class="m">${esc(s.kind)} · ${LIC[s.lic === "o" ? "o" : "h"]}${lib.isBuiltin(s.id) ? " · built in" : ""}</span><span class="pv" data-single="${s.id}"></span></button>`).join("");
+      lib.SINGLE.forEach(s => singlePreview(s, text));
+      $f("#fp-count").textContent = `${lib.SINGLE.length} fonts`;
+      $f("#fp-note").textContent = "Strokes, not outlines: the bit follows each letter's line once. For engraving; they can't be cut out or inlaid.";
+    } else {
+      FontStore.all("own").then(own => {
+        if (tab !== "own") return;
+        own.sort((a, b) => a.name.localeCompare(b.name));
+        list.innerHTML = `<div class="fp-empty"><button type="button" class="ib" data-fp="ownload">${SVG('<path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/>')}Load a font file</button> TTF, OTF or WOFF. It stays in this browser only.</div>` +
+          own.map(o => { ownFace(o.key); return `<div class="fp-row${cur?.src === "own" && cur.key === o.key ? " cur" : ""}" data-fp="own" data-v="${esc(o.key)}" data-n="${esc(o.name)}" role="button" tabindex="0"><span class="n">${esc(o.name)}</span><span class="m">${(o.size / 1024).toFixed(0)} KB <button type="button" class="ib del" data-fp="owndel" data-v="${esc(o.key)}" title="Remove from this browser" aria-label="Remove">${SVG(IC.del)}</button></span><span class="pv" style="font-family:'csown-${cssName(o.key)}',var(--ui)">${esc(text)}</span></div>`; }).join("");
+        $f("#fp-count").textContent = `${own.length} font${own.length === 1 ? "" : "s"}`;
+        $f("#fp-note").textContent = "Fonts you loaded. Check a font's licence allows it to be used for what you make.";
+      });
+    }
+  }
+  async function singlePreview(s, text) {
+    const lib = fontLib(), k = lib.pick({ src: "single", id: s.id });
+    let f = lib.isBuiltin(s.id) ? lib.get(k.key) : null;
+    if (!f) { const t = await fontData(k); if (t) try { f = lib.parseSvgFont(t); } catch (e) { /* shown as missing */ } }
+    const box = el.querySelector(`[data-single="${s.id}"]`);
+    if (!box) return;
+    if (!f) { box.textContent = "(couldn't be fetched: connect to the internet)"; box.style.fontSize = "13px"; return; }
+    let x = 0, d = "";
+    for (const ch of text) {
+      const g = f.glyphs[ch] || f.glyphs["?"];
+      if (g && g.d) d += `<path transform="translate(${x} 0)" d="${esc(g.d)}"/>`;
+      x += g ? g.adv : f.upem / 2;
+    }
+    box.innerHTML = `<svg viewBox="0 ${-f.ascent} ${Math.max(1, x)} ${f.ascent - f.descent}"><g transform="scale(1 -1)">${d}</g></svg>`;
+  }
+  function choose(v) {
+    setPath(path, v, "font");
+    close();
+    renderJob(); schedule();
+  }
+  function close() { if (el) el.hidden = true; }
+  function open(p) {
+    if (!el) build();
+    path = p;
+    const cur = current();
+    tab = cur?.src === "single" ? "single" : cur?.src === "own" ? "own" : "lib";
+    const keys = p.split(".");   // the step's own text as the preview, when it has some
+    const st = keys[0] === "steps" ? job.steps[+keys[1]] : null;
+    const txt = st && typeof st.params?.text === "string" ? st.params.text.split("\n")[0].trim() : "";
+    if (txt && !sample) { sample = txt.slice(0, 40); $f("#fp-sample").value = sample; }
+    el.hidden = false;
+    show();
+    if (tab === "lib" && cur?.src === "google") setTimeout(() => $f(".fp-row.cur")?.scrollIntoView({ block: "center" }));
+    $f("#fp-q").focus();
+  }
+  async function load(file) {   // your own font file, kept in this browser
+    try {
+      const b = await fontFileBytes(file), key = hashBytes(b);
+      const name = fontFileName(b, file.name.replace(/\.[^.]+$/, ""));
+      await FontStore.put("files", "o:" + key, b);
+      await FontStore.put("own", key, { key, name, size: b.length, file: file.name });
+      tab = "own"; show();
+    } catch (e) {
+      OutputFolder.toast(String(e && e.message || e));
+    }
+  }
+  return { open, load, close };
+})();
+$("#fontfile").addEventListener("change", e => { const f = e.target.files[0]; e.target.value = ""; if (f) FontPicker.load(f); });
+
+let timer = 0;
+// rerun once typing pauses; after a slow run (a big relief or V-carve) wait longer, so the
+// form stays responsive while you type
+let lastRunMs = 0;
+function schedule() { save(); clearTimeout(timer); timer = setTimeout(run, Math.min(1500, Math.max(200, 1.5 * lastRunMs))); }
+function run() {   // one run at a time; edits made meanwhile are run once it's back
+  if (scanOn) return runScan();
+  if (!api) return;
+  if (busy) { queued = true; return; }
+  busy = true;
+  runId++;
+  setStatus("loading", "Working…");
+  const id = runId, text = JSON.stringify(job), post = job.post || "grbl";
+  jobFonts(job).catch(() => ({})).then(extra => worker.postMessage({ type: "run", id, job: text, post, ...extra }));
+}
+
+/* ---------- Job pane ---------- */
+const UNIT = t => ({ mmv: "mm", mmf: "mm/min", length: job.units === "in" ? "in" : "mm", feed: job.units === "in" ? "in/min" : "mm/min", rpm: "rpm", percent: "%", angle: "°", time: "s" }[t] || "");
+
+function field(spec, key, value, path) {
+  const val = value ?? spec.default ?? "";
+  const lab = `<span class="l">${esc(spec.label || key)}${UNIT(spec.type) ? ` <span class="u">${UNIT(spec.type)}</span>` : ""}</span>`;
+  const tip = `title="${esc((spec.label || key) + (spec.help ? ": " + spec.help : ""))}"`;
+  const d = `data-path="${path}" data-type="${spec.type}"`;
+  switch (spec.type) {
+    case "bool": return `<div class="f wide" ${tip}>${lab}${seg(path, "bool", [[true, "On"], [false, "Off"]], !!val)}</div>`;
+    case "choice":
+      // a long list (phones, patterns) would be a wall of buttons: a drop-down instead
+      if (spec.options.length > 8) return `<label class="f wide" ${tip}>${lab}<select ${d}>${spec.options.map(o => `<option${String(o) === String(val) ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`;
+      return `<div class="f wide" ${tip}>${lab}${seg(path, "choice", spec.options.map(o => [o, o]), val)}</div>`;
+    case "longtext": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="5" spellcheck="false">${esc(val)}</textarea></label>`;
+    case "file": case "image": {
+      const has = val && typeof val === "object" && (val.text || val.data);
+      const info = !has ? "none loaded" : spec.type === "image" ? `${esc(val.name || "picture")} · ${val.w} × ${val.h} px` : `${esc(val.name || "file")} · ${(val.text.length / 1024).toFixed(1)} KB`;
+      return `<div class="f wide" ${tip}>${lab}<span class="filebox"><button type="button" class="ib" data-act="loadfile" data-path="${path}" data-type="${spec.type}" data-accept="${esc(spec.accept || (spec.type === "image" ? "image/*" : ""))}">${SVG('<path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/>')}Load</button><span class="fname">${info}</span>${has ? `<button type="button" class="ib del" data-act="clearfile" data-path="${path}" title="Remove" aria-label="Remove">${SVG(IC.del)}</button>` : ""}</span></div>`;
+    }
+    case "font": {
+      const f = fontValue(val);
+      return `<div class="f wide" ${tip}>${lab}<span class="filebox"><button type="button" class="ib" data-act="pickfont" data-path="${path}">${SVG('<path d="M3 19L8.5 5h1L15 19M5.2 14h7.6"/><path d="M15.5 12.5c1-1.4 2.4-2 3.7-1.6 1.2.4 1.5 1.6 1.3 3.1L20 19M20.4 15.2c-2.4-.4-4.6.2-4.7 2-.1 1.4 1.4 2.1 2.8 1.6 1.2-.4 1.8-1.4 1.9-2.7"/>')}Choose</button><span class="fname fontname" style="${fontCss(f, fontLabel(f))}">${esc(fontLabel(f))}</span></span></div>`;
+    }
+    case "points": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="2" placeholder="x,y; x,y">${esc(Array.isArray(val) ? val.map(p => p.join(",")).join("; ") : val)}</textarea></label>`;
+    case "text": return `<label class="f wide" ${tip}>${lab}<input ${d} value="${esc(val)}"></label>`;
+    default: {
+      const step = spec.type === "int" ? 1 : "any";
+      const mm = `${spec.min != null ? `min="${spec.min}"` : ""} ${spec.max != null ? `max="${spec.max}"` : ""}`;
+      const u = UNIT(spec.type);
+      return `<label class="f" ${tip}><span class="l">${esc(spec.label || key)}</span><span class="in"><input type="number" inputmode="decimal" step="${step}" ${mm} ${d} value="${esc(val)}">${u ? `<i class="u">${u}</i>` : ""}</span></label>`;
+    }
+  }
+}
+
+// a field with "when": {other: [values]} only shows while each other field has one of those values
+function shown(spec, vals, all) {
+  return !spec.when || Object.entries(spec.when).every(([k, ok]) => {
+    const v = vals[k] ?? all[k]?.default;
+    return ok.some(o => String(o) === String(v));
+  });
+}
+
+// a row of buttons that sets job[path]; replaces every <select>
+function seg(path, type, opts, cur) {
+  return `<span class="seg pick">${opts.map(([v, lab]) => `<button type="button" data-act="pick" data-path="${path}" data-type="${type}" data-v="${esc(v)}" aria-pressed="${String(v) === String(cur)}">${esc(lab)}</button>`).join("")}</span>`;
+}
+const toolSeg = (i, sel) => seg(`steps.${i}.tool`, "int", Object.keys(job.tools).sort((a, b) => a - b).map(n => [n, "T" + n]), sel);
+const POSTSHORT = { grbl: "GRBL", fluidnc: "FluidNC", fluidnc_m6: "FluidNC M6", linuxcnc: "LinuxCNC" };
+
+const SVG = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const OPICON = {
+  "facing.zigzag": '<path d="M3 5h18v4.5H3V14h18v4.5H3"/>',
+  "pocket.rect": '<rect x="3" y="5" width="18" height="14" rx="1.5"/><rect x="8" y="9.5" width="8" height="5" rx="1"/>',
+  "pocket.circle": '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/>',
+  "drill.points": '<circle cx="5.5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="18.5" cy="12" r="2.2"/>',
+  "profile.cut": '<circle cx="12" cy="12" r="9.5" stroke-dasharray="3.2 2.2"/><path d="M12 6.5l1.7 3.5 3.8.5-2.8 2.6.7 3.8L12 15l-3.4 1.9.7-3.8-2.8-2.6 3.8-.5z"/>',
+  "profile.rect": '<rect x="3" y="5" width="18" height="14" rx="1.5" stroke-dasharray="4 2.5"/>',
+  "slot.line": '<rect x="2.5" y="9" width="19" height="6" rx="3"/>',
+  "drill.boltcircle": '<circle cx="12" cy="12" r="8" stroke-dasharray="2 3" opacity=".5"/><circle cx="12" cy="4" r="1.8"/><circle cx="19" cy="16" r="1.8"/><circle cx="5" cy="16" r="1.8"/>',
+  "drill.grill": '<circle cx="12" cy="12" r="9.5" opacity=".5"/><circle cx="8" cy="9" r="1.2"/><circle cx="12" cy="9" r="1.2"/><circle cx="16" cy="9" r="1.2"/><circle cx="10" cy="12.5" r="1.2"/><circle cx="14" cy="12.5" r="1.2"/><circle cx="8" cy="16" r="1.2"/><circle cx="12" cy="16" r="1.2"/><circle cx="16" cy="16" r="1.2"/>',
+  "pocket.counterbore": '<path d="M3 5h5v6h3v9M21 5h-5v6h-3v9"/>',
+  "path.arc": '<path d="M4 18A9 9 0 0 1 20 10"/>',
+  "engrave.bezel": '<circle cx="12" cy="12" r="6"/><path d="M12 2v3M22 12h-3M12 22v-3M2 12h3M19 5l-1.5 1.5M5 19l1.5-1.5M19 19l-1.5-1.5M5 5l1.5 1.5"/>',
+  "engrave.ruler": '<path d="M3 16h18M4 16V8M8 16v-4M12 16V9M16 16v-4M20 16V8"/>',
+  "surface.dome": '<path d="M3 18h18M5 18a7 7 0 0 1 14 0"/><path d="M8.5 18a3.5 4 0 0 1 7 0" opacity=".5"/>',
+  "test.grid": '<path d="M4 4h16v16H4zM4 9.3h16M4 14.7h16M9.3 4v16M14.7 4v16"/>',
+  "drill.grid": '<circle cx="6" cy="6" r="1.8"/><circle cx="12" cy="6" r="1.8"/><circle cx="18" cy="6" r="1.8"/><circle cx="6" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18" cy="12" r="1.8"/><circle cx="6" cy="18" r="1.8"/><circle cx="12" cy="18" r="1.8"/><circle cx="18" cy="18" r="1.8"/>',
+  "stand.phone": '<rect x="8" y="2.5" width="8" height="14" rx="1.5" transform="rotate(12 12 10)"/><path d="M3 21h18M5 21l1.5-4h11l1.5 4"/>',
+  "stand.landscape": '<rect x="2" y="6" width="7" height="13" rx="1"/><path d="M5 10v5"/><rect x="9" y="9" width="13" height="7" rx="1.5" transform="rotate(-8 9 16)"/><path d="M1 21h22"/>',
+  "box.panels": '<path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/>',
+  "box.vmitre": '<path d="M3 7h18v10H3zM3 7l4 4h10l4-4M3 17l4-4h10l4 4M7 11v2M17 11v2"/>',
+  "profile.shape": '<path d="M12 2.5l2.8 5.8 6.3.8-4.6 4.4 1.2 6.3L12 16.7l-5.7 3.1 1.2-6.3-4.6-4.4 6.3-.8z"/><circle cx="12" cy="12" r="1.8"/>',
+  "marine.rudder_sensor": '<rect x="2.5" y="12" width="12" height="9" rx="1.5"/><circle cx="8.5" cy="9" r="2.2"/><path d="M8.5 9L20 5"/><circle cx="20" cy="5" r="1.4"/><path d="M5 21v-2M12 21v-2"/>',
+  "relief.image": '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 17l5-5 4 4 3-3 6 6"/><circle cx="15.5" cy="9" r="1.6"/>',
+  "vcarve.design": '<path d="M4 5l8 14 8-14"/><path d="M8.5 5L12 11.5 15.5 5" opacity=".5"/>',
+  "text.lettering": '<path d="M3 17c2.5 0 3.5-3 4.5-6.5S9.8 4 11.5 4c1.4 0 1.9 1.4 1.2 3.2C11.8 9.6 9 11.3 6.2 11.6"/><path d="M12 17c1.2-2.6 2.6-4.7 4-4.7 1 0 1.2 1 .7 2.3-.5 1.4-.3 2.4.9 2.4 1.4 0 2.6-1.3 3.4-2.7"/><path d="M3 20.5h18" opacity=".5"/>',
+  "vcarve.inlay": '<path d="M2 14h5l2.5 5h5L17 14h5"/><path d="M9.5 10L7 5h10l-2.5 5z"/><path d="M12 10v2" opacity=".5"/>',
+  "box.speaker": '<rect x="5" y="2.5" width="14" height="19" rx="1.5"/><circle cx="12" cy="9" r="3.5"/><circle cx="12" cy="9" r="1"/><circle cx="12" cy="17" r="1.8"/>',
+  "frame.scroll": '<rect x="2.5" y="4.5" width="19" height="15" rx="1"/><rect x="6.5" y="8.5" width="11" height="7"/><circle cx="4.5" cy="6.5" r="1"/><circle cx="19.5" cy="6.5" r="1"/><circle cx="4.5" cy="17.5" r="1"/><circle cx="19.5" cy="17.5" r="1"/>',
+};
+const opIcon = id => SVG(OPICON[id] || '<path d="M12 5v14M5 12h14"/>');
+const IC = {
+  up: '<path d="M6 15l6-6 6 6"/>', down: '<path d="M6 9l6 6 6-6"/>',
+  dup: '<rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/>',
+  reset: '<path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v5h5"/>', del: '<path d="M6 6l12 12M18 6L6 18"/>',
+  eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/>',
+  eyeoff: '<path d="M3 3l18 18M10.6 5.6A10 10 0 0 1 12 5.5c6.4 0 10 6.5 10 6.5a17 17 0 0 1-3 3.7M6.4 6.5A17 17 0 0 0 2 12s3.6 6.5 10 6.5a9.6 9.6 0 0 0 4.3-1"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+};
+const ib = (act, i, icon, tip, extra = "") => `<button class="ib ${extra}" data-act="${act}" data-i="${i}" title="${tip}" aria-label="${tip}">${SVG(IC[icon])}</button>`;
+let section = job.steps.length ? "ops" : "stock";
+
+/* ---------- G-code scanner ---------- */
+const SCAN_ONLY = false;   // the scanner-only page (tools/mk_scanner.py) sets this
+const SCAN_KEY = "cheeseshop.scan.v1";
+const SCAN_POSTS = [["grbl", "GRBL"], ["fluidnc", "FluidNC"], ["fluidnc_m6", "FluidNC M6"], ["linuxcnc", "LinuxCNC"]];
+const SCAN_MATERIALS = [["softwood", "Softwood"], ["hardwood", "Hardwood"], ["plywood", "Plywood"], ["mdf", "MDF"], ["acrylic", "Acrylic"], ["hdpe", "HDPE"], ["aluminium", "Aluminium"]];
+const SEV_LABEL = { error: "Error", warn: "Warning", info: "Note" };
+// an example with the usual mistakes, marked as one, for a first look
+const SCAN_SAMPLE = `(EXAMPLE FILE - a small pocket and three holes, with the usual mistakes)
+(T1 D=6.35 CR=0. - ZMIN=-3. - flat end mill)
+(T2 D=3.175 - drill)
+O1001
+(2D Pocket – roughing)
+G90 G94 G17
+T1 M6
+S18000 M3
+G0 X20 Y20
+G0 Z-1
+G1 X60 F1500
+G1 Y40
+G1 X20
+G1 Y20
+G0 X25 Y25
+G1 Z-3 F1500
+G1 X55
+G2 X60 Y30 I0 J5.03
+G1 Y35
+G1 X25
+G1 Y25
+G0 Z0.3
+G0 X80 Y20
+T2 M6
+S12000 M3
+G0 X80 Y20
+G81 X80 Y20 Z-6 R2 F200
+X80 Y30
+X80 Y40
+G80
+G0 Z15
+`;
+let scanOn = SCAN_ONLY, scanFile = null, scanSetOpen = false, scanPending = false, codeStart = 0;
+let scanOpts = (() => { try { return JSON.parse(localStorage.getItem(SCAN_KEY) || "null"); } catch (e) { return null; } })() || {};
+(function scanDefaults() {
+  const d = { post: job.post || "fluidnc", z0: "top", stock_t: +job.stock_t || 0, safe_z: job.safe_z ?? 5, clear: job.clearance ?? 1,
+              spindle: "gcode", dwell: 3, rpm_min: 8000, rpm_max: 24000, max_feed: job.rapid_rate || 3000, material: "softwood" };
+  for (const k in d) if (scanOpts[k] === undefined || scanOpts[k] === "") scanOpts[k] = d[k];
+  scanOpts.tools = {}; scanOpts.fs = {}; scanOpts.fix ||= {};   // bits and applied advice belong to one file
+})();
+const scanPayload = () => JSON.stringify(Object.assign({}, scanOpts, { job_tools: SCAN_ONLY ? {} : job.tools }));
+
+function runScan() {
+  if (!scanFile) { result = { ok: false, error: "" }; renderOutput(); return; }
+  if (!worker) return;
+  if (busy) { queued = true; return; }
+  busy = true; runId++;
+  setStatus("loading", "Scanning…");
+  worker.postMessage({ type: "scan", id: runId, text: scanFile.text, opts: scanPayload() });
+}
+function setScan(on) {
+  scanOn = on; runId++;
+  result = { ok: false, error: "" }; sim = null; view.userMoved = false; codeStart = 0;
+  $("#scanbtn")?.classList.toggle("on", on);
+  const nb = document.querySelector('.nav button[data-tab="job"]');
+  if (nb && nb.lastChild) nb.lastChild.textContent = on ? "Scan" : "Job";
+  renderJob(); renderOutput(); run();
+}
+function loadScan(name, text) {
+  scanFile = { name, text, lines: text.split("\n").length };
+  scanOpts.tools = {}; scanOpts.fs = {}; codeStart = 0; sim = null; view.userMoved = false;
+  if (!scanOn) return setScan(true);
+  renderJob(); run();
+}
+const scanName = () => { const n = scanFile?.name || "file.nc", m = n.match(/^(.*?)(\.[^.]+)?$/); return `${m[1]}-fixed_${stamp()}${m[2] || ".nc"}`; };
+function scanSave() { if (result?.ok && result.scan) download(scanName(), result.gcode, "text/plain"); }
+
+function renderScan() {
+  const o = scanOpts, num = (label, key, type, help, step) => field({ type, label, help, step }, "", o[key], "scan." + key);
+  $("#pane-job").innerHTML = `
+    <div class="scanhead">${SCAN_ONLY ? "" : `<button class="ib" data-act="scanback" title="Back to the job">${SVG('<path d="M15 6l-6 6 6 6"/>')}Job</button>`}
+      <span class="h" style="margin:0">Scan G-code</span></div>
+    <div class="desc help scanintro">Load a G-code file from any CAM program. The scanner finds what breaks bits or stops the
+      controller: rapids through the stock, missing Z lifts, the spindle off, codes GRBL or FluidNC reject, arcs they refuse,
+      bad feeds. It fixes what it can in a copy and checks each bit's feeds and speeds. Your file isn't changed.</div>
+    <div class="filebox scanfile"><button class="ib solid" data-act="scanload">${SVG('<path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/>')}Load G-code</button>
+      <span class="fname">${scanFile ? `${esc(scanFile.name)} · ${scanFile.lines.toLocaleString()} lines` : "no file loaded"}</span>
+      ${scanFile ? `<button class="ib del" data-act="scanclear" title="Clear: unload this file" aria-label="Clear the file">${SVG(IC.del)}</button>`
+        : `<button class="ib" data-act="scansample" title="Load an example file with the usual mistakes, to see what the scanner does">Example</button>`}</div>
+    <div id="scanres"></div>
+    <details class="scanset" ${scanSetOpen ? "open" : ""}><summary>Machine and stock</summary>
+      <div class="f wide" title="The controller that will run the file: what it accepts decides what is an error"><span class="l">Controller</span>${seg("scan.post", "text", SCAN_POSTS, o.post)}</div>
+      <div class="f wide" title="Where Z0 was set: the checks measure everything from the stock top"><span class="l">Z0 is on the</span>${seg("scan.z0", "text", [["top", "Stock top"], ["bottom", "Spoilboard"]], o.z0)}</div>
+      <div class="f wide" title="By hand: a router switched on by hand (no spindle checks)"><span class="l">Spindle</span>${seg("scan.spindle", "text", [["gcode", "Run by the G-code (M3/S)"], ["manual", "Switched by hand"]], o.spindle)}</div>
+      <div class="grid">
+        ${num("Stock thickness", "stock_t", "mmv", "for the spoilboard check, and needed when Z0 is on the spoilboard; 0 = not set")}
+        ${num("Safe Z", "safe_z", "mmv", "the height the fixes lift to")}
+        ${num("Clearance", "clear", "mmv", "above the stock top, where fixes start a plunge")}
+        ${num("Top feed", "max_feed", "mmf", "the fastest your machine moves; caps the suggested feeds")}
+        ${num("Spindle min", "rpm_min", "rpm", "lowest rpm the spindle runs")}
+        ${num("Spindle max", "rpm_max", "rpm", "highest rpm the spindle runs")}
+        ${num("Spin-up", "dwell", "time", "pause after M3 before cutting")}
+      </div>
+    </details>`;
+  renderScanRes();
+}
+
+function renderScanRes() {
+  const el = $("#scanres");
+  if (!el) return;
+  if (el.contains(document.activeElement) && document.activeElement.matches("input")) { scanPending = true; return; }   // after the field is left
+  scanPending = false;
+  if (!scanFile) { el.innerHTML = `<div class="empty">Load a G-code file, or drop one anywhere on the page. It is read in this browser and never uploaded.<br>No file at hand? <b>Example</b> loads one with the usual mistakes.</div>`; return; }
+  const R = result && result.ok && result.scan ? result : null;
+  if (!R) { el.innerHTML = result && result.error ? `<div class="err">${esc(result.error)}</div>` : `<div class="help">Scanning…</div>`; return; }
+  const S = R.scan, cls = S.errorsLeft ? "e" : S.warningsLeft ? "w" : "ok", pl = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const sum = `<div class="scansum ${cls}">
+      <div class="big">${S.errors + S.warnings ? `${pl(S.errors, "error")} · ${pl(S.warnings, "warning")}${cls === "ok" ? " fixed" : ""}` : "No errors or warnings"}</div>
+      <div>${S.errors + S.warnings ? `After the fixes: ${pl(S.errorsLeft, "error")}, ${pl(S.warningsLeft, "warning")} left.` : "The file looks fine for this controller."}
+        ${S.changed.length ? ` ${pl(S.changed.length, "line")} added or changed.` : ""}</div>
+      <div class="help">${S.linesIn.toLocaleString()} lines in, ${R.lines.toLocaleString()} out · run time about ${fmtTime(S.timeBefore)}${S.timeAfter !== S.timeBefore ? ` → ${fmtTime(S.timeAfter)}` : ""} · file in ${S.units === "in" ? "inches" : "mm"}</div>
+      <div class="acts"><button class="ib solid" data-act="scandl">${SVG('<path d="M4 15v5h16v-5M12 15V4M7 10l5 5 5-5"/>')}Save the fixed file</button>
+        <button class="ib" data-act="scancopy">${SVG('<rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/>')}Copy</button></div>
+    </div>`;
+  const iss = S.issues.map(i => `<div class="iss ${i.sev}${i.left ? "" : " done"}">
+      <div class="iss-h"><span class="sev">${SEV_LABEL[i.sev]}</span><span class="t">${esc(i.title)}</span><span class="cnt">${i.n > 1 ? i.n + "×" : ""}</span>
+        ${i.fix ? `<button class="ib fixb ${i.on ? "on" : ""}" data-act="scanfix" data-id="${i.id}" aria-pressed="${i.on}" title="${i.on ? "Fix is on; click to leave these lines as they are" : "Click to fix these lines"}">${i.on ? "Fixed" : "Fix"}</button>` : ""}</div>
+      <div class="iss-b">${esc(i.why)}${i.extra ? ` <span class="x">(${esc(i.extra)})</span>` : ""}
+        <div class="ln">${i.lines.map(([a, b]) => `<button class="lnk" data-act="scanline" data-out="${b}" title="${a ? `line ${a} in your file, ${b} in the fixed one` : `line ${b} in the fixed file`}">${a ?? b}</button>`).join("")}${i.n > i.lines.length ? "<span>…</span>" : ""}</div>
+        <div class="fx">${i.fix ? (i.on ? `Fix: ${esc(i.fix)}${i.fixed && i.fixed < i.n ? ` (${i.fixed} of ${i.n})` : ""}.` : `Fix off: ${esc(i.fix)}.`) : "No automatic fix."}${i.left ? ` <b>${i.left} left</b>` : ""}</div>
+      </div></div>`).join("");
+  const tools = S.tools.map(t => {
+    const p = `scan.tools.${t.key}`, r = t.rec, src = { yours: "your setting", file: "from the file's comments", job: "from this job's tools", default: "not in the file: assumed, set it here" }[t.src];
+    return `<div class="fs">
+      <div class="fs-h"><span class="tn">${t.key === "0" ? "Bit" : "T" + esc(t.key)}</span>
+        <label title="Diameter">Ø<input type="number" step="any" min="0.1" inputmode="decimal" data-path="${p}.d" data-type="number" value="${+t.d.toFixed(3)}" aria-label="diameter mm">mm</label>
+        <label title="Flutes (cutting edges)">fl<input type="number" step="1" min="1" max="8" inputmode="numeric" data-path="${p}.flutes" data-type="int" value="${t.flutes}" aria-label="flutes"></label>
+        ${seg(`${p}.type`, "text", [["flat", "Flat"], ["ball", "Ball"], ["vbit", "V"], ["drill", "Drill"]], t.type)}
+        ${t.type === "vbit" ? `<label title="Included angle">∠<input type="number" step="any" min="1" max="179" data-path="${p}.angle" data-type="number" value="${t.angle}" aria-label="V angle"></label>` : ""}</div>
+      <div class="fs-src">Size ${src}${t.label ? `: <span title="${esc(t.label)}">${esc(t.label.slice(0, 60))}</span>` : ""}</div>
+      <div class="fstw"><table class="fst"><tr><th></th><th>rpm</th><th>feed</th><th>plunge</th><th>chip mm/tooth</th></tr>
+        <tr><td>File</td><td>${Math.round(t.rpm)}${t.rpmSrc === "file" ? "" : "*"}</td><td>${t.cut ? Math.round(t.cut) : "–"}${t.cutMax > t.cut * 1.05 ? `<small> to ${Math.round(t.cutMax)}</small>` : ""}</td><td>${t.plunge ? Math.round(t.plunge) : "–"}</td><td class="${t.verdict[0]}">${t.chip ? t.chip.toFixed(3) : "–"}</td></tr>
+        <tr><td>Suggested</td><td>${r.rpm}</td><td>${r.feed}</td><td>${r.plunge}</td><td>${r.chip[0].toFixed(3)} to ${r.chip[1].toFixed(3)}</td></tr></table></div>
+      <div class="verdict ${t.verdict[0]}">Chip load ${esc(t.verdict[1])}.</div>
+      ${t.rpmSrc !== "file" ? `<div class="help">* no S in the file: ${t.rpmSrc === "dial" ? "the router's dial setting" : "the rpm below"} is assumed. ${SCAN_ONLY ? "" : ""}</div>` : ""}
+      ${r.doc ? `<div class="help">Depth per pass: ${t.docMax ? `up to ${t.docMax.toFixed(1)} mm in the file` : "no side cuts measured"}; about ${r.doc.toFixed(1)} mm for a full-width pass in ${esc(SCAN_MATERIALS.find(m => m[0] === scanOpts.material)?.[1].toLowerCase() || "")}.</div>` : ""}
+      ${t.notes.map(n => `<div class="help">${esc(n)}</div>`).join("")}
+      ${t.cut > 0 ? `<button class="ib wide-btn ${t.apply ? "on" : ""}" data-act="scanfs" data-k="${esc(t.key)}" aria-pressed="${t.apply}">${t.apply ? "Applied to the fixed file (click to undo)" : `Apply ${scanOpts.spindle === "gcode" ? r.rpm + " rpm and " : ""}these feeds to the fixed file`}</button>` : ""}
+    </div>`;
+  }).join("");
+  el.innerHTML = sum + `<div class="h">Problems</div>` + (iss || `<div class="help">None found.</div>`) +
+    `<div class="h">Feeds and speeds</div>
+     <div class="f wide" title="The material the file cuts: sets the chip load and depth advice"><span class="l">Material</span>${seg("scan.material", "text", SCAN_MATERIALS, scanOpts.material)}</div>
+     ${tools || `<div class="help">No cutting moves found.</div>`}
+     <div class="help">Chip loads are the usual router figures for a rigid machine; the advice aims at the low end and stays under your top feed. Air-cut a new file first.</div>`;
+}
+
+// jump to a line of the corrected file in the G-code pane
+function scanJump(n) {
+  if (!result?.ok) return;
+  const lines = result.gcode.split("\n");
+  if (n - 1 < codeStart || n - 1 >= codeStart + 6000) { codeStart = Math.max(0, n - 1000); showCode(lines); }
+  const nav = $(".nav");
+  if (nav && getComputedStyle(nav).display !== "none") nav.querySelector('button[data-tab="code"]')?.click();
+  const el = $(`#gcode [data-l="${n}"]`);
+  if (!el) return;
+  el.scrollIntoView({ block: "center" });
+  el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1600);
+}
+
+function renderJob() {
+  if (scanOn) return renderScan();
+  const last = job.steps.length - 1;
+  const steps = job.steps.map((s, i) => {
+    const op = OPMAP[s.op];
+    const isOpen = open.has(s.id);
+    if (!op) return `<div class="step"><div class="step-h"><span class="n">${i + 1}</span><span class="name" style="color:var(--stop)">Unknown ${esc(s.op)}</span>${ib("del", i, "del", "Delete step", "del")}</div></div>`;
+    const fields = Object.entries(op.params).filter(([, spec]) => shown(spec, s.params, op.params))
+      .map(([k, spec]) => spec.stock && +job.stock_t > 0
+        ? field(Object.assign({}, spec, { label: spec.label + " (Stock)", help: "the job's stock thickness, shared with the Stock step and every operation that uses one" }), k, job.stock_t, "stock_t")
+        : field(spec, k, s.params[k], `steps.${i}.params.${k}`)).join("");
+    const fl = stepFlag(i);
+    return `<div class="step ${isOpen ? "open" : ""} ${s.enabled ? "" : "off"}" data-id="${s.id}">
+      <div class="step-h" data-act="toggle" data-i="${i}" title="${esc(op.name)}${op.blurb ? ": " + esc(op.blurb) : ""}${fl.tip ? " | " + esc(fl.tip) : ""}">
+        <span class="n">${i + 1}</span><span class="si">${opIcon(s.op)}</span><span class="name">${esc(op.name)}</span>
+        <span class="sum">${esc(stepSummary(s, op))}</span><span class="flag ${fl.cls}">${fl.mark}</span>
+        ${toolSeg(i, s.tool)}
+        <span class="acts">
+          ${ib("en", i, s.enabled ? "eye" : "eyeoff", s.enabled ? "Skip this step" : "Include this step", s.enabled ? "" : "on")}
+          ${ib("up", i, "up", "Move up")}${ib("down", i, "down", "Move down")}
+          ${ib("dup", i, "dup", "Duplicate")}${ib("reset", i, "reset", "Reset to defaults")}
+          ${ib("del", i, "del", "Delete", "del")}
+        </span>
+      </div>
+      <div class="step-b">${op.description ? `<details class="about"><summary>About this operation</summary><p>${esc(op.description)}</p></details>` : ""}<div class="grid">${fields}</div></div></div>`;
+  }).join("").replace(/data-act="up" data-i="0"/, '$& disabled').replace(new RegExp(`data-act="down" data-i="${last}"`), '$& disabled');
+
+  const tools = Object.keys(job.tools).sort((a, b) => a - b).map(n => {
+    const t = job.tools[n];
+    return `<div class="tool"><span class="tn">T${n}</span>
+      <input data-path="tools.${n}.name" data-type="text" value="${esc(t.name)}" aria-label="T${n} name">
+      <input type="number" step="any" min="0.01" inputmode="decimal" data-path="tools.${n}.diameter" data-type="number" value="${t.diameter}" aria-label="T${n} diameter" title="Diameter">
+      <input type="number" step="100" min="0" inputmode="numeric" data-path="tools.${n}.rpm" data-type="number" value="${t.rpm}" aria-label="T${n} rpm" title="Spindle rpm">
+      <button class="ib ${t.center_cut !== false ? "on" : ""}" data-act="pick" data-path="tools.${n}.center_cut" data-type="bool" data-v="${t.center_cut === false}" title="${t.center_cut !== false ? "Center-cutting: can plunge straight down. Click if it can't." : "Not center-cutting: operations on auto will ramp or helix in. Click if it can plunge."}" aria-label="T${n} can plunge">${SVG('<path d="M12 3v14M7 12l5 5 5-5M5 21h14"/>')}</button>
+      <button class="ib del" data-act="deltool" data-n="${n}" title="Delete T${n}" aria-label="Delete T${n}">${SVG(IC.del)}</button></div>
+      <div class="tool2"><span></span>${seg(`tools.${n}.type`, "text", [["flat", "Flat"], ["ball", "Ball"], ["vbit", "V-bit"], ["drill", "Drill"]], t.type || "flat")}
+      ${(t.type || "flat") === "vbit" ? `<label title="Included angle">∠<input type="number" step="any" min="1" max="179" data-path="tools.${n}.angle" data-type="number" value="${t.angle || ""}" placeholder="60" aria-label="T${n} angle"></label>` : "<span></span>"}
+      <label title="Feed, used by operations whose feed is 0">F<input type="number" step="any" min="1" data-path="tools.${n}.feed" data-type="number" value="${t.feed ?? 1000}" aria-label="T${n} feed"></label>
+      <label title="Plunge feed, used by operations whose plunge is 0">Fz<input type="number" step="any" min="1" data-path="tools.${n}.plunge" data-type="number" value="${t.plunge ?? 300}" aria-label="T${n} plunge"></label></div>`;
+  }).join("");
+
+  const stockSet = +job.stock_w > 0 && +job.stock_d > 0;
+  const tabs = [["stock", "1 Stock", '<path d="M3 8l9-4 9 4-9 4zM3 8v8l9 4 9-4V8M12 12v8"/>'],
+                ["tools", `2 Tools ${Object.keys(job.tools).length}`, '<path d="M9 3h6v4l-1 1v9l-2 4-2-4V8L9 7z"/>'],
+                ["ops", `3 Operations ${job.steps.length}`, '<path d="M4 6h16M4 12h16M4 18h10"/>'],
+                ["setup", "Machine", IC.gear]];
+  const next = (k, lab) => `<button class="ib solid wide-btn" data-act="sec" data-v="${k}">${lab} →</button>`;
+  const body = {
+    stock: `
+      <div class="desc help" style="margin:0 0 8px">The block you are cutting. Its size places the work zero, draws the
+        stock in the preview and warns when a cut runs off it; its thickness fills every operation that asks for one.</div>
+      <label class="f wide" title="Used in saved file names; left empty, the files are named for the operations"><span class="l">Job name</span><input data-path="name" data-type="text" value="${esc(job.name === "Untitled job" ? "" : job.name || "")}" placeholder="e.g. oak sign (used in file names)"></label>
+      <div class="grid" style="margin-top:6px">
+        ${field({ type: "length", label: "Width (X)", help: "0 = not set" }, "", job.stock_w ?? 0, "stock_w")}
+        ${field({ type: "length", label: "Depth (Y)", help: "0 = not set" }, "", job.stock_d ?? 0, "stock_d")}
+        ${field({ type: "length", label: "Thickness", help: "used by every operation that asks for one; 0 = each sets its own" }, "", job.stock_t ?? 0, "stock_t")}
+      </div>
+      <div class="f wide" title="Where the machine's X0 Y0 is on the stock. Anything but front-left needs the width and depth."><span class="l">Work zero</span>${seg("zero", "text", [["front-left", "Front-left"], ["centre", "Centre"], ["back-left", "Back-left"], ["front-right", "Front-right"], ["back-right", "Back-right"]], job.zero || "front-left")}</div>
+      <div class="help">Z0 = the top of the stock.</div>
+      ${next("tools", "Next: tools")}`,
+    setup: `
+      <div class="f wide"><span class="l">Machine</span>${seg("post", "text", POSTS.map(p => [p.name, POSTSHORT[p.name] || p.label]), job.post)}</div>
+      <div class="f wide" title="inches: every number, including the defaults, is read as inches; check each field"><span class="l">Units</span>${seg("units", "text", [["mm", "Millimeters"], ["in", "Inches"]], job.units === "in" ? "in" : "mm")}</div>
+      <div class="f wide" title="Default for every operation set to auto. Climb: better finish, needs a rigid machine with no backlash. Conventional: safer on belt-driven or loose machines."><span class="l">Cut direction</span>${seg("direction", "text", [["climb", "Climb"], ["conventional", "Conventional"]], job.direction || "climb")}</div>
+      <div class="grid" style="margin-top:6px">
+        ${field({ type: "length", label: "Safe Z" }, "", job.safe_z, "safe_z")}
+        ${field({ type: "length", label: "Clearance", help: "above stock top" }, "", job.clearance, "clearance")}
+        ${field({ type: "feed", label: "Rapid", help: "for time estimates" }, "", job.rapid_rate, "rapid_rate")}
+      </div>`,
+    tools: `
+      <div class="tool-head"><span></span><span>Name</span><span>Ø ${UNIT("length")}</span><span>rpm</span><span title="Center-cutting (can plunge)">Plunge</span><span></span></div>
+      <div class="tools">${tools}</div>
+      <button class="ib wide-btn" data-act="addtool">${SVG(IC.plus)}Add tool</button>
+      ${next("ops", "Next: operations")}`,
+    ops: `
+      ${stockSet ? "" : `<div class="help hint">No stock size yet: set it to see the block in the preview and catch cuts that run off it. <button class="ib" data-act="sec" data-v="stock">Stock</button></div>`}
+      ${steps ? `<div class="steps">${steps}</div>` : ""}
+      ${steps && !pickerOpen ? `<div class="addop"><button class="ib solid" data-act="addop">${SVG(IC.plus)}Add operation</button></div>` : opPicker(!steps)}`,
+  };
+  renderDro();
+  $("#pane-job").innerHTML = `
+    <div class="menu">${tabs.map(([k, lab, ic]) => `<button class="ib ${section === k ? "on" : ""}" data-act="sec" data-v="${k}" title="${k === "setup" ? "Machine: post-processor, units, cut direction, heights" : lab}">${SVG(ic)}${k === "setup" ? "" : lab}</button>`).join("")}</div>
+    ${body[section]}`;
+}
+
+/* ---------- Operation picker ---------- */
+// The ops in a few plain groups (from each op's category), most used first within a group.
+// Ops marked hidden (replaced by another, kept so old jobs still open) are left out.
+const GROUPS = [["cut", "Cut out", ["Profiles", "Slots"]], ["holes", "Pockets & holes", ["Pockets", "Holes"]],
+                ["carve", "Carve & engrave", ["Engraving"]], ["surface", "Surface", ["Facing", "Surfacing"]],
+                ["projects", "Projects", ["Projects"]], ["test", "Test", ["Testing"]]];
+const OP_ORDER = ["profile.cut", "slot.line", "path.arc", "pocket.rect", "pocket.circle", "drill.points", "drill.grid",
+  "drill.boltcircle", "drill.grill", "pocket.counterbore", "text.lettering", "vcarve.design", "vcarve.inlay", "frame.scroll",
+  "engrave.ruler", "engrave.bezel", "facing.zigzag", "surface.dome", "relief.image"];
+const GROUP_KEY = "cheeseshop.groups.v1";
+let groupOpen = (() => { try { return JSON.parse(localStorage.getItem(GROUP_KEY) || "null"); } catch (e) { return null; } })()
+  || { cut: true, holes: true, carve: true, surface: true, projects: false, test: false };
+let pickerOpen = false, opQuery = "";
+function opGroups() {
+  const rank = id => { const k = OP_ORDER.indexOf(id); return k < 0 ? 999 : k; };
+  return GROUPS.map(([k, name, cats]) => [k, name, OPS.filter(o => !o.hidden && cats.includes(o.category))
+    .sort((a, b) => rank(a.id) - rank(b.id) || a.name.localeCompare(b.name))]).filter(g => g[2].length);
+}
+function opPicker(first) {
+  const q = opQuery.trim().toLowerCase();
+  const hit = o => !q || (o.name + " " + (o.blurb || "") + " " + o.category).toLowerCase().includes(q);
+  const groups = opGroups().map(([k, name, ops]) => {
+    const rows = ops.map(o => `<button class="oprow" data-act="add" data-op="${o.id}" title="${esc(o.description || o.blurb || o.name)}"${hit(o) ? "" : " hidden"}>
+      <span class="oi">${opIcon(o.id)}</span><span class="on">${esc(o.name)}</span><span class="ob">${esc(o.blurb || "")}</span></button>`).join("");
+    const n = ops.filter(hit).length;
+    return `<div class="pgrp${groupOpen[k] || q ? " open" : ""}" data-g="${k}"${n ? "" : " hidden"}>
+      <button class="pgh" data-act="grp" data-g="${k}" aria-expanded="${!!(groupOpen[k] || q)}">${esc(name)} <span class="cnt">${n}</span><span class="chev">${SVG(IC.down)}</span></button>
+      <div class="pgb">${rows}</div></div>`;
+  }).join("");
+  return `<div class="picker">
+    <div class="picker-top"><input type="search" class="opq" placeholder="${first ? "Pick the first operation, or type to find one" : "Find an operation"}" value="${esc(opQuery)}" aria-label="Find an operation">
+      ${first ? "" : `<button class="ib" data-act="addop" title="Close" aria-label="Close">${SVG(IC.del)}</button>`}</div>
+    ${groups}<div class="none"${opGroups().some(g => g[2].some(hit)) ? " hidden" : ""}>No operation matches "${esc(opQuery)}".</div></div>`;
+}
+function filterOps(q) {   // narrow the open picker as you type, without redrawing (the box keeps focus)
+  opQuery = q;
+  const t = q.trim().toLowerCase(), pk = $(".picker");
+  if (!pk) return;
+  let any = false;
+  pk.querySelectorAll(".pgrp").forEach(g => {
+    let n = 0;
+    g.querySelectorAll(".oprow").forEach(r => {
+      const o = OPMAP[r.dataset.op], ok = !t || (o.name + " " + (o.blurb || "") + " " + o.category).toLowerCase().includes(t);
+      r.hidden = !ok; n += ok;
+    });
+    g.hidden = !n; any ||= !!n;
+    g.classList.toggle("open", !!(groupOpen[g.dataset.g] || t));
+    g.querySelector(".cnt").textContent = n;
+  });
+  pk.querySelector(".none").hidden = any;
+}
+
+// a closed step's one line: its size or depth, and whether the last run warned about it
+function stepSummary(s, op) {
+  const v = k => s.params[k] ?? op.params[k]?.default, u = UNIT("length");
+  if (op.params.through && v("through")) return "through";
+  if (op.params.depth && v("depth") !== undefined && v("depth") !== "") return `${+(+v("depth")).toFixed(3)} ${u} deep`;
+  return "";
+}
+function stepFlag(i) {
+  if (!result || !job.steps[i]?.enabled) return { cls: "", mark: "", tip: "" };
+  const tag = `step ${i + 1} (`;
+  if (!result.ok) return result.error?.startsWith(tag) ? { cls: "err", mark: "✕", tip: result.error } : { cls: "", mark: "", tip: "" };
+  const w = (result.warnings || []).filter(x => x.startsWith(tag));
+  return w.length ? { cls: "warn", mark: "!", tip: w.join(" | ") } : { cls: "ok", mark: "✓", tip: "" };
+}
+
+// the job at a glance (header), like a controller's readout; each part opens its step
+function renderDro() {
+  const el = $("#dro");
+  if (!el || SCAN_ONLY) return;
+  const u = job.units === "in" ? "in" : "mm", n = v => +(+v || 0).toFixed(2);
+  const stock = +job.stock_w > 0 && +job.stock_d > 0 ? `${n(job.stock_w)}×${n(job.stock_d)}${+job.stock_t > 0 ? "×" + n(job.stock_t) : ""}` : "not set";
+  const ok = result?.ok, nw = ok ? (result.warnings || []).length : 0;
+  const parts = [["setup", "Machine", POSTSHORT[job.post] || job.post || "–"], ["setup", "Units", u],
+    ["stock", "Stock " + u, stock, stock === "not set" ? "warn" : ""],
+    ["tools", "Tools", Object.keys(job.tools).sort((a, b) => a - b).map(k => "T" + k).join(" ") || "none"],
+    ["ops", "Steps", String(job.steps.filter(s => s.enabled).length)],
+    ["ops", "Est. time", ok ? "~" + fmtTime(result.time_s) : "–"],
+    ["ops", "Status", !job.steps.length ? "empty" : !result ? "…" : !ok ? "error" : nw ? `${nw} warning${nw > 1 ? "s" : ""}` : "ok",
+     !job.steps.length || !result ? "" : !ok ? "err" : nw ? "warn" : "ok"]];
+  el.innerHTML = parts.map(([sec, k, v, cls]) => `<button data-act="sec" data-v="${sec}" title="Open ${sec === "setup" ? "machine settings" : sec}"><span class="k">${esc(k)}</span><span class="v ${cls || ""}">${esc(v)}</span></button>`).join("");
+}
+
+// Saved files are named for what they hold, with the date and time: the job name if one is set,
+// otherwise the first operation (and how many more), e.g. oval-profile+2_2026-12-19_1432.nc
+const slugify = (t, max = 32) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, max).replace(/-+$/, "");
+function stamp(d = new Date()) {
+  const p = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`;
+}
+function stepWord(s) {
+  const op = OPMAP[s.op], prm = { ...Object.fromEntries(Object.entries(op?.params || {}).map(([k, v]) => [k, v.default])), ...s.params };
+  if (s.op === "profile.cut") {
+    const sh = String(prm.shape || "shape");
+    return sh.startsWith("drawing") ? "drawing-cutout" : sh === "lettering" ? "lettering-cutout" : slugify(sh.replace("rounded rectangle", "rounded-rect")) + "-profile";
+  }
+  if (s.op === "pocket.rect") return "rect-pocket";
+  if (s.op === "pocket.circle") return "round-pocket";
+  return slugify(op ? op.name.replace(/\(old\)/, "") : s.op, 24);
+}
+function fileName(ext) {
+  const nm = String(job.name || "").trim();
+  let what = nm && nm !== "Untitled job" ? slugify(nm) : "";
+  if (!what) {
+    const st = job.steps.filter(s => s.enabled);
+    what = st.length ? stepWord(st[0]) + (st.length > 1 ? "+" + (st.length - 1) : "") : "job";
+  }
+  return `${what || "job"}_${stamp()}.${ext}`;
+}
+
+const MEM_KEY = "cheeseshop.opmem.v1";
+const MEM_SKIP = new Set(["file", "image"]);      // big or file-bound: not carried to new steps
+let opMem = (() => { try { return JSON.parse(localStorage.getItem(MEM_KEY) || "{}") || {}; } catch (e) { return {}; } })();
+function memSave() { try { localStorage.setItem(MEM_KEY, JSON.stringify(opMem)); } catch (e) {} }
+function remember(s) {
+  const op = OPMAP[s.op];
+  if (!op) return;
+  const params = {};
+  for (const [k, v] of Object.entries(s.params || {})) if (!MEM_SKIP.has(op.params[k]?.type)) params[k] = v;
+  opMem[s.op] = { params, tool: s.tool };
+  memSave();
+}
+function recall(opId) {
+  const m = opMem[opId];
+  return m ? { params: structuredClone(m.params || {}), tool: job.tools[m.tool] ? +m.tool : null } : { params: {}, tool: null };
+}
+function setPath(path, raw, type, el) {
+  const keys = path.split(".");
+  let o = job;
+  if (keys[0] === "scan") { keys.shift(); o = scanOpts; }
+  for (let i = 0; i < keys.length - 1; i++) o = o[keys[i]] ??= {};
+  let v = raw;
+  if (type === "bool") v = el.checked;
+  else if (type === "int") v = raw === "" ? "" : parseInt(raw, 10);
+  else if (!["text", "longtext", "choice", "points", "font"].includes(type)) v = raw === "" ? "" : parseFloat(raw);
+  o[keys.at(-1)] = v;
+  if (keys[0] === "steps" && (keys[2] === "params" || keys[2] === "tool") && job.steps[+keys[1]]) remember(job.steps[+keys[1]]);
+}
+
+$("#pane-job").addEventListener("input", e => {
+  const el = e.target;
+  if (el.matches(".opq")) return filterOps(el.value);
+  if (!el.dataset.path) return;
+  setPath(el.dataset.path, el.value, el.dataset.type, el);
+  if (el.tagName === "SELECT") renderJob();   // other fields may show or hide with it
+  if (/^stock_/.test(el.dataset.path)) { sim = null; if (!view.userMoved) fit(); draw(); }
+  if (el.dataset.path.endsWith(".enabled")) el.closest(".step").classList.toggle("off", !el.checked);
+  schedule();
+});
+function onAct(e) {
+  const t = e.target.closest("[data-act]");
+  if (!t || t.disabled || e.target.matches("select,input,textarea")) return;
+  const i = +t.dataset.i, a = t.dataset.act, S = job.steps;
+  if (a === "toggle") { const id = S[i].id; open.has(id) ? open.delete(id) : open.add(id); t.parentElement.classList.toggle("open"); return; }
+  if (a === "sec") { if (scanOn) setScan(false); section = t.dataset.v; renderJob(); showTab("job"); return; }
+  if (a === "grp") {
+    const g = t.dataset.g;
+    groupOpen[g] = !t.closest(".pgrp").classList.contains("open");
+    try { localStorage.setItem(GROUP_KEY, JSON.stringify(groupOpen)); } catch (e) {}
+    t.closest(".pgrp").classList.toggle("open", groupOpen[g]); t.setAttribute("aria-expanded", groupOpen[g]);
+    return;
+  }
+  if (a === "addop") {
+    pickerOpen = !pickerOpen; opQuery = ""; renderJob();
+    if (pickerOpen) { const q = $(".opq"); q?.focus(); q?.closest(".picker").scrollIntoView({ block: "nearest" }); }
+    return;
+  }
+  if (a === "scan") return setScan(!scanOn);
+  if (a === "scanback") return setScan(false);
+  if (a === "scanload") return $("#scanfile").click();
+  if (a === "scansample") return loadScan("example.nc", SCAN_SAMPLE);
+  if (a === "scanclear") {   // back to an empty scanner
+    scanFile = null; scanOpts.tools = {}; scanOpts.fs = {}; codeStart = 0; sim = null; view.userMoved = false;
+    runId++; result = { ok: false, error: "" };
+    renderJob(); renderOutput();
+    return;
+  }
+  if (a === "scandl") return scanSave();
+  if (a === "scanline") return scanJump(+t.dataset.out);
+  if (a === "scancopy") {
+    if (!result?.ok) return;
+    navigator.clipboard.writeText(result.gcode).then(() => { t.classList.add("on"); setTimeout(() => t.classList.remove("on"), 1400); },
+      () => { scanJump(1); const r = document.createRange(); r.selectNodeContents($("#gcode")); getSelection().removeAllRanges(); getSelection().addRange(r); });
+    return;
+  }
+  if (a === "scanfix" || a === "scanfs") {
+    const on = t.getAttribute("aria-pressed") !== "true";
+    if (a === "scanfix") scanOpts.fix[t.dataset.id] = on; else scanOpts.fs[t.dataset.k] = on;
+    t.setAttribute("aria-pressed", on); t.classList.toggle("on", on);
+    return schedule();
+  }
+  if (a === "pick") {
+    const v = t.dataset.type === "bool" ? t.dataset.v === "true" : t.dataset.v;
+    setPath(t.dataset.path, v, t.dataset.type === "bool" ? "text" : t.dataset.type, t);
+  }
+  if (a === "pickfont") return FontPicker.open(t.dataset.path);
+  if (a === "loadfile") { fileTarget = { path: t.dataset.path, type: t.dataset.type }; $("#paramfile").accept = t.dataset.accept || ""; $("#paramfile").click(); return; }
+  if (a === "clearfile") setPath(t.dataset.path, "", "text", t);
+  if (a === "en") S[i].enabled = !S[i].enabled;
+  if (a === "add") {
+    const m = recall(t.dataset.op);
+    const ns = { id: uid(), op: t.dataset.op, tool: m.tool || +Object.keys(job.tools)[0] || 1, enabled: true, params: m.params };
+    S.push(ns); open.clear(); open.add(ns.id);
+    pickerOpen = false; opQuery = "";
+  }
+  if (a === "del") S.splice(i, 1);
+  if (a === "up") [S[i - 1], S[i]] = [S[i], S[i - 1]];
+  if (a === "down") [S[i + 1], S[i]] = [S[i], S[i + 1]];
+  if (a === "dup") { const c = structuredClone(S[i]); c.id = uid(); S.splice(i + 1, 0, c); open.add(c.id); }
+  if (a === "reset") { S[i].params = {}; delete opMem[S[i].op]; memSave(); }
+  if (a === "addtool") { const n = Math.max(0, ...Object.keys(job.tools).map(Number)) + 1; job.tools[n] = { name: `Tool ${n}`, diameter: 3.175, rpm: 18000, type: "flat", angle: 0, feed: 1000, plunge: 300 }; }
+  if (a === "deltool") {
+    const n = t.dataset.n;
+    if (job.steps.some(s => +s.tool === +n)) { alert(`T${n} is used by an operation. Change those steps first.`); return; }
+    delete job.tools[n];
+  }
+  if (a === "export") return exportJob();
+  if (a === "import") return $("#importer").click();
+  if (a === "new") {
+    if (!confirm("Start a new job? The current job is replaced.")) return;
+    job = normalize(blankJob(job.post || "grbl"));
+    open.clear();
+    section = "stock";
+  }
+  renderJob(); schedule();
+}
+// clicking into a field highlights its contents so typing replaces them;
+// a second click places the cursor for a partial edit
+let justFocused = null;
+$("#pane-job").addEventListener("focusin", e => {
+  const el = e.target;
+  if (!el.matches("input:not([type=checkbox]),textarea") || !el.dataset.path) return;
+  el.dataset.prev = el.value; el.select(); justFocused = el;
+});
+$("#pane-job").addEventListener("mouseup", e => {
+  if (e.target === justFocused) { e.preventDefault(); justFocused = null; }  // keep the highlight after the focusing click
+});
+$("#pane-job").addEventListener("focusout", e => {
+  const el = e.target;
+  if (el.dataset.prev === undefined) return;
+  if (el.value === "") { el.value = el.dataset.prev; setPath(el.dataset.path, el.value, el.dataset.type, el); schedule(); }
+  delete el.dataset.prev;
+  if (justFocused === el) justFocused = null;
+});
+$("#pane-job").addEventListener("keydown", e => {
+  const el = e.target;
+  if (e.key === "Enter" && el.matches(".opq")) { $(".picker .oprow:not([hidden])")?.click(); return; }
+  if (e.key === "Enter" && el.matches("input")) el.blur();
+  if (e.key === "Escape" && el.dataset.prev !== undefined) {
+    el.value = el.dataset.prev; setPath(el.dataset.path, el.value, el.dataset.type, el); schedule(); el.blur();
+  }
+});
+$("#pane-job").addEventListener("click", onAct);
+$("#pane-job").addEventListener("toggle", e => { if (e.target.matches?.(".scanset")) scanSetOpen = e.target.open; }, true);
+$("#pane-job").addEventListener("focusout", () => setTimeout(() => { if (scanPending) renderScanRes(); }));
+$("#scanfile").addEventListener("change", async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (f) loadScan(f.name, await f.text());
+});
+// drop a G-code file anywhere on the page to scan it
+document.addEventListener("dragover", e => { if ([...(e.dataTransfer?.types || [])].includes("Files")) e.preventDefault(); });
+document.addEventListener("drop", async e => {
+  const f = e.dataTransfer?.files?.[0];
+  if (!f || /\.(json|svg|dxf|png|jpe?g|gif|webp)$/i.test(f.name)) return;
+  e.preventDefault();
+  loadScan(f.name, await f.text());
+});
+$("#proj").addEventListener("click", onAct);
+$("#dro").addEventListener("click", onAct);
+
+// Saves go into one folder picked on the first save and remembered after
+// (Documents\Projects\Cheese Shop\output on the author's PC); browsers
+// without folder access download instead.
+function download(name, text, type) {
+  return OutputFolder.saveAndTell("cheeseshop",
+    "a folder for Cheese Shop's files (Documents\\Projects\\Cheese Shop\\output on this PC)", name, text, type);
+}
+function exportJob() { const { ...j } = job; download(fileName("json"), JSON.stringify({ ...j, steps: j.steps.map(({ id, ...s }) => s) }, null, 2), "application/json"); }
+// file and picture fields: a file is kept in the job as text; a picture as greyscale, at most
+// IMG_MAX px on its longer side (transparency on white), base64 - so jobs export whole
+const IMG_MAX = 600;
+let fileTarget = null;
+async function readParamFile(f, type) {
+  if (type === "image" && /\.stl$/i.test(f.name)) {   // an STL relief: its top, seen from above
+    if (typeof CSEngine === "undefined" || !CSEngine.stlHeightmap)   // the reader, on the page
+      (0, eval)(["csengine.js", "vcarve.js"].map(n => document.querySelector(`script[data-engine="${n}"]`).textContent).join("\n;\n"));
+    return CSEngine.stlHeightmap(f.name, new Uint8Array(await f.arrayBuffer()));
+  }
+  if (type !== "image") {
+    const text = await f.text(), out = { name: f.name, text };
+    if (/\.svg$/i.test(f.name) || /<svg[\s>]/i.test(text.slice(0, 2000))) {
+      if (typeof CSEngine === "undefined" || !CSEngine.importShapes)   // the V-carve importer, on the page
+        (0, eval)(["csengine.js", "vcarve.js"].map(n => document.querySelector(`script[data-engine="${n}"]`).textContent).join("\n;\n"));
+      out.shapes = CSEngine.importShapes(f.name, text);
+      if (!out.shapes.paths.length) throw new Error("no shapes found in it");
+    }
+    return out;
+  }
+  const bmp = await createImageBitmap(f);
+  const k = Math.min(1, IMG_MAX / Math.max(bmp.width, bmp.height));
+  const w = Math.max(8, Math.round(bmp.width * k)), h = Math.max(8, Math.round(bmp.height * k));
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, w, h); g.imageSmoothingQuality = "high"; g.drawImage(bmp, 0, 0, w, h);
+  const px = g.getImageData(0, 0, w, h).data;
+  let bin = "";
+  for (let i = 0, p = 0; i < w * h; i++, p += 4) bin += String.fromCharCode(Math.round(0.2126 * px[p] + 0.7152 * px[p + 1] + 0.0722 * px[p + 2]));
+  return { name: f.name, w, h, data: btoa(bin) };
+}
+$("#paramfile").addEventListener("change", async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f || !fileTarget) return;
+  const { path, type } = fileTarget; fileTarget = null;
+  try { setPath(path, await readParamFile(f, type), "text"); renderJob(); schedule(); }
+  catch (err) { alert(`Couldn't read ${f.name}: ${err.message}`); }
+});
+$("#importer").addEventListener("change", async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { job = normalize(JSON.parse(await f.text())); open.clear(); section = job.steps.length ? "ops" : "stock"; renderJob(); schedule(); }
+  catch (err) { alert("That file isn't a valid job: " + err.message); }
+  e.target.value = "";
+});
+
+/* ---------- Output ---------- */
+function fmtTime(s) { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), r = s % 60; return h ? `${h}h ${m}m` : m ? `${m}m ${r}s` : `${r}s`; }
+function rng(b, i) { return b ? `${+b.min[i].toFixed(2)} to ${+b.max[i].toFixed(2)}` : "–"; }
+
+function renderOutput() {
+  renderOutput0(); renderDro();
+  if (scanOn) renderScanRes();
+  else document.querySelectorAll("#pane-job .step").forEach((el, i) => {   // the steps' ✓ / ! marks
+    const f = stepFlag(i), m = el.querySelector(".step-h .flag");
+    if (m) { m.className = "flag " + f.cls; m.textContent = f.mark; }
+  });
+}
+function renderOutput0() {
+  const m = $("#msgs"), st = $("#stats"), g = $("#gcode");
+  if (!result.ok) {
+    const empty = scanOn ? !scanFile || !result.error : !job.steps.some(s => s.enabled);
+    m.innerHTML = empty ? `<div style="color:var(--muted)">${scanOn ? (scanFile ? "" : "Load a G-code file to scan it.") : "Add an operation to start."}</div>` : `<div class="err">${esc(result.error)}</div>`;
+    if (empty) { st.innerHTML = ""; g.innerHTML = ""; draw(); }
+    $("#cv").style.opacity = .35;
+    return;
+  }
+  $("#cv").style.opacity = 1;
+  m.innerHTML = (saveFailed ? `<div class="warn">This job is too big for the browser to keep (or storage is off) - use Export to save it.</div>` : "") +
+    (result.notes || []).map(n => `<div class="note">${esc(n)}</div>`).join("") +
+    result.warnings.map(w => `<div class="warn">${esc(w)}</div>`).join("");
+  const b = result.cut_bounds || result.bounds;
+  st.innerHTML = [["Lines", result.lines], ["Cycle time", "~" + fmtTime(result.time_s)], ["X cut", rng(b, 0)], ["Y cut", rng(b, 1)], ["Z cut", rng(b, 2)]]
+    .map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${k}</span></div>`).join("");
+  showCode(result.gcode.split("\n"));
+  if (!view.userMoved) fit();
+  draw();
+}
+
+// the G-code pane shows 6000 lines at a time (from codeStart); scanned files mark the lines the fixes changed
+function showCode(lines) {
+  const g = $("#gcode"), N = 6000, chg = scanOn && result.scan ? new Set(result.scan.changed) : null;
+  if (lines.length && lines[lines.length - 1] === "") lines.pop();
+  const a = lines.length > N ? Math.min(codeStart, lines.length - N) : 0, b = Math.min(lines.length, a + N);
+  const fmt = l => l.startsWith("(") || l === "%" ? `<span class="c">${esc(l)}</span>` : l.startsWith("M0") ? `<span class="w">${esc(l)}</span>` : esc(l);
+  const out = a > 0 ? [`<span class="c">(… ${a} lines above)</span>`] : [];
+  for (let k = a; k < b; k++) out.push(chg ? `<span data-l="${k + 1}"${chg.has(k) ? ' class="chg"' : ""}>${fmt(lines[k])}</span>` : fmt(lines[k]));
+  if (b < lines.length) out.push(`<span class="c">(… ${lines.length - b} more lines in the download)</span>`);
+  g.innerHTML = out.join("\n");
+}
+$("#dl").addEventListener("click", () => result?.ok && (scanOn ? scanSave() : download(fileName("nc"), result.gcode, "text/plain")));
+$("#copy").addEventListener("click", async () => {
+  if (!result?.ok) return;
+  const c = $("#copy");
+  try { await navigator.clipboard.writeText(result.gcode); c.title = "Copied"; }
+  catch (e) { const r = document.createRange(); r.selectNodeContents($("#gcode")); getSelection().removeAllRanges(); getSelection().addRange(r); c.title = "Selected"; }
+  c.classList.add("on");
+  setTimeout(() => { c.classList.remove("on"); c.title = "Copy G-code"; }, 1400);
+});
+
+/* ---------- Preview canvas ---------- */
+const cv = $("#cv"), ctx = cv.getContext("2d");
+const view = { mode: "top", s: 1, ox: 0, oy: 0, userMoved: false };
+const proj = p => view.mode !== "side" ? [p[0], p[1]] : [p[0], p[2]];
+
+function size() {
+  const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1;
+  cv.width = Math.max(1, r.width * d); cv.height = Math.max(1, r.height * d);
+  ctx.setTransform(d, 0, 0, d, 0, 0);
+  return r;
+}
+// the stock as [x0, y0, x1, y1] (machine X/Y after the work zero), or null when its size isn't set
+function stockRect() {
+  if (scanOn) return null;
+  const w = +job.stock_w, d = +job.stock_d;
+  if (!(w > 0 && d > 0)) return null;
+  const z = job.zero || "front-left";
+  const zx = z === "centre" ? w / 2 : z.endsWith("right") ? w : 0, zy = z === "centre" ? d / 2 : z.startsWith("back") ? d : 0;
+  return [-zx, -zy, w - zx, d - zy];
+}
+function fit() {
+  if (!result?.ok || !result.bounds) return;
+  const r = cv.getBoundingClientRect(); if (!r.width) return;
+  const a = view.mode !== "side" ? [0, 1] : [0, 2], sr = stockRect(), t = +(scanOn ? scanOpts.stock_t : job.stock_t) || 0;
+  const b = { min: result.bounds.min.slice(), max: result.bounds.max.slice() };
+  if (sr) { b.min[0] = Math.min(b.min[0], sr[0]); b.max[0] = Math.max(b.max[0], sr[2]); b.min[1] = Math.min(b.min[1], sr[1]); b.max[1] = Math.max(b.max[1], sr[3]); }
+  if (t > 0) b.min[2] = Math.min(b.min[2], -t);
+  const w = Math.max(1e-3, b.max[a[0]] - b.min[a[0]]), h = Math.max(1e-3, b.max[a[1]] - b.min[a[1]]);
+  view.s = Math.min((r.width - 40) / w, (r.height - 40) / h);
+  view.ox = r.width / 2 - (b.min[a[0]] + w / 2) * view.s;
+  view.oy = r.height / 2 + (b.min[a[1]] + h / 2) * view.s;
+  view.userMoved = false;
+}
+const X = v => view.ox + v * view.s, Y = v => view.oy - v * view.s;
+
+function niceStep(px) { const raw = 60 / view.s, p = 10 ** Math.floor(Math.log10(raw)), n = raw / p; return (n < 2 ? 2 : n < 5 ? 5 : 10) * p; }
+
+function draw() {
+  const r = size();
+  ctx.clearRect(0, 0, r.width, r.height);
+  if (!result?.ok) return;
+  // grid
+  const st = niceStep();
+  ctx.lineWidth = 1; ctx.strokeStyle = "rgba(214,170,74,.06)"; ctx.beginPath();
+  for (let gx = Math.floor(-view.ox / view.s / st) * st; X(gx) < r.width; gx += st) { ctx.moveTo(X(gx) + .5, 0); ctx.lineTo(X(gx) + .5, r.height); }
+  for (let gy = Math.floor((view.oy - r.height) / view.s / st) * st; Y(gy) > 0; gy += st) { ctx.moveTo(0, Y(gy) + .5); ctx.lineTo(r.width, Y(gy) + .5); }
+  ctx.stroke();
+  // axes at origin
+  ctx.strokeStyle = "rgba(214,170,74,.35)"; ctx.beginPath();
+  ctx.moveTo(X(0), Y(0)); ctx.lineTo(X(0) + 28, Y(0)); ctx.moveTo(X(0), Y(0)); ctx.lineTo(X(0), Y(0) - 28); ctx.stroke();
+  ctx.fillStyle = "rgba(214,170,74,.6)"; ctx.font = "11px JetBrains Mono, monospace";
+  ctx.fillText("X", X(0) + 31, Y(0) + 4); ctx.fillText(view.mode !== "side" ? "Y" : "Z", X(0) - 3, Y(0) - 32);
+  ctx.fillText(`grid ${+st.toPrecision(3)} ${scanOn ? "mm" : job.units}`, 10, r.height - 10);
+
+  drawStock();
+  if (view.mode === "sim") return drawSim(r);
+  const zmin = result.bounds.min[2], zr = Math.max(1e-6, 0 - zmin);
+  const side = view.mode === "side";
+  // rapids: one dashed path
+  const rp = new Path2D();
+  for (const sg of result.segments) if (sg.k === "r") {
+    const p = sg.p;
+    let on = false;
+    for (let i = 0; i < p.length; i += 3) {
+      if (p[i] !== p[i]) continue;   // NaN: position not known yet
+      const sx = X(p[i]), sy = Y(side ? p[i + 2] : p[i + 1]);
+      on ? rp.lineTo(sx, sy) : rp.moveTo(sx, sy);
+      on = true;
+    }
+  }
+  ctx.setLineDash([3, 4]); ctx.strokeStyle = "rgba(214,170,74,.28)"; ctx.lineWidth = 1; ctx.stroke(rp);
+  ctx.setLineDash([]);
+  // feeds: deeper = brighter, in 8 depth bands - one path and one stroke per band. Tiny
+  // segments (fine curves zoomed out) add up: a line is drawn from the last point drawn once
+  // the path has moved half a pixel
+  const BANDS = 8, bands = Array.from({ length: BANDS }, () => new Path2D()), holes = Array.from({ length: BANDS }, () => new Path2D());
+  for (const sg of result.segments) if (sg.k === "f") {
+    const p = sg.p;
+    let lx = NaN, ly = NaN, lz = NaN, pz = NaN;
+    for (let i = 0; i < p.length; i += 3) {
+      const x = p[i], y = p[i + 1], z = p[i + 2];
+      if (x !== x) continue;
+      if (lx !== lx) { lx = x; ly = y; lz = z; pz = z; continue; }
+      const d = Math.min(1, Math.max(0, -Math.min(lz, z) / zr)), band = Math.round(d * (BANDS - 1));
+      const sx0 = X(lx), sy0 = Y(side ? lz : ly), sx1 = X(x), sy1 = Y(side ? z : y);
+      if (Math.abs(sx1 - sx0) < .5 && Math.abs(sy1 - sy0) < .5) {
+        if (!side && pz >= -1e-6 && z < -1e-6) { holes[band].moveTo(sx1 + 3, sy1); holes[band].arc(sx1, sy1, 3, 0, 7); }  // plunge from the top: a hole
+        pz = z;
+        continue;
+      }
+      bands[band].moveTo(sx0, sy0); bands[band].lineTo(sx1, sy1);
+      lx = x; ly = y; lz = z; pz = z;
+    }
+  }
+  ctx.lineWidth = 1.2; ctx.lineJoin = "round";
+  for (let b = 0; b < BANDS; b++) {
+    const d = b / (BANDS - 1);
+    ctx.strokeStyle = `rgba(${Math.round(156 + 90 * d)},${Math.round(114 + 110 * d)},${Math.round(36 + 102 * d)},${.45 + .55 * d})`;
+    ctx.stroke(bands[b]); ctx.stroke(holes[b]);
+  }
+}
+
+// the stock: its outline from above, or its thickness from the side
+function drawStock() {
+  const sr = stockRect(), t = +(scanOn ? scanOpts.stock_t : job.stock_t) || 0;
+  if (!sr && !(t > 0)) return;
+  const side = view.mode === "side";
+  let x0, y0, x1, y1;
+  if (side) {
+    const xs = sr ? [sr[0], sr[2]] : [result.bounds.min[0], result.bounds.max[0]];
+    [x0, x1] = xs; y0 = t > 0 ? -t : result.bounds.min[2]; y1 = 0;
+  } else {
+    if (!sr) return;
+    [x0, y0, x1, y1] = sr;
+  }
+  ctx.fillStyle = "rgba(214,170,74,.05)"; ctx.strokeStyle = "rgba(214,170,74,.45)"; ctx.lineWidth = 1; ctx.setLineDash([6, 4]);
+  ctx.fillRect(X(x0), Y(y1), (x1 - x0) * view.s, (y1 - y0) * view.s);
+  ctx.strokeRect(X(x0) + .5, Y(y1) + .5, (x1 - x0) * view.s, (y1 - y0) * view.s);
+  ctx.setLineDash([]);
+  ctx.fillStyle = "rgba(214,170,74,.6)"; ctx.font = "11px JetBrains Mono, monospace";
+  const lab = side ? `stock ${t > 0 ? +t.toFixed(2) + " thick" : ""}` : `stock ${+(+job.stock_w).toFixed(1)} × ${+(+job.stock_d).toFixed(1)}${t > 0 ? " × " + +t.toFixed(2) : ""}`;
+  ctx.fillText(lab, X(x0) + 4, Y(y1) - 5);
+}
+
+// ---- simulated cut: every feed stamped into a heightmap with its tool's shape ----
+let sim = null;
+function simulate() {
+  if (sim && sim.result === result) return sim;
+  const b = result.cut_bounds;
+  if (!b) return null;
+  let rmax = 0;
+  for (const sg of result.segments) if (sg.k === "f" && sg.t) rmax = Math.max(rmax, sg.t[0] / 2);
+  const x0 = b.min[0] - rmax - 2, y0 = b.min[1] - rmax - 2, x1 = b.max[0] + rmax + 2, y1 = b.max[1] + rmax + 2;
+  const cell = Math.max(0.08, Math.max(x1 - x0, y1 - y0) / 700);
+  const nx = Math.ceil((x1 - x0) / cell) + 1, ny = Math.ceil((y1 - y0) / cell) + 1, h = new Float32Array(nx * ny);
+  const stamps = {}, gouges = new Map();
+  const stamp = t => {   // cells under the tool and how far above its tip each one is
+    const key = t.join("/");
+    if (stamps[key]) return stamps[key];
+    const R = t[0] / 2, n = Math.ceil(R / cell), out = [];
+    for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) {
+      const r = Math.hypot(i, j) * cell;
+      if (r > R) continue;
+      const dz = t[1] === "ball" ? R - Math.sqrt(R * R - r * r) : t[1] === "vbit" && t[2] > 0 ? r / Math.tan(t[2] * Math.PI / 360) : 0;
+      out.push(i, j, dz);
+    }
+    return (stamps[key] = out);
+  };
+  for (const sg of result.segments) {
+    const p = sg.p, feed = sg.k === "f", st = feed ? stamp(sg.t || [3.175, "flat", 0]) : null;
+    for (let k = 3; k < p.length; k += 3) {
+      const a = [p[k - 3], p[k - 2], p[k - 1]], c = [p[k], p[k + 1], p[k + 2]];
+      if (a[0] !== a[0] || c[0] !== c[0]) continue;
+      const n = Math.max(1, Math.ceil(Math.hypot(c[0] - a[0], c[1] - a[1]) / (cell * 0.8)));
+      for (let s = feed ? 0 : 1; s <= n; s++) {
+        const x = a[0] + (c[0] - a[0]) * s / n, y = a[1] + (c[1] - a[1]) * s / n, z = a[2] + (c[2] - a[2]) * s / n;
+        const ci = Math.round((x - x0) / cell), cj = Math.round((y - y0) / cell);
+        if (!feed) {   // a rapid below the surface left there = through wood
+          if (z < 0 && ci >= 0 && cj >= 0 && ci < nx && cj < ny && z < h[cj * nx + ci] - 0.05) gouges.set(ci + "," + cj, [x, y]);
+          continue;
+        }
+        if (z >= 0) continue;
+        for (let q = 0; q < st.length; q += 3) {
+          const i = ci + st[q], j = cj + st[q + 1];
+          if (i < 0 || j < 0 || i >= nx || j >= ny) continue;
+          const v = z + st[q + 2], idx = j * nx + i;
+          if (v < h[idx]) h[idx] = v;
+        }
+      }
+    }
+  }
+  let zmin = 0;
+  for (let i = 0; i < h.length; i++) if (h[i] < zmin) zmin = h[i];
+  const img = new ImageData(nx, ny), zr = Math.max(1e-6, -zmin);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const v = h[j * nx + i], d = -v / zr;
+    const gx = (h[j * nx + Math.min(nx - 1, i + 1)] - h[j * nx + Math.max(0, i - 1)]) / (2 * cell);
+    const gy = (h[Math.min(ny - 1, j + 1) * nx + i] - h[Math.max(0, j - 1) * nx + i]) / (2 * cell);
+    const light = Math.max(0.35, Math.min(1.25, 0.9 - 0.45 * gx + 0.45 * gy));   // lit from the top left
+    const k = (light * (1 - 0.55 * d));
+    const o = ((ny - 1 - j) * nx + i) * 4;
+    img.data[o] = 214 * k; img.data[o + 1] = 170 * k; img.data[o + 2] = 106 * k; img.data[o + 3] = 255;
+  }
+  const can = document.createElement("canvas");
+  can.width = nx; can.height = ny; can.getContext("2d").putImageData(img, 0, 0);
+  return (sim = { result, can, x0, y0, x1: x0 + (nx - 1) * cell, y1: y0 + (ny - 1) * cell, gouges: [...gouges.values()], zmin });
+}
+function drawSim(r) {
+  const S = simulate();
+  if (!S) return;
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(S.can, X(S.x0), Y(S.y1), (S.x1 - S.x0) * view.s, (S.y1 - S.y0) * view.s);
+  ctx.fillStyle = "#e5484d";
+  S.gouges.forEach(([x, y]) => { ctx.beginPath(); ctx.arc(X(x), Y(y), 4, 0, 7); ctx.fill(); });
+  ctx.fillStyle = "rgba(230,230,230,.85)"; ctx.font = "12px JetBrains Mono, monospace";
+  ctx.fillText(`simulated cut · deepest ${(-S.zmin).toFixed(2)} ${scanOn ? "mm" : job.units}` + (S.gouges.length ? ` · ${S.gouges.length} rapid gouges (red)` : " · no rapid gouges"), 10, 18);
+}
+
+// pan / zoom: mouse wheel, drag, pinch
+const ptrs = new Map(); let pinch0 = null;
+cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.offsetX, e.offsetY]); if (ptrs.size === 2) pinch0 = null; });
+cv.addEventListener("pointermove", e => {
+  if (!ptrs.has(e.pointerId)) return;
+  const prev = ptrs.get(e.pointerId); ptrs.set(e.pointerId, [e.offsetX, e.offsetY]);
+  if (ptrs.size === 1) { view.ox += e.offsetX - prev[0]; view.oy += e.offsetY - prev[1]; }
+  else if (ptrs.size === 2) {
+    const [a, b] = [...ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    if (pinch0) zoomAt(c[0], c[1], d / pinch0);
+    pinch0 = d;
+  }
+  view.userMoved = true; draw();
+});
+const up = e => { ptrs.delete(e.pointerId); pinch0 = null; };
+cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
+cv.addEventListener("wheel", e => { e.preventDefault(); zoomAt(e.offsetX, e.offsetY, Math.exp(-e.deltaY * .0015)); view.userMoved = true; draw(); }, { passive: false });
+cv.addEventListener("dblclick", () => { fit(); draw(); });
+function zoomAt(x, y, k) { view.ox = x - (x - view.ox) * k; view.oy = y - (y - view.oy) * k; view.s *= k; }
+$("#fit").addEventListener("click", () => { fit(); draw(); });
+const zoomBtn = k => { const r = cv.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, k); view.userMoved = true; draw(); };
+$("#zin").addEventListener("click", () => zoomBtn(1.4));
+$("#zout").addEventListener("click", () => zoomBtn(1 / 1.4));
+$("#viewmode").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  view.mode = b.dataset.v;
+  $("#viewmode").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b));
+  fit(); draw();
+});
+new ResizeObserver(() => { if (!view.userMoved) fit(); draw(); }).observe($(".canvas-wrap"));
+
+/* ---------- Tabs (narrow layouts) ---------- */
+$(".nav").addEventListener("click", e => {
+  const b = e.target.closest("button[data-tab]"); if (!b) return;
+  document.querySelectorAll(".nav button").forEach(x => x.setAttribute("aria-selected", x === b));
+  document.querySelectorAll(".pane").forEach(p => p.classList.toggle("active", p.dataset.tab === b.dataset.tab));
+  if (b.dataset.tab === "view") requestAnimationFrame(() => { if (!view.userMoved) fit(); draw(); });
+});
+function showTab(tab) {   // narrow layouts: bring a pane to the front (wide ones show them all)
+  const b = document.querySelector(`.nav button[data-tab="${tab}"]`);
+  if (b && b.getAttribute("aria-selected") !== "true") b.click();
+}
+
+boot();

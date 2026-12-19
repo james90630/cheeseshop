@@ -2,6 +2,7 @@ from ..core.schema import ParamError
 from .drill import PARAMS as DRILL, drill_at, shortest
 
 META = {"id": "drill.grid", "name": "Drill grid", "category": "Holes",
+        "blurb": "Holes in rows and columns",
         "description": "Holes on a rectangular grid inside an area, drilled row by row (or column by "
                        "column) in a serpentine so the tool never travels back across the work. Same "
                        "drilling as Drill holes: optional pecking and dwell."}

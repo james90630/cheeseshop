@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.10.0 (2026-12-19)
+
+- **Profile cut**: one op cuts out (outside the line), cuts a hole (inside) or follows the line of
+  a rectangle, rounded rectangle, circle, oval, slot, polygon, star, your own drawing (SVG / DXF) or
+  lettering, to a depth or through the stock with tabs. Only the size fields for the chosen shape
+  show. Rectangle profile and Shape cutout are no longer in the list; jobs that use them still open
+  and cut the same.
+- **Operation picker**: one row per op (icon, plain name, one-line description) in six groups that
+  fold: Cut out, Pockets & holes, Carve & engrave, Surface, Projects, Test (Projects and Test start
+  folded; the page remembers). Type in the box to find an op by name or description; Enter adds the
+  first match. Once a job has steps, the list folds into an Add operation button.
+- **Plain names**: Pocket: rectangle, Pocket: circle / bore, Slot: straight, Groove: arc / circle,
+  Vent / grill holes, Dial ticks, Box: V-bit mitre, Speaker box, Phone stand: landscape, Electric
+  guitar, Rudder sensor housing. The long description moved out of the tooltip into an
+  "About this op" line inside each step.
+- **Saved file names** say what the file is and when it was saved: the job name, or the first step
+  and how many more, plus date and time, e.g. `oval-profile+2_2026-12-19_1432.nc` (G-code and
+  exported job), `part-fixed_2026-12-19_1432.nc` (scanner). Saves no longer overwrite each other.
+- **Look**: a plain machine-control layout. Neutral grey panels, gold only for what is selected,
+  numbers in a monospace font with their unit beside them, selected choices filled. A strip under
+  the title reads like a DRO (machine, units, stock, tools, steps, estimated time, status); click a
+  part to go there. A closed step is one line with its depth and ✓ / ! from the last run.
+- **Code**: the page is now plain sources in `src/page/` (index.html, style.css, app.js) and the
+  whole Python package in `src/cheeseshop/`; the old base page and the round4-9 patch scripts are
+  gone. The version is in `src/cheeseshop/__init__.py`. The built page is the same as before this
+  change (checked line by line) apart from the features above.
+- Rollback: 0.9.0 is tagged `v0.9.0` and kept as `archive/cheeseshop-0.9.0.html`.
+- Tests: every Profile cut shape (size from the toolpath, inside / outside / on the line, rotation,
+  through with tabs, climb / conventional, drawing mode same as the old Shape cutout), old jobs still
+  build, every op has a short description, picker search and folding, file names. Profile cut
+  (oval) and its lettering cutout are in the scanner's clean check.
+
 ## 0.9.0 (2026-12-17)
 
 - **Body shapes for the electric guitar**: a Body shape list with eight common solid body outlines

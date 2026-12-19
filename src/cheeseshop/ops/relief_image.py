@@ -2,6 +2,7 @@ from ..core.schema import ParamError
 from . import _engine as E
 
 META = {"id": "relief.image", "name": "Image relief", "category": "Surfacing",
+        "blurb": "Carve a picture or STL as a 3D relief",
         "description": "Carves a picture as a 3D relief: light = high, dark = deep (or inverted). "
                        "The picture is cleaned up (denoise, tone, detail, relief, tool smoothing), "
                        "then roughed with a flat end mill and finished with a ball nose, flat or "

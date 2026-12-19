@@ -6,6 +6,7 @@ A fresh page opens on 1 Stock; setting the stock draws it in the preview; Next w
 Operations; adding steps works; the ✕ deletes a step at once with no confirm dialog; a cut off the
 stock is warned about. Needs the internet once (Pyodide from the CDN)."""
 import pathlib
+import re
 import sys
 from playwright.sync_api import sync_playwright
 
@@ -44,7 +45,23 @@ with sync_playwright() as pw:
     check(on() == "ops", "Next: operations")
     check(pg.locator("text=No stock size yet").count() == 0, "no 'set the stock' hint once the stock is set")
 
+    # the picker: groups of plain rows; an empty job shows it open
+    check(pg.locator(".picker").count() == 1, "an empty job shows the operation picker")
+    groups = pg.eval_on_selector_all(".pgrp .pgh", "es => es.map(e => e.firstChild.textContent.trim())")
+    check(groups[:2] == ["Cut out", "Pockets & holes"], f"picker groups in plain words ({groups})")
+    check(pg.locator('.oprow[data-op="profile.rect"]').count() == 0 and pg.locator('.oprow[data-op="profile.shape"]').count() == 0,
+          "the old rectangle profile and shape cutout are not offered (Profile cut does both)")
+    pg.fill(".opq", "oval")
+    vis = pg.eval_on_selector_all(".oprow:not([hidden])", "es => es.map(e => e.dataset.op)")
+    check("profile.cut" in vis and "pocket.rect" not in vis, f"typing 'oval' finds Profile cut ({vis})")
+    pg.fill(".opq", "")
+    closed = pg.eval_on_selector('.pgrp[data-g="projects"]', "e => !e.classList.contains('open')")
+    pg.click('.pgh[data-g="projects"]')
+    opened = pg.eval_on_selector('.pgrp[data-g="projects"]', "e => e.classList.contains('open')")
+    check(closed and opened, "the Projects group starts folded and opens with a click")
     pg.click('button[data-act="add"][data-op="pocket.rect"]')
+    check(pg.locator(".picker").count() == 0 and pg.locator('[data-act="addop"]').count() == 1, "after adding, the picker folds into Add operation")
+    pg.click('[data-act="addop"]')
     pg.click('button[data-act="add"][data-op="drill.points"]')
     pg.wait_for_function("document.querySelector('#status').dataset.state === 'ready' && document.querySelectorAll('.step').length === 2")
     pg.click('button[data-act="del"][data-i="0"]')
@@ -59,6 +76,21 @@ with sync_playwright() as pw:
     pg.fill('textarea[data-path="steps.0.params.points"]', "250,50")
     pg.wait_for_function("[...document.querySelectorAll('#msgs .warn')].some(w => w.textContent.includes('off the'))", timeout=30000)
     check(True, "a hole at X250 on a 200 mm stock is warned about")
+
+    # Profile cut: pick a shape, its own size fields show
+    pg.click('[data-act="addop"]')
+    pg.click('button[data-act="add"][data-op="profile.cut"]')
+    pg.select_option('select[data-path="steps.1.params.shape"]', "oval")
+    check(pg.locator('input[data-path="steps.1.params.size_x"]').count() == 1 and pg.locator('input[data-path="steps.1.params.diameter"]').count() == 0,
+          "Profile cut: oval shows width and height, not a diameter")
+    pg.wait_for_function("document.querySelector('#status').dataset.state === 'ready' && result && result.ok", timeout=60000)
+    check(pg.locator(".step .flag.ok, .step .flag.warn").count() >= 1, "closed steps show a status mark")
+    dro = pg.inner_text("#dro")
+    check("STOCK" in dro.upper() and "200×100×19" in dro, f"the header readout shows the stock ({dro!r})")
+    name = pg.evaluate("job.name = ''; fileName('nc')")
+    check(re.fullmatch(r"drill-holes\+1_\d{4}-\d\d-\d\d_\d{4}\.nc", name) is not None, f"save name: first step, count, date and time ({name})")
+    name = pg.evaluate("job.name = 'Oak sign'; fileName('json')")
+    check(re.fullmatch(r"oak-sign_\d{4}-\d\d-\d\d_\d{4}\.json", name) is not None, f"save name: the job name when set ({name})")
 
     # a job without a stock size nudges to the Stock step
     pg.evaluate("job.stock_w = 0; renderJob()")

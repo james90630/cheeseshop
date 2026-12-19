@@ -21,6 +21,7 @@ V_PARTS = ["pocket", "plug"]
 CLEARING = ["pocket clearing", "plug clearing"]
 
 META = {"id": "vcarve.inlay", "name": "V-carve inlay", "category": "Engraving",
+        "blurb": "Matching pocket and plug from one drawing",
         "description": "Matching pocket and plug from one SVG or DXF drawing or from lettering, cut with the same V-bit. "
                        "Add a step for each part: the pocket in the base board, the mirrored plug in the "
                        "inlay wood (glued in face down, then sawn off and planed flush). Optional flat-bit "

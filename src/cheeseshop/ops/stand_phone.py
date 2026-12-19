@@ -2,6 +2,7 @@ from . import _engine as E
 from . import _common as c
 
 META = {"id": "stand.phone", "name": "Phone stand", "category": "Projects",
+        "blurb": "Phone stand with speaker horn and cable slot",
         "description": "Phone stand from the phone stand generator: a slot that holds the phone's "
                        "bottom end (USB-C and speaker), optional speaker horn and USB-C cable "
                        "channel (both make it two pieces cut side by side, then glued), portrait "

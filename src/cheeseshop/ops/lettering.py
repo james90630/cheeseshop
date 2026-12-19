@@ -12,6 +12,7 @@ from . import _engine as E
 from . import _lettering as L
 
 META = {"id": "text.lettering", "name": "Lettering", "category": "Engraving",
+        "blurb": "Engrave or carve text in any font",
         "description": "Text in a big library of fonts: script and calligraphy faces, blackletter, serif, "
                        "sans, display and handwriting, many writing systems, single-line engraving fonts, "
                        "or your own TTF / OTF. Kerning, ligatures and the font's swashes and alternates. "

@@ -26,28 +26,39 @@ code: [`qr/gscan-qr-card.png`](qr/gscan-qr-card.png), [`qr/cheeseshop-qr-card.pn
    its top). The preview draws it, every op that needs a thickness uses it, and a cut that runs
    off it is flagged.
 2. **Tools**: the bits: diameter, rpm, type (flat / ball / V-bit / drill), V angle, feeds.
-3. **Operations**: add steps from the library, set each one's fields, reorder, skip, duplicate or
-   delete (✕ deletes at once). The G-code updates as you type.
+3. **Operations**: pick a step from the list (grouped: Cut out, Pockets & holes, Carve & engrave,
+   Surface, Projects, Test; type in the box to find one), set its fields, reorder, skip, duplicate
+   or delete (✕ deletes at once). A closed step is one line: name, tool, depth and ✓ or ! from the
+   last run. The G-code updates as you type.
 4. The gear holds the machine settings: post-processor, units, climb/conventional, safe Z,
    clearance, rapid rate.
 
 The **Preview** shows Top, Side and **Sim** (the toolpaths replayed on a block with each tool's
 shape; red marks a rapid through uncut wood). Jobs autosave in the browser; Export/Import moves
-them between machines as `.json`.
+them between machines as `.json`. The strip under the title reads like a DRO (machine, units,
+stock, tools, steps, time, status); click any part to go there.
+
+Saved files are named for what they hold, with the date and time: the job name if you gave one,
+otherwise the first step and how many more, e.g. `oval-profile+2_2026-12-19_1432.nc`. The same
+name is used for the G-code and the exported job (`.json`).
 
 **Before cutting wood:** read the warnings, look at Sim, and air-cut a new job first.
 
 ### Operations
 
-| Category | Operations |
+| Group | Operations |
 | --- | --- |
-| Facing / pockets / profiles | Facing, Rectangular pocket, Circular pocket / bore, Rectangle profile, Shape cutout (SVG / DXF) |
-| Holes | Drill holes, Drill grid, Bolt circle, Grill / vent holes, Counterbore |
-| Slots | Straight slot, Arc / circle groove |
-| Engraving | Lettering (font library, text along curves), Dial / bezel ticks, Ruler scale, V-carve (SVG / DXF / built-in ornaments), V-carve inlay (pocket + plug), Scroll frame |
-| Surfacing | Dome / dish, Image relief (picture → 3D carving) |
-| Projects | Box panels (rabbet or butt), V-bit mitre box, Phone stand, Landscape speaker stand, Speaker enclosure, Rudder angle sensor (AS5600), Electric guitar (body, neck, fretboard) |
-| Testing | Test pattern |
+| Cut out | **Profile cut** (rectangle, rounded rectangle, circle, oval, slot, polygon, star, drawing (SVG / DXF), lettering), Slot: straight, Groove: arc / circle |
+| Pockets & holes | Pocket: rectangle, Pocket: circle / bore, Drill holes, Drill grid, Bolt circle, Vent / grill holes, Counterbore |
+| Carve & engrave | Lettering (font library, text along curves), V-carve (SVG / DXF / built-in ornaments), V-carve inlay (pocket + plug), Scroll frame, Ruler scale, Dial ticks |
+| Surface | Facing, Dome / dish, Image relief (picture → 3D carving) |
+| Projects | Box panels, Box: V-bit mitre, Phone stand, Phone stand: landscape, Speaker box, Rudder sensor housing (AS5600), Electric guitar (body, neck, fretboard) |
+| Test | Test pattern |
+
+**Profile cut** cuts out (outside the line), cuts a hole (inside) or follows the line, to a depth
+or through the stock with tabs. Only the size fields for the chosen shape show. Jobs saved with
+the old Rectangle profile or Shape cutout still open and cut the same; those two are just no
+longer in the list.
 
 Every op also has an **Origin** (put the cut's centre, a corner or an edge middle at Place X/Y).
 
@@ -57,7 +68,7 @@ Every op also has an **Origin** (put the cut's centre, a corner or an edge middl
 Google Fonts (search, filter by Calligraphy, Script, Blackletter, writing system and more, with
 previews in your own words), 18 single-line engraving fonts, or a TTF, OTF or WOFF of your own.
 Text can follow a straight line, circle, ellipse, rounded rectangle, polygon, wave or a line from
-your own SVG or DXF. Outline fonts V-carve; single-line fonts engrave on the line. Shape cutout and
+your own SVG or DXF. Outline fonts V-carve; single-line fonts engrave on the line. Profile cut and
 V-carve inlay can take lettering as their shape too. Fonts are fetched the first time they are used
 and kept in the browser; sources and licences are in [fonts/README.md](fonts/README.md).
 
@@ -105,7 +116,7 @@ CAM program before it reaches the machine. Load a file, or drop it on the page:
   or switched by hand, safe Z, top feed.
 
 The fixed copy is shown in Preview/Sim and the G-code pane (changed lines highlighted); Save the
-fixed file writes `name-fixed.nc`. Your file is never changed.
+fixed file writes `name-fixed_2026-12-19_1432.nc` (date and time of the save). Your file is never changed.
 
 ### 3D model from G-code
 
@@ -137,11 +148,11 @@ python tests/ui_lettering.py out/cheeseshop.html   # lettering and the font pick
 
 | Folder | Holds |
 | --- | --- |
-| `base/cheeseshop.base.html` | The original page. Never edited; every build starts from it. |
-| `src/cheeseshop/` | Python modules that replace or add to the page's `cheeseshop` package (ops, core, post, sim). |
+| `src/page/` | The page: `index.html` (the shell), `style.css`, `app.js` (the interface), `output-folder.js`. Edit these directly. |
+| `src/cheeseshop/` | The whole Python `cheeseshop` package (ops, core, post, sim); the version is in `__init__.py`. |
 | `adapters/` | JavaScript glue for the bundled generators (`scrollframe.js` is the scroll-frame generator, `horncarve.js` the stand's 3D horn carving, `csengine.js` the engine registry, `gscan.js` the G-code scanner, `fontlib.js` + `lettering.js` fonts and lettering). |
 | `vendor/` | The generator engines the page bundles (box panels, V-bit box, phone stand, image carve, V-Carve Studio). Refresh with `python tools/sync_vendor.py [projects folder]`. |
-| `tools/` | Build steps: `mk_boxes.py`, `mk_groups.py` (engines), `mk_html.py` + `round4-9.py` (page patches, in order; round 7 is the scanner, round 9 the font picker), `mk_fontlist.py` (the font catalogue), `mk_fontlib.py` (built-in single-line fonts), `mk_scanner.py` (the scanner-only page), `extract.py` (page → folder for tests); `gcode_model.py` + `gcode_model.html` (G-code → 3D model and its viewer; not part of the build). |
+| `tools/` | Build steps: `mk_boxes.py`, `mk_groups.py` (engines), `mk_html.py` (puts `src/page`, the Python package and the engines into one page), `mk_fontlist.py` (the font catalogue), `mk_fontlib.py` (built-in single-line fonts), `mk_scanner.py` (the scanner-only page), `extract.py` (page → folder for tests); `gcode_model.py` + `gcode_model.html` (G-code → 3D model and its viewer; not part of the build). |
 | `tests/` | `t_scan.js` + `mk_samples.py` (scanner checks; every op's G-code must scan clean), `ui_scan.py` (scanner in the browser), `t_ops.py` (op checks), `ui_flow.py` (browser flow), `diagnose.py` (air cuts / wasted moves), `vc_dupes.js`, `frame_view.js`, `probe.js`, and helpers. |
 | `out/` | Build output (ignored by git). |
 

@@ -3,6 +3,7 @@ from . import _engine as E
 from . import _common as c
 
 META = {"id": "box.panels", "name": "Box panels", "category": "Projects",
+        "blurb": "Six box panels nested on one sheet",
         "description": "The six panels of a box (outside size), nested on a sheet: rabbet or butt "
                        "joints, holding tabs, profile cut to the exact finished size. Rabbets can be "
                        "cleared with a bigger bit: add a step set to 'rabbets (bit 1)' and a step set "

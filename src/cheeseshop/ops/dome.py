@@ -5,6 +5,7 @@ from ..core.schema import ParamError
 from . import _common as c
 
 META = {"id": "surface.dome", "name": "Dome / dish", "category": "Surfacing",
+        "blurb": "Smooth round dome or hollow",
         "description": "Cuts a smooth spherical surface in a round area, e.g. a domed speaker "
                        "grill before drilling it. Dome: high in the middle, sunk at the edge. "
                        "Dish: hollow in the middle. Roughs in layers, then a fine spiral "

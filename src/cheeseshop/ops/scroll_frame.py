@@ -3,6 +3,7 @@ from . import _engine as E
 from .vcarve_design import vbit_angle
 
 META = {"id": "frame.scroll", "name": "Scroll frame", "category": "Engraving",
+        "blurb": "Carved decorative border",
         "description": "A carved border round your carving: pick a border pattern and a corner "
                        "ornament, and it sizes itself to the step above (or a rectangle). Repeats "
                        "are stretched to fit each side exactly. V-carved, or engraved on the line."}
