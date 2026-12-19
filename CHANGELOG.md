@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.11.0 (2026-12-19)
+
+- **Change the bit on the fly.** Every tool in Tools and every step has a **Change bit** list of
+  common bits (1/16, 1/8, 1/4 in and 3, 6 mm flat end mills, 1/8 and 1/4 in ball noses, 30°, 60°
+  and 90° V-bits, a 1 in surfacing bit, 1/8 and 1/4 in drills). Picking one sets the name, size,
+  type and V angle; feeds and rpm stay. In a step, if other steps share its tool, the step gets a
+  new tool of its own and the others keep theirs.
+- **A tool in use can be deleted.** Its steps move to the nearest tool left; deleting the last
+  tool leaves a fresh blank T1. Each tool says which steps use it.
+- **Each new step gets a bit that suits it**: a tool already in the job when one fits, else a
+  common bit is added: a 60° V-bit for lettering, V-carve, inlay, scroll frame, ruler and dial
+  ticks, a 90° V-bit for the mitre box, a ball nose for the dome and image relief, a flat end mill
+  for pockets and profiles. Drilling uses a drill if there is one, else a flat end mill. Facing
+  takes the widest flat.
+- **No more "are you sure" and no dead ends**: deleting a step or tool, resetting a step, removing
+  a file, starting a new job and opening a job file all just happen, and a bar at the bottom says
+  what changed, with **Undo** for 10 s. Errors reading a file show as a notice, not a dialog.
+- Tools rows re-laid out so the diameter and rpm fit and the bit types sit on one line.
+- The status readout shows "…" while a run is in flight instead of a brief "error".
+- Tests (browser): change bit from a shared step and from Tools, undo, deleting a tool in use and
+  the last tool, lettering adds a V-bit, a pocket reuses the flat end mill.
+
 ## 0.10.0 (2026-12-19)
 
 - **Profile cut**: one op cuts out (outside the line), cuts a hole (inside) or follows the line of

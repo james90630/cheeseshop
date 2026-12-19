@@ -159,13 +159,28 @@ select{padding-right:4px}
 
 /* ---- tools table ---- */
 .tools{display:flex;flex-direction:column;gap:4px}
-.tool{display:grid;grid-template-columns:30px 1fr 64px 76px 46px 30px;gap:4px;align-items:center}
+.tool{display:grid;grid-template-columns:30px minmax(0,1fr) 72px 84px 40px 28px;gap:4px;align-items:center}
 .tool .tn{font:600 14px var(--mono);color:var(--gold)}
-.tool2{display:grid;grid-template-columns:30px auto 64px 84px 84px;gap:4px;align-items:center;margin:-1px 0 8px;font-size:11.5px;color:var(--muted)}
+.tool2{display:grid;grid-template-columns:30px max-content 66px minmax(0,1fr);gap:6px;align-items:center;margin:2px 0 0;font-size:11.5px;color:var(--muted)}
 .tool2 label{display:flex;align-items:center;gap:3px}
 .tool2 input{height:28px}
-.tool2 .seg button{height:26px;padding:0 6px;font-size:12px}
-.tool-head{display:grid;grid-template-columns:30px 1fr 64px 76px 46px 30px;gap:4px;font:600 10.5px var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.tool2 .seg{flex-wrap:nowrap}
+.tool2 .seg button{flex:none;height:26px;padding:0 9px;font-size:12px}
+.tool2 .used{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dim)}
+.tool3 label{display:flex;align-items:center;gap:3px;color:var(--muted)}
+.tool3 input{height:26px}
+.tool3{display:grid;grid-template-columns:30px minmax(0,1fr) 84px 92px;gap:6px;align-items:center;margin:4px 0 12px;padding-bottom:10px;border-bottom:1px solid var(--line);font-size:11.5px}
+.tool3 select,.bitline select{height:26px;font-size:12.5px;padding:0 6px;color:var(--muted)}
+.bitline{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,170px);gap:8px;align-items:center;margin:0 0 8px;padding:0 0 8px;border-bottom:1px solid var(--line)}
+.bitline .l{font:600 11px/1.2 var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.bitline .bitnow{font:12.5px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#undo{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:9999;display:flex;align-items:center;gap:14px;max-width:min(560px,92vw);
+  padding:8px 8px 8px 14px;background:var(--panel-2);border:1px solid var(--line-strong);border-radius:var(--r);box-shadow:0 4px 18px rgba(0,0,0,.5);font-size:13.5px}
+#undo[hidden]{display:none}
+#undo button{flex:none;height:28px;padding:0 14px;border-radius:var(--r);border:1px solid var(--gold);background:none;color:var(--gold);font:600 13px var(--label);letter-spacing:.06em;text-transform:uppercase;cursor:pointer}
+#undo button:hover{background:var(--gold);color:var(--accent-ink)}
+@media (max-width:599px){#undo{bottom:76px}}
+.tool-head{display:grid;grid-template-columns:30px minmax(0,1fr) 72px 84px 40px 28px;gap:4px;font:600 10.5px var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
 
 /* ---- file, font and misc fields ---- */
 .filebox{display:flex;align-items:center;gap:8px;min-width:0}
@@ -293,7 +308,7 @@ pre.g .flash{outline:1px solid var(--gold-hi);background:rgba(227,167,47,.3)}
   .nav button{flex:1}
   .nav button[aria-selected=true]{box-shadow:inset 0 3px 0 var(--gold)}
   .tag,.dro{display:none}
-  .tool,.tool-head{grid-template-columns:28px 1fr 56px 64px 40px 28px}
+  .tool,.tool-head{grid-template-columns:28px minmax(0,1fr) 66px 78px 38px 28px}
   .oprow{grid-template-columns:24px 1fr}
   .oprow .ob{grid-column:2}
   .fp-back{padding:0} .fp{height:100%;border-radius:0} .fp-row .pv{font-size:28px}

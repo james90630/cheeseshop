@@ -169,13 +169,28 @@ select{padding-right:4px}
 
 /* ---- tools table ---- */
 .tools{display:flex;flex-direction:column;gap:4px}
-.tool{display:grid;grid-template-columns:30px 1fr 64px 76px 46px 30px;gap:4px;align-items:center}
+.tool{display:grid;grid-template-columns:30px minmax(0,1fr) 72px 84px 40px 28px;gap:4px;align-items:center}
 .tool .tn{font:600 14px var(--mono);color:var(--gold)}
-.tool2{display:grid;grid-template-columns:30px auto 64px 84px 84px;gap:4px;align-items:center;margin:-1px 0 8px;font-size:11.5px;color:var(--muted)}
+.tool2{display:grid;grid-template-columns:30px max-content 66px minmax(0,1fr);gap:6px;align-items:center;margin:2px 0 0;font-size:11.5px;color:var(--muted)}
 .tool2 label{display:flex;align-items:center;gap:3px}
 .tool2 input{height:28px}
-.tool2 .seg button{height:26px;padding:0 6px;font-size:12px}
-.tool-head{display:grid;grid-template-columns:30px 1fr 64px 76px 46px 30px;gap:4px;font:600 10.5px var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.tool2 .seg{flex-wrap:nowrap}
+.tool2 .seg button{flex:none;height:26px;padding:0 9px;font-size:12px}
+.tool2 .used{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dim)}
+.tool3 label{display:flex;align-items:center;gap:3px;color:var(--muted)}
+.tool3 input{height:26px}
+.tool3{display:grid;grid-template-columns:30px minmax(0,1fr) 84px 92px;gap:6px;align-items:center;margin:4px 0 12px;padding-bottom:10px;border-bottom:1px solid var(--line);font-size:11.5px}
+.tool3 select,.bitline select{height:26px;font-size:12.5px;padding:0 6px;color:var(--muted)}
+.bitline{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,170px);gap:8px;align-items:center;margin:0 0 8px;padding:0 0 8px;border-bottom:1px solid var(--line)}
+.bitline .l{font:600 11px/1.2 var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.bitline .bitnow{font:12.5px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#undo{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:9999;display:flex;align-items:center;gap:14px;max-width:min(560px,92vw);
+  padding:8px 8px 8px 14px;background:var(--panel-2);border:1px solid var(--line-strong);border-radius:var(--r);box-shadow:0 4px 18px rgba(0,0,0,.5);font-size:13.5px}
+#undo[hidden]{display:none}
+#undo button{flex:none;height:28px;padding:0 14px;border-radius:var(--r);border:1px solid var(--gold);background:none;color:var(--gold);font:600 13px var(--label);letter-spacing:.06em;text-transform:uppercase;cursor:pointer}
+#undo button:hover{background:var(--gold);color:var(--accent-ink)}
+@media (max-width:599px){#undo{bottom:76px}}
+.tool-head{display:grid;grid-template-columns:30px minmax(0,1fr) 72px 84px 40px 28px;gap:4px;font:600 10.5px var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
 
 /* ---- file, font and misc fields ---- */
 .filebox{display:flex;align-items:center;gap:8px;min-width:0}
@@ -303,7 +318,7 @@ pre.g .flash{outline:1px solid var(--gold-hi);background:rgba(227,167,47,.3)}
   .nav button{flex:1}
   .nav button[aria-selected=true]{box-shadow:inset 0 3px 0 var(--gold)}
   .tag,.dro{display:none}
-  .tool,.tool-head{grid-template-columns:28px 1fr 56px 64px 40px 28px}
+  .tool,.tool-head{grid-template-columns:28px minmax(0,1fr) 66px 78px 38px 28px}
   .oprow{grid-template-columns:24px 1fr}
   .oprow .ob{grid-column:2}
   .fp-back{padding:0} .fp{height:100%;border-radius:0} .fp-row .pv{font-size:28px}
@@ -372,7 +387,7 @@ pre.g .flash{outline:1px solid var(--gold-hi);background:rgba(227,167,47,.3)}
 
 params -> Operation -> Toolpath IR -> Post-processor -> G-code
 """
-__version__ = "0.10.0"
+__version__ = "0.11.0"
 </script>
 <script type="text/x-python" data-path="cheeseshop/__main__.py">
 import sys
@@ -22403,6 +22418,101 @@ function seg(path, type, opts, cur) {
   return `<span class="seg pick">${opts.map(([v, lab]) => `<button type="button" data-act="pick" data-path="${path}" data-type="${type}" data-v="${esc(v)}" aria-pressed="${String(v) === String(cur)}">${esc(lab)}</button>`).join("")}</span>`;
 }
 const toolSeg = (i, sel) => seg(`steps.${i}.tool`, "int", Object.keys(job.tools).sort((a, b) => a - b).map(n => [n, "T" + n]), sel);
+// Bits: swap the bit of a tool, or of one step, on the fly. Feeds and rpm stay as they were.
+const BITS = [   // key, name, diameter mm, type, V angle, can plunge
+  ["flat-1/8", "1/8 in flat end mill", 3.175, "flat"], ["flat-1/4", "1/4 in flat end mill", 6.35, "flat"],
+  ["flat-1/16", "1/16 in flat end mill", 1.5875, "flat"], ["flat-3", "3 mm flat end mill", 3, "flat"],
+  ["flat-6", "6 mm flat end mill", 6, "flat"], ["ball-1/8", "1/8 in ball nose", 3.175, "ball"],
+  ["ball-1/4", "1/4 in ball nose", 6.35, "ball"], ["v30", "30° engraving V-bit, 1/8 in", 3.175, "vbit", 30],
+  ["v60", "60° V-bit, 1/2 in", 12.7, "vbit", 60], ["v90", "90° V-bit, 1/2 in", 12.7, "vbit", 90],
+  ["surf-1", "1 in surfacing bit", 25.4, "flat", 0, false], ["drill-1/8", "1/8 in drill", 3.175, "drill"],
+  ["drill-1/4", "1/4 in drill", 6.35, "drill"]];
+const bitPick = attrs => `<select class="bitpick" ${attrs} aria-label="Change bit" title="Pick a bit: sets the name, size and type; feeds and rpm stay">
+  <option value="">Change bit…</option>${BITS.map(b => `<option value="${b[0]}">${esc(b[1])}</option>`).join("")}</select>`;
+const toolNums = () => Object.keys(job.tools).map(Number).sort((a, b) => a - b);
+const stepsUsing = n => job.steps.map((s, i) => +s.tool === +n ? i + 1 : 0).filter(Boolean);
+const nextTool = () => Math.max(0, ...toolNums()) + 1;
+const newTool = n => ({ name: `Tool ${n}`, diameter: job.units === "in" ? 0.125 : 3.175, rpm: 18000, center_cut: true, type: "flat", angle: 0, feed: 1000, plunge: 300 });
+const stepList = a => (a.length > 1 ? "steps " : "step ") + a.join(", ");
+function toolText(n) {
+  const t = job.tools[n];
+  if (!t) return `T${n} (missing)`;
+  return `T${n} · ${t.name || "bit"} · Ø${+(+t.diameter).toFixed(3)} ${UNIT("length")}${t.type === "vbit" && t.angle ? " " + t.angle + "°" : ""}`;
+}
+function setBit(t, key) {
+  const b = BITS.find(x => x[0] === key), k = job.units === "in" ? 1 / 25.4 : 1;
+  return Object.assign(t, { name: b[1], diameter: +(b[2] * k).toFixed(4), type: b[3], angle: b[4] || 0, center_cut: b[5] !== false });
+}
+// a bit picked in a step: change that step's tool if no other step uses it, else give the step its own
+function applyBit(key, toolN, stepI) {
+  if (!BITS.some(b => b[0] === key)) return;
+  const before = snap();
+  let msg;
+  if (stepI === undefined) {
+    setBit(job.tools[toolN], key);
+    const used = stepsUsing(toolN);
+    msg = `T${toolN} is now a ${job.tools[toolN].name}` + (used.length ? ` (${stepList(used)})` : "");
+  } else {
+    const s = job.steps[stepI], cur = +s.tool, others = stepsUsing(cur).filter(x => x !== stepI + 1);
+    if (job.tools[cur] && !others.length) { setBit(job.tools[cur], key); msg = `Step ${stepI + 1}: T${cur} is now a ${job.tools[cur].name}`; }
+    else {
+      const nn = nextTool();
+      job.tools[nn] = setBit({ ...(job.tools[cur] || newTool(nn)) }, key); s.tool = nn; remember(s);
+      msg = `Step ${stepI + 1} now uses T${nn}, a ${job.tools[nn].name}` + (job.tools[cur] ? ` (T${cur} stays for ${stepList(others)})` : "");
+    }
+  }
+  renderJob(); schedule(); undoBar(msg, before);
+}
+
+// A new step gets a bit that suits it: a tool already in the job when one fits, else a common bit is
+// added (lettering and V-carve get a 60° V-bit, a dome a ball nose, a pocket a flat end mill).
+// Per op: the bit types it takes (best first), and the bit to add when no tool is of the best type
+// (null: any type it takes will do). Mirrors BITS in core/job.py.
+const ALLB = ["flat", "ball", "vbit", "drill"];
+const BIT_FOR = {
+  "text.lettering": [["vbit", "ball", "flat"], "v60"], "vcarve.design": [["vbit"], "v60"], "frame.scroll": [["vbit"], "v60"],
+  "vcarve.inlay": [["vbit", "flat"], "v60"], "box.vmitre": [["vbit"], "v90"],
+  "engrave.ruler": [["vbit", ...ALLB], "v60"], "engrave.bezel": [["vbit", ...ALLB], "v60"],
+  "surface.dome": [["ball", "flat"], "ball-1/4"], "relief.image": [["ball", "flat", "vbit"], "ball-1/8"],
+  "drill.points": [["drill", "flat"], null], "drill.grid": [["drill", "flat"], null], "drill.boltcircle": [["drill", "flat"], null],
+  "drill.grill": [["drill", "flat"], null], "path.arc": [["flat", "ball", "vbit"], null], "slot.line": [["flat", "ball", "vbit"], null],
+  "test.grid": [ALLB, null], "stand.landscape": [["flat", "ball"], null], "guitar.electric": [["flat", "ball"], null]};
+const FALLBACK_BIT = { flat: "flat-1/4", ball: "ball-1/4", vbit: "v60", drill: "drill-1/8" };
+function autoTool(opId, remembered) {
+  const [types, preset] = BIT_FOR[opId] || [["flat"], "flat-1/4"];
+  const pb = preset && BITS.find(b => b[0] === preset);
+  const fits = (n, ty) => job.tools[n] && (job.tools[n].type || "flat") === ty
+    && (opId !== "box.vmitre" || +job.tools[n].angle === pb[4]);   // the mitre needs its 90° V-bit
+  const pick = ty => {
+    if (remembered && fits(remembered, ty)) return remembered;
+    const c = toolNums().filter(n => fits(n, ty));
+    if (opId === "facing.zigzag") c.sort((a, b) => job.tools[b].diameter - job.tools[a].diameter);   // the widest flat
+    return c[0];
+  };
+  const best = pick(types[0]);
+  if (best) return { tool: best };
+  if (!preset) for (const ty of types.slice(1)) { const n = pick(ty); if (n) return { tool: n }; }
+  const key = preset || FALLBACK_BIT[types[0]], n = nextTool();
+  job.tools[n] = setBit(newTool(n), key);
+  return { tool: n, added: `T${n}, a ${job.tools[n].name}` };
+}
+
+// Nothing is refused and nothing asks "are you sure": a change that removes something says what it
+// did, with Undo for 10 s.
+const snap = () => ({ job: structuredClone(job), section });
+let undoTimer = 0;
+function undoBar(msg, before) {
+  let bar = $("#undo");
+  if (!bar) { bar = document.createElement("div"); bar.id = "undo"; bar.setAttribute("role", "status"); document.body.appendChild(bar); }
+  bar.innerHTML = `<span>${esc(msg)}</span><button type="button">Undo</button>`;
+  bar.hidden = false;
+  bar.querySelector("button").onclick = () => {
+    job = normalize(before.job); section = before.section; bar.hidden = true; clearTimeout(undoTimer);
+    renderJob(); schedule();
+  };
+  clearTimeout(undoTimer); undoTimer = setTimeout(() => { bar.hidden = true; }, 10000);
+}
+
 const POSTSHORT = { grbl: "GRBL", fluidnc: "FluidNC", fluidnc_m6: "FluidNC M6", linuxcnc: "LinuxCNC" };
 
 const SVG = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
@@ -22640,7 +22750,7 @@ function renderJob() {
           ${ib("del", i, "del", "Delete", "del")}
         </span>
       </div>
-      <div class="step-b">${op.description ? `<details class="about"><summary>About this operation</summary><p>${esc(op.description)}</p></details>` : ""}<div class="grid">${fields}</div></div></div>`;
+      <div class="step-b"><div class="bitline"><span class="l">Bit</span><span class="bitnow">${esc(toolText(s.tool))}</span>${bitPick(`data-step="${i}"`)}</div>${op.description ? `<details class="about"><summary>About this operation</summary><p>${esc(op.description)}</p></details>` : ""}<div class="grid">${fields}</div></div></div>`;
   }).join("").replace(/data-act="up" data-i="0"/, '$& disabled').replace(new RegExp(`data-act="down" data-i="${last}"`), '$& disabled');
 
   const tools = Object.keys(job.tools).sort((a, b) => a - b).map(n => {
@@ -22650,9 +22760,11 @@ function renderJob() {
       <input type="number" step="any" min="0.01" inputmode="decimal" data-path="tools.${n}.diameter" data-type="number" value="${t.diameter}" aria-label="T${n} diameter" title="Diameter">
       <input type="number" step="100" min="0" inputmode="numeric" data-path="tools.${n}.rpm" data-type="number" value="${t.rpm}" aria-label="T${n} rpm" title="Spindle rpm">
       <button class="ib ${t.center_cut !== false ? "on" : ""}" data-act="pick" data-path="tools.${n}.center_cut" data-type="bool" data-v="${t.center_cut === false}" title="${t.center_cut !== false ? "Center-cutting: can plunge straight down. Click if it can't." : "Not center-cutting: operations on auto will ramp or helix in. Click if it can plunge."}" aria-label="T${n} can plunge">${SVG('<path d="M12 3v14M7 12l5 5 5-5M5 21h14"/>')}</button>
-      <button class="ib del" data-act="deltool" data-n="${n}" title="Delete T${n}" aria-label="Delete T${n}">${SVG(IC.del)}</button></div>
+      <button class="ib del" data-act="deltool" data-n="${n}" title="Delete T${n}${stepsUsing(n).length ? ` (${stepList(stepsUsing(n))} move to another tool)` : ""}" aria-label="Delete T${n}">${SVG(IC.del)}</button></div>
       <div class="tool2"><span></span>${seg(`tools.${n}.type`, "text", [["flat", "Flat"], ["ball", "Ball"], ["vbit", "V-bit"], ["drill", "Drill"]], t.type || "flat")}
       ${(t.type || "flat") === "vbit" ? `<label title="Included angle">∠<input type="number" step="any" min="1" max="179" data-path="tools.${n}.angle" data-type="number" value="${t.angle || ""}" placeholder="60" aria-label="T${n} angle"></label>` : "<span></span>"}
+      <span class="used">${stepsUsing(n).length ? "used by " + stepList(stepsUsing(n)) : "not used yet"}</span></div>
+      <div class="tool3"><span></span>${bitPick(`data-tool="${n}"`)}
       <label title="Feed, used by operations whose feed is 0">F<input type="number" step="any" min="1" data-path="tools.${n}.feed" data-type="number" value="${t.feed ?? 1000}" aria-label="T${n} feed"></label>
       <label title="Plunge feed, used by operations whose plunge is 0">Fz<input type="number" step="any" min="1" data-path="tools.${n}.plunge" data-type="number" value="${t.plunge ?? 300}" aria-label="T${n} plunge"></label></div>`;
   }).join("");
@@ -22780,8 +22892,8 @@ function renderDro() {
     ["tools", "Tools", Object.keys(job.tools).sort((a, b) => a - b).map(k => "T" + k).join(" ") || "none"],
     ["ops", "Steps", String(job.steps.filter(s => s.enabled).length)],
     ["ops", "Est. time", ok ? "~" + fmtTime(result.time_s) : "–"],
-    ["ops", "Status", !job.steps.length ? "empty" : !result ? "…" : !ok ? "error" : nw ? `${nw} warning${nw > 1 ? "s" : ""}` : "ok",
-     !job.steps.length || !result ? "" : !ok ? "err" : nw ? "warn" : "ok"]];
+    ["ops", "Status", !job.steps.length ? "empty" : !result || (!ok && !result.error) ? "…" : !ok ? "error" : nw ? `${nw} warning${nw > 1 ? "s" : ""}` : "ok",
+     !job.steps.length || !result || (!ok && !result.error) ? "" : !ok ? "err" : nw ? "warn" : "ok"]];
   el.innerHTML = parts.map(([sec, k, v, cls]) => `<button data-act="sec" data-v="${sec}" title="Open ${sec === "setup" ? "machine settings" : sec}"><span class="k">${esc(k)}</span><span class="v ${cls || ""}">${esc(v)}</span></button>`).join("");
 }
 
@@ -22844,6 +22956,7 @@ function setPath(path, raw, type, el) {
 $("#pane-job").addEventListener("input", e => {
   const el = e.target;
   if (el.matches(".opq")) return filterOps(el.value);
+  if (el.matches(".bitpick")) return applyBit(el.value, el.dataset.tool, el.dataset.step === undefined ? undefined : +el.dataset.step);
   if (!el.dataset.path) return;
   setPath(el.dataset.path, el.value, el.dataset.type, el);
   if (el.tagName === "SELECT") renderJob();   // other fields may show or hide with it
@@ -22855,6 +22968,8 @@ function onAct(e) {
   const t = e.target.closest("[data-act]");
   if (!t || t.disabled || e.target.matches("select,input,textarea")) return;
   const i = +t.dataset.i, a = t.dataset.act, S = job.steps;
+  const before = ["del", "reset", "deltool", "new", "clearfile", "add"].includes(a) ? snap() : null;
+  let said = "";
   if (a === "toggle") { const id = S[i].id; open.has(id) ? open.delete(id) : open.add(id); t.parentElement.classList.toggle("open"); return; }
   if (a === "sec") { if (scanOn) setScan(false); section = t.dataset.v; renderJob(); showTab("job"); return; }
   if (a === "grp") {
@@ -22899,34 +23014,43 @@ function onAct(e) {
   }
   if (a === "pickfont") return FontPicker.open(t.dataset.path);
   if (a === "loadfile") { fileTarget = { path: t.dataset.path, type: t.dataset.type }; $("#paramfile").accept = t.dataset.accept || ""; $("#paramfile").click(); return; }
-  if (a === "clearfile") setPath(t.dataset.path, "", "text", t);
+  if (a === "clearfile") { setPath(t.dataset.path, "", "text", t); said = "Removed the file"; }
   if (a === "en") S[i].enabled = !S[i].enabled;
   if (a === "add") {
     const m = recall(t.dataset.op);
-    const ns = { id: uid(), op: t.dataset.op, tool: m.tool || +Object.keys(job.tools)[0] || 1, enabled: true, params: m.params };
+    const at = autoTool(t.dataset.op, m.tool);
+    const ns = { id: uid(), op: t.dataset.op, tool: at.tool, enabled: true, params: m.params };
+    if (at.added) said = `Added ${at.added}, for ${OPMAP[t.dataset.op]?.name || t.dataset.op}`;
     S.push(ns); open.clear(); open.add(ns.id);
     pickerOpen = false; opQuery = "";
   }
-  if (a === "del") S.splice(i, 1);
+  if (a === "del") { said = `Deleted step ${i + 1} (${OPMAP[S[i].op]?.name || S[i].op})`; S.splice(i, 1); }
   if (a === "up") [S[i - 1], S[i]] = [S[i], S[i - 1]];
   if (a === "down") [S[i + 1], S[i]] = [S[i], S[i + 1]];
   if (a === "dup") { const c = structuredClone(S[i]); c.id = uid(); S.splice(i + 1, 0, c); open.add(c.id); }
-  if (a === "reset") { S[i].params = {}; delete opMem[S[i].op]; memSave(); }
-  if (a === "addtool") { const n = Math.max(0, ...Object.keys(job.tools).map(Number)) + 1; job.tools[n] = { name: `Tool ${n}`, diameter: 3.175, rpm: 18000, type: "flat", angle: 0, feed: 1000, plunge: 300 }; }
-  if (a === "deltool") {
-    const n = t.dataset.n;
-    if (job.steps.some(s => +s.tool === +n)) { alert(`T${n} is used by an operation. Change those steps first.`); return; }
+  if (a === "reset") { S[i].params = {}; delete opMem[S[i].op]; memSave(); said = `Step ${i + 1} is back to its defaults`; }
+  if (a === "addtool") { const n = nextTool(); job.tools[n] = newTool(n); }
+  if (a === "deltool") {   // steps on it move to the nearest tool left; the last tool gives way to a fresh T1
+    const n = +t.dataset.n, used = stepsUsing(n);
     delete job.tools[n];
+    said = `Deleted T${n}`;
+    if (!toolNums().length) { job.tools[1] = newTool(1); said += "; T1 is a new blank tool"; }
+    if (used.length) {
+      const to = toolNums().reduce((p, c) => Math.abs(c - n) < Math.abs(p - n) ? c : p);
+      job.steps.forEach(s => { if (+s.tool === n) s.tool = to; });
+      said += `; ${stepList(used)} now use${used.length > 1 ? "" : "s"} T${to}`;
+    }
   }
   if (a === "export") return exportJob();
   if (a === "import") return $("#importer").click();
   if (a === "new") {
-    if (!confirm("Start a new job? The current job is replaced.")) return;
+    said = "Started a new job";
     job = normalize(blankJob(job.post || "grbl"));
     open.clear();
     section = "stock";
   }
   renderJob(); schedule();
+  if (before && said) undoBar(said, before);
 }
 // clicking into a field highlights its contents so typing replaces them;
 // a second click places the cursor for a partial edit
@@ -23016,12 +23140,13 @@ $("#paramfile").addEventListener("change", async e => {
   if (!f || !fileTarget) return;
   const { path, type } = fileTarget; fileTarget = null;
   try { setPath(path, await readParamFile(f, type), "text"); renderJob(); schedule(); }
-  catch (err) { alert(`Couldn't read ${f.name}: ${err.message}`); }
+  catch (err) { OutputFolder.toast(`Couldn't read ${f.name}: ${err.message}`); }
 });
 $("#importer").addEventListener("change", async e => {
   const f = e.target.files[0]; if (!f) return;
-  try { job = normalize(JSON.parse(await f.text())); open.clear(); section = job.steps.length ? "ops" : "stock"; renderJob(); schedule(); }
-  catch (err) { alert("That file isn't a valid job: " + err.message); }
+  const before = snap();
+  try { job = normalize(JSON.parse(await f.text())); open.clear(); section = job.steps.length ? "ops" : "stock"; renderJob(); schedule(); undoBar(`Opened ${f.name}`, before); }
+  catch (err) { OutputFolder.toast("That file isn't a valid job: " + err.message); }
   e.target.value = "";
 });
 

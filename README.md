@@ -25,7 +25,11 @@ code: [`qr/gscan-qr-card.png`](qr/gscan-qr-card.png), [`qr/cheeseshop-qr-card.pn
 1. **Stock**: the block you are cutting (width, depth, thickness) and where X0 Y0 is on it (Z0 is
    its top). The preview draws it, every op that needs a thickness uses it, and a cut that runs
    off it is flagged.
-2. **Tools**: the bits: diameter, rpm, type (flat / ball / V-bit / drill), V angle, feeds.
+2. **Tools**: the bits: diameter, rpm, type (flat / ball / V-bit / drill), V angle, feeds. **Change
+   bit** swaps a tool for a common bit in one pick, and a tool in use can be deleted (its steps move
+   to another tool). Each new step gets a bit that suits it (a V-bit for lettering, a ball nose for a
+   dome…), added if the job has none; every step also has its own Change bit list.
+   Nothing asks "are you sure": deletes and resets just happen, with **Undo** for 10 s.
 3. **Operations**: pick a step from the list (grouped: Cut out, Pockets & holes, Carve & engrave,
    Surface, Projects, Test; type in the box to find one), set its fields, reorder, skip, duplicate
    or delete (✕ deletes at once). A closed step is one line: name, tool, depth and ✓ or ! from the
