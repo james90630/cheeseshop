@@ -88,9 +88,11 @@ with sync_playwright() as pw:
     dro = pg.inner_text("#dro")
     check("STOCK" in dro.upper() and "200×100×19" in dro, f"the header readout shows the stock ({dro!r})")
     name = pg.evaluate("job.name = ''; fileName('nc')")
-    check(re.fullmatch(r"drill-holes\+1_\d{4}-\d\d-\d\d_\d{4}\.nc", name) is not None, f"save name: first step, count, date and time ({name})")
+    check(re.fullmatch(r"drill_\d{4}-\d{4}\.nc", name) is not None, f"save name: first step word, month-day and time ({name})")
     name = pg.evaluate("job.name = 'Oak sign'; fileName('json')")
-    check(re.fullmatch(r"oak-sign_\d{4}-\d\d-\d\d_\d{4}\.json", name) is not None, f"save name: the job name when set ({name})")
+    check(re.fullmatch(r"oak-sign_\d{4}-\d{4}\.json", name) is not None, f"save name: the job name when set ({name})")
+    pg.evaluate("save()")
+    check(pg.evaluate("JSON.parse(localStorage.getItem(SAVE_KEY)).name") == "", "job name is not kept between launches")
 
     # bits change on the fly: from a step, from the Tools list, and a tool in use can be deleted
     pg.select_option('.step.open select.bitpick', "v60")

@@ -47,9 +47,10 @@ shape; red marks a rapid through uncut wood). Jobs autosave in the browser; Expo
 them between machines as `.json`. The strip under the title reads like a DRO (machine, units,
 stock, tools, steps, time, status); click any part to go there.
 
-Saved files are named for what they hold, with the date and time: the job name if you gave one,
-otherwise the first step and how many more, e.g. `oval-profile+2_2026-12-19_1432.nc`. The same
-name is used for the G-code and the exported job (`.json`).
+Saved files get a short name: one word, then month-day and time, e.g. `oval_1219-1432.nc`.
+The word is the job name if you typed one (it starts blank on every launch), otherwise the first step's shape or operation
+(`drill`, `pocket`, `letters`…). The exported job uses the same name (`.json`); a scanner
+fix saves as `<yourfile>-fix_1219-1432.nc`.
 
 A step that can't be cut is left out (red ✕) and the rest still make G-code; its message names
 the step (click to open it) and offers a fix when there is one (a smaller bit, the stock

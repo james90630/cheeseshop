@@ -415,7 +415,7 @@ details.more .subh{font:600 11px var(--label);letter-spacing:.08em;text-transfor
 
 params -> Operation -> Toolpath IR -> Post-processor -> G-code
 """
-__version__ = "0.12.0"
+__version__ = "0.12.1"
 </script>
 <script type="text/x-python" data-path="cheeseshop/__main__.py">
 import sys
@@ -21959,7 +21959,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 
 // the job is kept in this browser (autosave) and comes back on the next visit; Export/Import
 // moves it between browsers
-const blankJob = (post = "grbl") => ({ name: "Untitled job", units: "mm", post, direction: "climb", safe_z: 5, clearance: 1, rapid_rate: 3000,
+const blankJob = (post = "grbl") => ({ name: "", units: "mm", post, direction: "climb", safe_z: 5, clearance: 1, rapid_rate: 3000,
   tools: { "1": { name: "1/4 flat end mill", diameter: 6.35, rpm: 18000, center_cut: true, type: "flat", angle: 0, feed: 1000, plunge: 300 } }, steps: [] });
 const SAVE_KEY = "cheeseshop.job.v1";
 let saveFailed = false;
@@ -21970,12 +21970,13 @@ function restoreJob() {
 
 let api = null, OPS = [], OPMAP = {}, POSTS = [], result = null;
 let job = normalize(restoreJob() || blankJob());
+job.name = "";                                     // the job name is for this session only: blank on every launch
 const open = new Set();
 
 function normalize(j) { (j.steps || []).forEach(s => { s.id ||= uid(); s.params ||= {}; if (s.enabled === undefined) s.enabled = true; }); j.tools ||= {}; return j; }
 function save() {
   try { localStorage.setItem(SCAN_KEY, JSON.stringify(Object.assign({}, scanOpts, { tools: {}, fs: {} }))); } catch (e) {}
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(job)); saveFailed = false; }
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify({ ...job, name: "" })); saveFailed = false; }
   catch (e) { saveFailed = true; }   // storage off or full (a big picture): shown in the output pane
 }
 
@@ -22833,7 +22834,7 @@ function loadScan(name, text) {
   if (!scanOn) return setScan(true);
   renderJob(); run();
 }
-const scanName = () => { const n = scanFile?.name || "file.nc", m = n.match(/^(.*?)(\.[^.]+)?$/); return `${m[1]}-fixed_${stamp()}${m[2] || ".nc"}`; };
+const scanName = () => { const n = scanFile?.name || "file.nc", m = n.match(/^(.*?)(\.[^.]+)?$/); return `${slugify(m[1])}-fix_${stamp()}${m[2] || ".nc"}`; };
 function scanSave() { if (result?.ok && result.scan) download(scanName(), result.gcode, "text/plain"); }
 
 function renderScan() {
@@ -22990,7 +22991,7 @@ function renderJob() {
     stock: `
       <div class="desc help" style="margin:0 0 8px">The block you are cutting. Its size places the work zero, draws the
         stock in the preview and warns when a cut runs off it; its thickness fills every operation that asks for one.</div>
-      <label class="f wide" title="Used in saved file names; left empty, the files are named for the operations"><span class="l">Job name</span><input data-path="name" data-type="text" value="${esc(job.name === "Untitled job" ? "" : job.name || "")}" placeholder="e.g. oak sign (used in file names)"></label>
+      <label class="f wide" title="Used in saved file names for this session; blank on every launch. Left empty, files are named for the first operation"><span class="l">Job name</span><input data-path="name" data-type="text" value="${esc(job.name === "Untitled job" ? "" : job.name || "")}" placeholder="e.g. oak sign (used in file names)"></label>
       <div class="grid" style="margin-top:6px">
         ${field({ type: "length", label: "Width (X)", help: "0 = not set" }, "", job.stock_w ?? 0, "stock_w")}
         ${field({ type: "length", label: "Depth (Y)", help: "0 = not set" }, "", job.stock_d ?? 0, "stock_d")}
@@ -23116,30 +23117,30 @@ function renderDro() {
   el.innerHTML = parts.map(([sec, k, v, cls]) => `<button data-act="sec" data-v="${sec}" title="Open ${sec === "setup" ? "machine settings" : sec}"><span class="k">${esc(k)}</span><span class="v ${cls || ""}">${esc(v)}</span></button>`).join("");
 }
 
-// Saved files are named for what they hold, with the date and time: the job name if one is set,
-// otherwise the first operation (and how many more), e.g. oval-profile+2_2026-12-19_1432.nc
-const slugify = (t, max = 32) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, max).replace(/-+$/, "");
+// Saved files get a short name: one word for the job, then month-day and time, e.g. oval_1219-1432.nc.
+// The word is the job name if one is set, otherwise the first step's shape or operation.
+const slugify = (t, max = 16) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, max).replace(/-+$/, "");
 function stamp(d = new Date()) {
   const p = n => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`;
+  return `${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
 }
+const WORD = { "path.arc": "arc", "engrave.bezel": "dial", "drill.boltcircle": "bolts", "box.panels": "box", "box.vmitre": "mitre",
+  "pocket.counterbore": "cbore", "surface.dome": "dome", "drill.points": "drill", "drill.grid": "drill", "facing.zigzag": "facing",
+  "drill.grill": "vent", "guitar.electric": "guitar", "text.lettering": "letters", "pocket.circle": "pocket", "pocket.rect": "pocket",
+  "profile.rect": "rect", "profile.shape": "cutout", "relief.image": "relief", "marine.rudder_sensor": "rudder", "engrave.ruler": "ruler",
+  "frame.scroll": "frame", "slot.line": "slot", "box.speaker": "speaker", "stand.landscape": "stand", "stand.phone": "stand",
+  "test.grid": "test", "vcarve.design": "vcarve", "vcarve.inlay": "inlay" };
 function stepWord(s) {
-  const op = OPMAP[s.op], prm = { ...Object.fromEntries(Object.entries(op?.params || {}).map(([k, v]) => [k, v.default])), ...s.params };
   if (s.op === "profile.cut") {
-    const sh = String(prm.shape || "shape");
-    return sh.startsWith("drawing") ? "drawing-cutout" : sh === "lettering" ? "lettering-cutout" : slugify(sh.replace("rounded rectangle", "rounded-rect")) + "-profile";
+    const sh = String(s.params?.shape ?? OPMAP[s.op]?.params?.shape?.default ?? "cutout");
+    return sh.startsWith("drawing") ? "cutout" : sh === "lettering" ? "letters" : sh.startsWith("rounded") ? "rect" : slugify(sh.split(" ")[0], 10);
   }
-  if (s.op === "pocket.rect") return "rect-pocket";
-  if (s.op === "pocket.circle") return "round-pocket";
-  return slugify(op ? op.name.replace(/\(old\)/, "") : s.op, 24);
+  return WORD[s.op] || slugify(String(s.op).split(".").pop(), 10);
 }
 function fileName(ext) {
   const nm = String(job.name || "").trim();
   let what = nm && nm !== "Untitled job" ? slugify(nm) : "";
-  if (!what) {
-    const st = job.steps.filter(s => s.enabled);
-    what = st.length ? stepWord(st[0]) + (st.length > 1 ? "+" + (st.length - 1) : "") : "job";
-  }
+  if (!what) { const st = job.steps.find(s => s.enabled); what = st ? stepWord(st) : "job"; }
   return `${what || "job"}_${stamp()}.${ext}`;
 }
 

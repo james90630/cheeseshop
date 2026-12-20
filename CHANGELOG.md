@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.1 (2026-12-19)
+
+- **Shorter file names.** G-code saves as one word plus month-day and time, e.g.
+  `oval_1219-1432.nc` (was `oval-profile+2_2026-12-19_1432.nc`). The word is the job name if one
+  is typed, otherwise the first step's shape or operation (`drill`, `pocket`, `letters`, `vcarve`…).
+  Scanner fixes save as `<file>-fix_1219-1432.nc`.
+- **Job name starts blank on every launch** and is no longer saved with the job between sessions.
+
 ## 0.12.0 (2026-12-19)
 
 Ease of use: no dead ends, sensible starting points, less on screen.
