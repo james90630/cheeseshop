@@ -40,7 +40,10 @@ DOGBONE = {"dogbone": {"type": "choice", "label": "Corners", "default": "round",
                        "help": "round = the bit's radius stays in inside corners; dogbone / T-bone = the bit runs into "
                                "each corner so a square part fits (T-bone: along the longer side, less visible)"}}
 REST = {"rest": {"type": "length", "label": "Rest: bigger bit Ø", "default": 0, "min": 0,
-                 "help": "0 = clear it all; else only what a bit this size (an earlier step) couldn't reach"}}
+                 "help": "0 = clear it all; else only what a bit this size (an earlier step) couldn't reach"},
+        "rest_prev": {"type": "bool", "label": "Rest: only what earlier steps left", "default": False,
+                      "help": "follows the earlier steps' real cuts (any bit, any shape) and clears only the wood "
+                              "they left above this depth: corners, slots, the ridges a ball nose leaves"}}
 
 
 def call(q, ctx, p, finish=0.0, dogbone="round", rest=0.0, adaptive=False, dogbone_in=None, trochoid=False):
@@ -90,6 +93,8 @@ def _lap(tp, loop, s0, s1, f, z=None, z0=None):
     done = 0.0
     while done < span - 1e-9:
         a = (s0 + done) % loop.L
+        if loop.L - a < 1e-9:   # at the end of the loop (rounding): round to its start
+            a = 0.0
         b = min(loop.L, a + (span - done))
         for v, (x, y) in loop.walk(a, b):
             if z0 is None:
@@ -115,7 +120,8 @@ def ring(tp, ctx, pts, z_from, z, feed, plunge, ramp):
         _lap(tp, loop, 0, need, feed, z=z, z0=z_from)
         _lap(tp, loop, need, loop.L + need, feed)
     else:   # a small ring: down over more than one lap (a helix), then a flat one
-        laps = math.ceil(need / loop.L - 1e-9)
+        # (at most 50 laps: on a ring that small - the middle of a deep, narrow hole - that is all but a plunge anyway)
+        laps = min(50, math.ceil(need / loop.L - 1e-9))
         _lap(tp, loop, 0, laps * loop.L, feed, z=z, z0=z_from)
         _lap(tp, loop, 0, loop.L, feed)
 
@@ -271,6 +277,13 @@ def run(tp, ctx, q, p, depth, *, finish=0.0, dogbone="round", rest=0.0, dogbone_
     if rest and rest <= ctx.tool.diameter + 1e-9:
         raise ParamError(f"the rest bit must be bigger than this {ctx.tool.diameter:g} bit (0 = clear it all)",
                          fix={"set": {"rest": 0}})
+    if p.get("rest_prev") and ctx.earlier is not None:
+        cell = max(0.05, min(0.5, ctx.tool.radius / 4))
+        rects, cell = ctx.earlier(ctx.top - depth, 0.02, cell)
+        if rects:
+            q = dict(q, cleared=[list(r) for r in rects], clearedCell=cell)
+        else:
+            ctx.warn("no earlier step reaches this depth here: the whole pocket is cleared")
     data = call(q, ctx, p, finish, dogbone, rest, adaptive, dogbone_in, trochoid)
     if not data["comps"]:
         raise ParamError("nothing to pocket")

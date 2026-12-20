@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.15.0 (2026-12-20)
+
+New operations and machine-side features.
+
+- **Cutting / cheese board** (Projects): a rounded rectangle, oval or paddle with a handle, a juice
+  groove round the inside in ramped passes (a ball nose gives the rounded groove), handle slots
+  through one or both ends, a hanging hole, then the outline cut out with tabs.
+- **Flutes / reeds** (Surface): flutes with tapered (teardrop), stopped or run-out ends, or rounded
+  reeds (beads) cut with a ball nose; the notes say how deep the ball reaches between beads.
+- **Hinge cups / shelf pins** (Holes): 35 mm cup hinges with their screw marks, and 32 mm system
+  shelf-pin rows. Holes the bit's size are drilled; a smaller bit bores them with a helix.
+- **Texture fill** (Surface): dimples, hammered, waves, basket weave or tooled strokes inside any
+  shape, with a random "vary" and seed for a hand-made look.
+- **Tight nesting** (Copies → Fill with): "tight" packs the copies by the part's real outline, not
+  its box: rows slide sideways into each other's gaps and every other row may turn 180° (the
+  grain keeps its way); "tight, may turn 90°" also tries the parts turned across. Stars, ovals and
+  triangles fit 15–50% more on a sheet. It falls back to the plain grid when that fits as many.
+- **Rest: only what earlier steps left** (Pocket: any shape): follows what the earlier steps
+  really cut, with whatever bit, and clears only the wood they left above this depth (corners a
+  big bit couldn't reach, the ridges a ball nose leaves).
+- **Curves as arcs** (Machine → Curves as, on by default): runs of short moves that lie on a circle
+  within 0.01 mm become G2 / G3 arcs, so files are smaller and the machine runs smoother.
+- **Full-width feed** (Machine): where the bit cuts its full width (slots, the first pass of a
+  pocket) the feed drops to this percentage, easing back up as the cut lightens. 100% = off.
+- **Load view** in the preview: the path coloured by how much of the bit is in the wood.
+- **Resume** (G-code toolbar): restart a job from a line or a step after a stop. The file it writes
+  lifts, starts the spindle, moves over, plunges at the plunge feed and carries on from that line.
+- Fixed: two cases where a pocket could hang (a ring too small for its helix entry, a wall lap
+  that stalled on rounding).
+- Tests run the op checks and the sample files at the same time.
+
 ## 0.14.0 (2026-12-19)
 
 - **Trochoidal clearing** (Pocket: any shape and Tray / sign blank, Pattern → trochoidal): at the

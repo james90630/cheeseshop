@@ -384,7 +384,7 @@ details.more .subh{font:600 11px var(--label);letter-spacing:.08em;text-transfor
       <div class="tb">
         <span class="title">Preview</span>
         <div class="seg" id="viewmode">
-          <button data-v="top" aria-pressed="true">Top</button><button data-v="side" aria-pressed="false">Side</button><button data-v="sim" aria-pressed="false" title="Simulated cut: the toolpaths replayed on a block, each with its tool's shape; red = a rapid through uncut material">Sim</button>
+          <button data-v="top" aria-pressed="true">Top</button><button data-v="side" aria-pressed="false">Side</button><button data-v="sim" aria-pressed="false" title="Simulated cut: the toolpaths replayed on a block, each with its tool's shape; red = a rapid through uncut material">Sim</button><button data-v="load" aria-pressed="false" title="Load on the bit: the cut coloured by how much of the bit's width is in wood (green = a light side cut, red = buried full width)">Load</button>
         </div>
         <span class="spacer"></span>
         <button class="ib" id="zout" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
@@ -403,6 +403,7 @@ details.more .subh{font:600 11px var(--label);letter-spacing:.08em;text-transfor
         <button class="ib" id="sheet" title="Setup sheet: stock, zero, bits in order, times and cost, to print" aria-label="Setup sheet"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 7h3"/></svg>Sheet</button>
         <button class="ib" id="perbit" title="One file per bit (a .zip): each run of steps on one bit as its own G-code" aria-label="One file per bit"><svg viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5z"/><path d="M10 3v3h2v2h-2v2h2v2h-2"/></svg>Per bit</button>
         <button class="ib" id="send" title="Send the G-code to FluidNC's SD card over WiFi (address in Machine)" aria-label="Send to FluidNC"><svg viewBox="0 0 24 24"><path d="M3 11l18-8-8 18-2-8z"/></svg>Send</button>
+        <button class="ib" id="resume" title="Resume after a stop: a file that starts part-way (from a line, a step, or FluidNC's % done), with a safe way back down" aria-label="Resume after a stop"><svg viewBox="0 0 24 24"><path d="M6 4v16M10 5l9 7-9 7z"/></svg>Resume</button>
         <button class="ib" id="copy" title="Copy G-code" aria-label="Copy"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/></svg></button>
         <button class="ib solid" id="dl" title="Save the G-code (.nc), named for the job with the date and time"><svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 15V4M7 10l5 5 5-5"/></svg>.nc</button>
       </div>
@@ -1698,6 +1699,117 @@ if (typeof module !== "undefined" && module.exports) module.exports = GScan;
 })();
 </script>
 <script>
+// Resume after a stop: a new G-code file that picks the job up again part-way. The machine
+// state at that point (units, work offset, bit, spindle, feed, where the tool was) is read from
+// the lines before it; the file starts with a pause to check the bit and zero, goes up to a safe
+// height, over to where the tool was, starts the spindle, comes down at the plunge feed and
+// carries on from there. Works on any G-code (a loaded file too), not only Cheese Shop's.
+//   Resume.where(text, spec): spec = a line number ("1234"), a step ("s3" or "step 3": where
+//     that step's comment is), or FluidNC's SD progress ("47.5%": the share of the file's bytes,
+//     backed up 20 lines so nothing is skipped). -> {line} or {error}
+//   Resume.from(text, line, opt): opt {name, plunge, spinup}. -> {text, line, info} or {error}
+const Resume = (() => {
+  const strip = l => l.replace(/\(.*?\)|;.*$/g, "").trim().toUpperCase();
+  const words = l => { const o = []; l.replace(/([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))/g, (_, k, v) => { o.push([k, +v]); return ""; }); return o; };
+
+  function where(text, spec) {
+    const lines = text.split(/\r?\n/), s = String(spec || "").trim().toLowerCase();
+    let m;
+    if ((m = s.match(/^([\d.]+)\s*%$/))) {
+      const want = Math.max(0, Math.min(100, +m[1])) / 100 * text.length;
+      let pos = 0, i = 0;
+      for (; i < lines.length; i++) { pos += lines[i].length + 1; if (pos > want) break; }
+      return { line: Math.max(1, i + 1 - 20) };
+    }
+    if ((m = s.match(/^s(?:tep)?\s*(\d+)$/))) {
+      const re = new RegExp("^\\(" + m[1] + ": ");
+      const i = lines.findIndex(l => re.test(l.trim()));
+      return i < 0 ? { error: `no step ${m[1]} in this G-code` } : { line: i + 1 };
+    }
+    if ((m = s.match(/^(?:line\s*)?(\d+)$/))) {
+      const n = +m[1];
+      return n >= 1 && n <= lines.length ? { line: n } : { error: `line ${n} is past the end (${lines.length} lines)` };
+    }
+    return { error: "type a line number (1234), a step (s3) or FluidNC's progress (47.5%)" };
+  }
+
+  function from(text, line, opt = {}) {
+    const lines = text.split(/\r?\n/);
+    if (!(line >= 1 && line <= lines.length)) return { error: `line ${line} is not in the file` };
+    const st = { units: null, abs: true, wcs: null, plane: "G17", motion: 0, f: null, x: null, y: null, z: null,
+                 spindle: null, s: null, tool: null, toolNote: null, maxZ: null, cut: false };
+    for (let i = 0; i < line - 1; i++) {
+      const raw = lines[i], c = strip(raw);
+      const note = raw.match(/\((?:Load tool|Change to) (T\d+[^)]*?)(?:, then resume)?\)/i);
+      if (note) st.toolNote = note[1];
+      if (!c) continue;
+      const w = words(c);
+      if (w.some(([k, v]) => k === "G" && (v === 38.2 || v === 38.3 || v === 38.4 || v === 38.5 || v === 10 || v === 92))) {
+        if (w.some(([k, v]) => k === "G" && v === 91)) st.abs = false;   // probing runs relative, then G90 again
+        continue;   // probing and zero-setting: done already, the zero stands
+      }
+      let motion = null;
+      for (const [k, v] of w) {
+        if (k === "G") {
+          if (v === 20 || v === 21) st.units = "G" + v;
+          else if (v === 90) st.abs = true;
+          else if (v === 91) st.abs = false;
+          else if (v >= 54 && v <= 59.3) st.wcs = "G" + v;
+          else if (v === 17 || v === 18 || v === 19) st.plane = "G" + v;
+          else if (v === 0 || v === 1 || v === 2 || v === 3) motion = v;
+        } else if (k === "M") {
+          if (v === 3 || v === 4) st.spindle = "M" + v;
+          else if (v === 5) st.spindle = null;
+          else if (v === 6) st.tool = st.pendingT ?? st.tool;
+        } else if (k === "T") st.pendingT = v;
+        else if (k === "S") st.s = v;
+        else if (k === "F") st.f = v;
+      }
+      if (motion !== null) st.motion = motion;
+      if (st.abs) {
+        for (const [k, v] of w) {
+          if (k === "X") st.x = v;
+          else if (k === "Y") st.y = v;
+          else if (k === "Z") { st.z = v; st.maxZ = Math.max(st.maxZ ?? v, v); }
+        }
+      }
+      if (st.z !== null && st.z < 0 && st.motion !== 0) st.cut = true;
+    }
+    if (!st.abs) return { error: "the G-code is in relative mode (G91) at that line: pick a line a little later" };
+    if (st.x === null || st.y === null || st.z === null) return { error: "the tool's position isn't known yet at that line: resume from a later line (or just run the file from the start)" };
+    const mm = st.units !== "G20", u = v => +(+v).toFixed(mm ? 3 : 4);
+    const safe = u(Math.max(st.maxZ ?? 0, mm ? 5 : 0.2)), clear = mm ? 1 : 0.04;
+    const plunge = u(opt.plunge || (st.f ? st.f / 3 : mm ? 300 : 12));
+    const tool = st.toolNote || (st.tool !== null ? "T" + st.tool : "the bit this part uses");
+    const out = [
+      `(${opt.name || "job"}: resumed from line ${line})`,
+      `(Check ${tool.replace(/[()]/g, "")} is in the spindle and Z is still zeroed on the same spot, then resume)`,
+      [st.units || "G21", "G90", "G94", st.plane, st.wcs].filter(Boolean).join(" "),
+      "M5", `G0 Z${safe}`, "M0",
+      `G0 X${u(st.x)} Y${u(st.y)}`,
+    ];
+    if (st.spindle) out.push(`${st.spindle}${st.s !== null ? " S" + u(st.s) : ""}`, `G4 P${opt.spinup ?? 3}`);
+    if (st.z < safe) {
+      const above = u(Math.max(st.z, 0) + clear);
+      if (above < safe) out.push(`G0 Z${above}`);
+      out.push(`G1 Z${u(st.z)} F${plunge}`);
+    }
+    if (st.f !== null) out.push(`F${u(st.f)}`);
+    // the first line carried on: its motion mode written out if it leans on the one before
+    let first = lines[line - 1];
+    const fc = strip(first);
+    if (fc && /[XYZ]/.test(fc) && !words(fc).some(([k, v]) => k === "G" && [0, 1, 2, 3].includes(v))) first = `G${st.motion} ${first.trim()}`;
+    out.push(first, ...lines.slice(line));
+    const info = `resumes at line ${line} with ${tool}: X${u(st.x)} Y${u(st.y)} Z${u(st.z)}` +
+                 (st.spindle ? `, spindle ${st.spindle}${st.s !== null ? " S" + u(st.s) : ""}` : ", spindle off") +
+                 (st.f !== null ? `, F${u(st.f)}` : "") + (st.cut ? "" : " (nothing was cut before it)");
+    return { text: out.join("\n"), line, info };
+  }
+  return { where, from };
+})();
+if (typeof module !== "undefined") module.exports = Resume;
+</script>
+<script>
 "use strict";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -1705,7 +1817,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 
 // the job is kept in this browser (autosave) and comes back on the next visit; Export/Import
 // moves it between browsers
-const blankJob = (post = "grbl") => ({ name: "", units: "mm", post, direction: "climb", safe_z: 5, clearance: 1, rapid_rate: 3000,
+const blankJob = (post = "grbl") => ({ name: "", units: "mm", post, direction: "climb", safe_z: 5, clearance: 1, rapid_rate: 3000, arc_fit: true,
   tools: { "1": { name: "1/4 flat end mill", diameter: 6.35, rpm: 18000, center_cut: true, type: "flat", angle: 0, feed: 1000, plunge: 300 } }, steps: [] });
 const SAVE_KEY = "cheeseshop.job.v1";
 let saveFailed = false;
@@ -2701,7 +2813,7 @@ function renderJob() {
         : field(spec, k, s.params[k], `steps.${i}.params.${k}`);
     // the fields that shape the cut first; machining details and the Origin move under More settings
     const vis = Object.entries(op.params).filter(([, spec]) => shown(spec, s.params, op.params));
-    const POS = new Set(["place", "place_x", "place_y"]), COPY = new Set(["copies_x", "copies_y", "copy_gap", "fill"]);
+    const POS = new Set(["place", "place_x", "place_y"]), COPY = new Set(["copies_x", "copies_y", "copy_gap", "fill", "fill_mode"]);
     const basic = vis.filter(([k, sp]) => !sp.adv && !POS.has(k) && !COPY.has(k)), adv = vis.filter(([k, sp]) => sp.adv && !POS.has(k) && !COPY.has(k));
     const pos = vis.filter(([k]) => POS.has(k)), cps = vis.filter(([k]) => COPY.has(k));
     const changed = [...adv, ...pos, ...cps].filter(([k, sp]) => s.params[k] !== undefined && s.params[k] !== "" && String(s.params[k]) !== String(dflt(sp))).length;
@@ -2767,11 +2879,13 @@ function renderJob() {
       <div class="f wide"><span class="l">Machine</span>${seg("post", "text", POSTS.map(p => [p.name, POSTSHORT[p.name] || p.label]), job.post)}</div>
       <div class="f wide" title="Switching converts every size, depth and feed in the job (Undo puts them back)"><span class="l">Units</span>${seg("units", "text", [["mm", "Millimeters"], ["in", "Inches"]], job.units === "in" ? "in" : "mm")}</div>
       <div class="f wide" title="Default for every operation set to auto. Climb: better finish, needs a rigid machine with no backlash. Conventional: safer on belt-driven or loose machines."><span class="l">Cut direction</span>${seg("direction", "text", [["climb", "Climb"], ["conventional", "Conventional"]], job.direction || "climb")}</div>
+      <div class="f wide" title="Arcs: runs of short straight moves that follow a curve are written as G2 / G3 arcs (within 0.01 mm): much smaller files and smoother motion. Lines only: every move a straight line, as older versions wrote."><span class="l">Curves as</span>${seg("arc_fit", "bool", [[true, "Arcs (G2 / G3)"], [false, "Lines only"]], !!job.arc_fit)}</div>
       <div class="grid" style="margin-top:6px">
         ${field({ type: "length", label: "Safe Z" }, "", job.safe_z, "safe_z")}
         ${field({ type: "length", label: "Clearance", help: "above stock top" }, "", job.clearance, "clearance")}
         ${field({ type: "feed", label: "Rapid", help: "for time estimates" }, "", job.rapid_rate, "rapid_rate")}
         ${field({ type: "feed", label: "Fastest feed", help: "the suggested feeds stay under it" }, "", job.max_feed ?? fromMm(3000, 1), "max_feed")}
+        ${field({ type: "percent", label: "Full-width feed", help: "where the bit cuts its full width (slotting, a pocket's first ring) the feed eases to this % of the step's; 100 = off", min: 20, max: 100 }, "", job.slot_feed ?? 100, "slot_feed")}
         ${field({ type: "rpm", label: "Spindle min", help: "slowest rpm the spindle runs" }, "", job.rpm_min ?? 8000, "rpm_min")}
         ${field({ type: "rpm", label: "Spindle max", help: "fastest rpm" }, "", job.rpm_max ?? 24000, "rpm_max")}
       </div>
@@ -2814,8 +2928,8 @@ const GROUPS = [["cut", "Cut out", ["Profiles", "Slots"]], ["holes", "Pockets & 
                 ["carve", "Carve & engrave", ["Engraving"]], ["surface", "Surface", ["Facing", "Surfacing"]],
                 ["projects", "Projects", ["Projects"]], ["test", "Test", ["Testing"]]];
 const OP_ORDER = ["profile.cut", "edge.profile", "slot.line", "path.arc", "pocket.shape", "pocket.rect", "pocket.circle", "drill.points", "drill.grid",
-  "drill.boltcircle", "drill.grill", "pocket.counterbore", "thread.mill", "hang.keyhole", "joint.cut", "text.lettering", "vcarve.design", "vcarve.inlay", "frame.scroll",
-  "engrave.ruler", "engrave.bezel", "facing.zigzag", "surface.dome", "relief.image"];
+  "drill.boltcircle", "drill.cabinet", "drill.grill", "pocket.counterbore", "thread.mill", "hang.keyhole", "joint.cut", "text.lettering", "vcarve.design", "vcarve.inlay", "frame.scroll",
+  "engrave.ruler", "engrave.bezel", "facing.zigzag", "surface.flutes", "surface.texture", "surface.dome", "relief.image"];
 const GROUP_KEY = "cheeseshop.groups.v1";
 let groupOpen = (() => { try { return JSON.parse(localStorage.getItem(GROUP_KEY) || "null"); } catch (e) { return null; } })()
   || { cut: true, holes: true, joinery: true, carve: true, surface: true, projects: false, test: false };
@@ -3305,6 +3419,7 @@ function showCode(lines) {
   g.innerHTML = out.join("\n");
 }
 $("#send").addEventListener("click", () => sendFluid());
+$("#resume").addEventListener("click", () => resumeJob());
 $("#perbit").addEventListener("click", () => perBit());
 $("#sheet").addEventListener("click", () => setupSheet());
 $("#dl").addEventListener("click", () => result?.ok && (scanOn ? scanSave() : download(fileName("nc"), result.gcode, "text/plain")));
@@ -3372,7 +3487,7 @@ function draw() {
   ctx.fillText(`grid ${+st.toPrecision(3)} ${scanOn ? "mm" : job.units}`, 10, r.height - 10);
 
   drawStock();
-  if (view.mode === "sim") return drawSim(r);
+  if (view.mode === "sim" || view.mode === "load") return drawSim(r);
   const zmin = result.bounds.min[2], zr = Math.max(1e-6, 0 - zmin);
   const side = view.mode === "side";
   // rapids: one dashed path
@@ -3459,6 +3574,9 @@ function simulate() {
   const cell = Math.max(0.08, Math.max(x1 - x0, y1 - y0) / 700);
   const nx = Math.ceil((x1 - x0) / cell) + 1, ny = Math.ceil((y1 - y0) / cell) + 1, h = new Float32Array(nx * ny);
   const stamps = {}, gouges = new Map();
+  // load on the bit: the share of its width in wood at each step along the cut, in 5 bands
+  const LB = [0.3, 0.55, 0.75, 0.9, 1.01], load = LB.map(() => []), loadLen = LB.map(() => 0);
+  let lx = null, ly = null, win = [];   // the last radius of travel: [wood cells, distance] per step
   const stamp = t => {   // cells under the tool and how far above its tip each one is
     const key = t.join("/");
     if (stamps[key]) return stamps[key];
@@ -3484,13 +3602,25 @@ function simulate() {
           if (z < 0 && ci >= 0 && cj >= 0 && ci < nx && cj < ny && z < h[cj * nx + ci] - 0.05) gouges.set(ci + "," + cj, [x, y]);
           continue;
         }
-        if (z >= 0) continue;
+        if (z >= 0) { lx = null; win = []; continue; }
+        let wood = 0;
         for (let q = 0; q < st.length; q += 3) {
           const i = ci + st[q], j = cj + st[q + 1];
           if (i < 0 || j < 0 || i >= nx || j >= ny) continue;
           const v = z + st[q + 2], idx = j * nx + i;
-          if (v < h[idx]) h[idx] = v;
+          if (v < h[idx]) { if (v < h[idx] - 0.05) wood++; h[idx] = v; }
         }
+        if (lx !== null && s > 0) {
+          // the load: wood taken per distance travelled over the bit's width, over the last radius of travel
+          const L = Math.hypot(x - lx, y - ly), R = (sg.t || [3.175])[0] / 2;
+          win.push(wood, L);
+          let tc = 0, td = 0, k = win.length - 2;
+          for (; k >= 0; k -= 2) { tc += win[k]; td += win[k + 1]; if (td >= R) break; }
+          if (k > 0) win = win.slice(k);
+          const e = td > 1e-9 ? Math.min(1, tc * cell * cell / (2 * R * td)) : 0;
+          if (L > 1e-9) { const bnd = LB.findIndex(t => e < t); load[bnd].push(lx, ly, x, y); loadLen[bnd] += L; }
+        }
+        lx = x; ly = y;
       }
     }
   }
@@ -3508,13 +3638,28 @@ function simulate() {
   }
   const can = document.createElement("canvas");
   can.width = nx; can.height = ny; can.getContext("2d").putImageData(img, 0, 0);
-  return (sim = { result, can, x0, y0, x1: x0 + (nx - 1) * cell, y1: y0 + (ny - 1) * cell, gouges: [...gouges.values()], zmin });
+  return (sim = { result, can, x0, y0, x1: x0 + (nx - 1) * cell, y1: y0 + (ny - 1) * cell, gouges: [...gouges.values()], zmin, load, loadLen });
 }
 function drawSim(r) {
   const S = simulate();
   if (!S) return;
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(S.can, X(S.x0), Y(S.y1), (S.x1 - S.x0) * view.s, (S.y1 - S.y0) * view.s);
+  if (view.mode === "load") {
+    // the cut dimmed, then the path coloured by the load on the bit
+    ctx.fillStyle = "rgba(10,10,10,.55)"; ctx.fillRect(X(S.x0), Y(S.y1), (S.x1 - S.x0) * view.s, (S.y1 - S.y0) * view.s);
+    const COL = ["#3fb950", "#a3d94a", "#e3c341", "#f0883e", "#e5484d"];
+    ctx.lineWidth = 2; ctx.lineCap = "round";
+    S.load.forEach((a, b) => {
+      ctx.strokeStyle = COL[b]; ctx.beginPath();
+      for (let k = 0; k < a.length; k += 4) { ctx.moveTo(X(a[k]), Y(a[k + 1])); ctx.lineTo(X(a[k + 2]), Y(a[k + 3])); }
+      ctx.stroke();
+    });
+    const tot = S.loadLen.reduce((p, q) => p + q, 0) || 1, pc = b => Math.round(100 * S.loadLen[b] / tot);
+    ctx.fillStyle = "rgba(230,230,230,.85)"; ctx.font = "12px JetBrains Mono, monospace";
+    ctx.fillText(`load on the bit · full width (red) ${pc(4)}% · heavy (orange) ${pc(3)}% · half (yellow) ${pc(2)}% · light ${pc(0) + pc(1)}% of the cut`, 10, 18);
+    return;
+  }
   ctx.fillStyle = "#e5484d";
   S.gouges.forEach(([x, y]) => { ctx.beginPath(); ctx.arc(X(x), Y(y), 4, 0, 7); ctx.fill(); });
   ctx.fillStyle = "rgba(230,230,230,.85)"; ctx.font = "12px JetBrains Mono, monospace";
@@ -3630,15 +3775,15 @@ function splitDone(r) {
 /* ---------- Send to FluidNC ---------- */
 // FluidNC takes files on its SD card at /upload (its web page does the same). The answer can't be
 // read from another site's page, so the SD card's list is asked for afterwards to check.
-async function sendFluid() {
-  if (!result?.ok) return;
+async function sendFluid(over) {
+  if (!over && !result?.ok) return;
   const host = String(job.fluid_host || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
   if (!host) {
     if (scanOn) setScan(false);
     section = "setup"; renderJob(); showTab("job"); $('[data-path="fluid_host"]')?.focus();
     return OutputFolder.toast("Type the machine's address in Machine (FluidNC address), then Send");
   }
-  const name = scanOn ? scanName() : fileName("nc"), text = result.gcode;
+  const name = over ? over.name : scanOn ? scanName() : fileName("nc"), text = over ? over.text : result.gcode;
   if (location.protocol === "https:") {   // an https page may not call a plain-http address on your network
     await download(name, text, "text/plain");
     window.open("http://" + host + "/", "_blank");
@@ -3659,6 +3804,27 @@ async function sendFluid() {
   } catch (e) { /* the list can't be read from here: not confirmed */ }
   OutputFolder.toast(seen === false ? `Sent ${name}, but ${host}'s SD card doesn't list it: check the card is in`
     : `Sent ${name} to ${host}'s SD card${seen ? "" : " (the machine didn't confirm it; it should be in its file list)"}. Start it from the machine.`);
+}
+
+/* ---------- Resume after a stop ---------- */
+// Asks where the job stopped, makes the resume file (resume.js), saves it, and sends it to
+// FluidNC too when an address is set.
+async function resumeJob() {
+  const text = result?.ok && result.gcode ? result.gcode : scanOn ? scanFile?.text || "" : "";
+  if (!text) return OutputFolder.toast("Nothing to resume: make the G-code first");
+  const spec = prompt("Resume from where it stopped:\n  a line number (1234)\n  a step (s3)\n  or FluidNC's progress (47.5%: from its screen or web page, backed up 20 lines)", "");
+  if (spec == null || !spec.trim()) return;
+  const w = Resume.where(text, spec);
+  if (w.error) return OutputFolder.toast(w.error);
+  const t = job.tools?.[String((job.steps.find(s => s.enabled) || {}).tool || 1)] || {};
+  const base = (scanOn ? scanName() : fileName("nc")).replace(/\.(nc|gcode|ngc|tap|txt)$/i, "");
+  const r = Resume.from(text, w.line, { name: job.name || base, plunge: scanOn ? 0 : +t.plunge || 0, spinup: +job.spinup || 3 });
+  if (r.error) return OutputFolder.toast(r.error);
+  const name = `${base}_resume-L${r.line}.nc`;
+  await download(name, r.text, "text/plain");
+  const host = String(job.fluid_host || "").trim();
+  if (host && location.protocol !== "https:") await sendFluid({ name, text: r.text });
+  OutputFolder.toast(`Saved ${name}: ${r.info}. It pauses first: check the bit and zero, then resume.`);
 }
 
 /* ---------- Setup sheet ---------- */

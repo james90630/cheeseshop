@@ -5,6 +5,7 @@
 src/page/index.html is the page shell. Its markers are filled in:
   /*@style.css*/            src/page/style.css
   /*@output-folder.js*/     src/page/output-folder.js   (the shared save-to-folder rule)
+  /*@resume.js*/            src/page/resume.js          (resume a job part-way after a stop)
   /*@app.js*/               src/page/app.js             (the user interface)
   <!--@fontcat-->           fonts/catalog.json          (the font list for Lettering)
   <!--@python-->            every module under src/cheeseshop, as <script type="text/x-python">
@@ -29,7 +30,7 @@ def fill(s, marker, text):
 
 
 s = read(PAGE, "index.html")
-for f in ("style.css", "output-folder.js", "app.js"):
+for f in ("style.css", "output-folder.js", "resume.js", "app.js"):
     code = read(PAGE, f)
     assert "</script" not in code.lower() and "</style" not in code.lower(), f
     s = fill(s, f"/*@{f}*/", code)

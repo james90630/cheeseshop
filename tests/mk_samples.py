@@ -121,7 +121,25 @@ NEW = [("pocket-star-dogbone", "pocket.shape", {"shape": "star", "dogbone": "dog
        ("thread-internal", "thread.mill", {"mode": "internal thread", "diameter": 20}, (8, "flat", 0), {}),
        ("thread-external", "thread.mill", {"mode": "external thread", "diameter": 20}, FLAT, {}),
        ("tray-sign", "project.tray", {"kind": "sign blank"}, FLAT, {}),
-       ("copies-fill", "pocket.circle", {"cx": 20, "cy": 20, "diameter": 20, "fill": True}, FLAT, {"stock_w": 120, "stock_d": 80})]
+       ("copies-fill", "pocket.circle", {"cx": 20, "cy": 20, "diameter": 20, "fill": True}, FLAT, {"stock_w": 120, "stock_d": 80}),
+       # 0.15: curves written as arcs
+       ("arcs-pocket-oval", "pocket.shape", {"shape": "oval"}, FLAT, {"arc_fit": True}),
+       ("arcs-profile-star", "profile.cut", {"shape": "star", "through": True}, FLAT, {"arc_fit": True, "stock_t": 12}),
+       ("arcs-guitar", "guitar.electric", {}, FLAT, {"arc_fit": True}),
+       ("arcs-vcarve", "vcarve.design", {"source": "rosette", "cx": 80, "cy": 70, "size": 80, "maxDepth": 4}, (12.7, "vbit", 60), {"arc_fit": True}),
+       ("slotfeed-pocket", "pocket.shape", {"shape": "star"}, FLAT, {"slot_feed": 60}),
+       ("board", "project.board", {"handles": "both ends", "hang_hole": 10}, BALL, {}),
+       ("board-paddle", "project.board", {"shape": "paddle (handle)", "hang_hole": 12}, FLAT, {"arc_fit": True}),
+       ("flutes", "surface.flutes", {}, BALL, {}),
+       ("flutes-stopped", "surface.flutes", {"ends": "stopped", "direction": "along X"}, V90, {}),
+       ("reeds", "surface.flutes", {"style": "reeds"}, BALL, {}),
+       ("hinge-cups", "drill.cabinet", {"hinges": 3}, FLAT, {}),
+       ("shelf-pins", "drill.cabinet", {"make": "shelf pins"}, (5, "flat", 0), {}),
+       ("shelf-pins-bored", "drill.cabinet", {"make": "shelf pins"}, (3.175, "flat", 0), {}),
+       ("texture-dimples", "surface.texture", {"shape": "circle"}, BALL, {}),
+       ("texture-waves", "surface.texture", {"pattern": "waves"}, BALL, {}),
+       ("texture-basket", "surface.texture", {"pattern": "basket weave"}, V90, {}),
+       ("texture-strokes", "surface.texture", {"pattern": "strokes", "shape": "star"}, BALL, {})]
 NEW += [(f"joint-{j.split(':')[0].replace(' ', '-')}{'-b' if j.endswith('B') else ''}", "joint.cut", {"joint": j}, FLAT, {})
         for j in ("finger joint: board A", "finger joint: board B", "half lap", "tenon", "mortise", "bow-tie pocket", "bow-tie key")]
 for name, opid, params, (dia, kind, ang), extra in NEW:

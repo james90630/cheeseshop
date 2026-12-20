@@ -138,6 +138,17 @@
         dom = G.intersect(dom, G.offset(left, rad + 0.1, ARC));
         if (!dom.length) throw new Error('what the ' + I.restDia + ' bit left is narrower than the ' + I.toolDia + ' tool');
       }
+      if (I.cleared && I.cleared.length){
+        // rest from the earlier steps: what they already took down to this depth is left out
+        var clr = G.union(I.cleared.map(function(r){ return [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]]; }), 'nonzero');
+        var cc = Math.max(0.02, I.clearedCell || 0.1);
+        var left2 = G.difference(region, G.offset(clr, cc * 0.75, ARC));   // cell edges are conservative
+        left2 = lostSpots(G.offset(G.offset(left2, -cc, ARC), cc, ARC), rad);
+        if (!left2.length) throw new Error('the earlier steps already cleared all of ' + sh.name + ' to this depth');
+        dom = G.intersect(dom, G.offset(left2, rad + 0.1, ARC));
+        if (!dom.length) throw new Error('what the earlier steps left in ' + sh.name + ' is narrower than the ' + I.toolDia + ' tool');
+        rest = true;
+      }
       var lost = lostSpots(G.difference(region, G.offset(wall, rad, ARC)), rad);
       if (I.dogbone && I.dogbone !== 'none') lost = [];
       if (lost.length){
@@ -265,7 +276,7 @@
       });
       if (!out.length) throw new Error('nothing to pocket in ' + sh.name);
       var wb = G.bbox(region), notes = sh.name + ': ' + (wb.x1 - wb.x0).toFixed(1) + ' x ' + (wb.y1 - wb.y0).toFixed(1) +
-          (out.length > 1 ? ', ' + out.length + ' separate areas' : '') + (rest ? ', only what the ' + I.restDia + ' bit left' : '') +
+          (out.length > 1 ? ', ' + out.length + ' separate areas' : '') + (rest ? ', only what ' + (I.cleared && I.cleared.length ? 'the earlier steps' : 'the ' + I.restDia + ' bit') + ' left' : '') +
           (cs.length ? ', ' + nbones + (nbones === 1 ? ' dogbone' : ' dogbones') : '');
       if (TR) notes += ', trochoidal loops ' + (2 * TR.rt).toFixed(2) + ' wide' +
                        (TR.narrow ? ', ' + TR.narrow + (TR.narrow === 1 ? ' narrow part' : ' narrow parts') + ' cleared first in plain rings' : '');

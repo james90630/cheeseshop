@@ -34,6 +34,10 @@ COPIES = {
                  "help": "between the cuts of neighbouring copies (bit width included)"},
     "fill": {"type": "bool", "label": "Fill the stock", "default": False,
              "help": "as many copies as fit on the stock (Stock step) from where this one is; put it in a corner with Origin"},
+    "fill_mode": {"type": "choice", "label": "Fill with", "default": "boxes", "when": {"fill": [True]},
+                  "options": ["boxes", "tight", "tight, may turn 90°"],
+                  "help": "boxes: a plain grid. tight: rows slide into each other's gaps, every other row may turn 180° "
+                          "(the grain keeps its way). may turn 90°: also tries the parts turned across the grain"},
 }
 PLACE_KEYS = set(PLACE) | set(COPIES)
 

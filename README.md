@@ -64,11 +64,11 @@ converts every number.
 | Group | Operations |
 | --- | --- |
 | Cut out | **Profile cut** (rectangle, rounded rectangle, circle, oval, slot, polygon, star, drawing (SVG / DXF), lettering), Edge: chamfer / round-over, Slot: straight, Groove: arc / circle |
-| Pockets & holes | **Pocket: any shape** (islands, adaptive, trochoidal, rest, dogbones), Pocket: rectangle, Pocket: circle / bore, Drill holes, Drill grid, Bolt circle, Vent / grill holes, Counterbore, Thread mill / helical bore, Keyhole hanger |
+| Pockets & holes | **Pocket: any shape** (islands, adaptive, trochoidal, rest by bit size or from the earlier steps' real cuts, dogbones), Pocket: rectangle, Pocket: circle / bore, Drill holes, Drill grid, Bolt circle, Vent / grill holes, Counterbore, Thread mill / helical bore, Keyhole hanger, Hinge cups / shelf pins |
 | Joinery | Finger joint (boards A / B), Half lap, Mortise, Tenon, Bow-tie key and pocket |
 | Carve & engrave | Lettering (font library, text along curves), V-carve (SVG / DXF / built-in ornaments), V-carve inlay (pocket + plug), Scroll frame, Ruler scale, Dial ticks |
-| Surface | Facing, Dome / dish, Image relief (picture → 3D carving) |
-| Projects | Parts tray / sign blank, Box panels, Box: V-bit mitre, Phone stand, Phone stand: landscape, Speaker box, Rudder sensor housing (AS5600), Electric guitar (body, neck, fretboard) |
+| Surface | Facing, Dome / dish, Flutes / reeds, Texture fill (dimples, hammered, waves, basket weave, strokes), Image relief (picture → 3D carving) |
+| Projects | Cutting / cheese board (juice groove, handle slots, hanging hole), Parts tray / sign blank, Box panels, Box: V-bit mitre, Phone stand, Phone stand: landscape, Speaker box, Rudder sensor housing (AS5600), Electric guitar (body, neck, fretboard) |
 | Test | Test pattern |
 
 **Profile cut** cuts out (outside the line), cuts a hole (inside) or follows the line, to a depth
@@ -77,7 +77,7 @@ the old Rectangle profile or Shape cutout still open and cut the same; those two
 longer in the list.
 
 Every op also has an **Origin** (put the cut's centre, a corner or an edge middle at Place X/Y)
-and **Copies** (a grid of copies, or fill the stock).
+and **Copies** (a grid of copies, or fill the stock: in boxes, or nested tight by the real outline).
 
 **Pocket: any shape** clears any outline and leaves islands standing. Corners can be dogboned or
 T-boned (also on Pocket: rectangle and Profile cut) so square parts fit. *Adaptive* cuts a narrow

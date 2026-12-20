@@ -5,6 +5,7 @@ from dataclasses import replace
 from .ir import Toolpath
 from .context import Ctx, Tool
 from .schema import validate, ParamError
+from . import arcfit, engage, nest, stock
 from .. import ops
 
 
@@ -25,7 +26,8 @@ BITS = {"vcarve.design": {"vbit"}, "vcarve.inlay": {"vbit", "flat"}, "frame.scro
         "drill.points": {"flat", "drill"}, "drill.grid": {"flat", "drill"}, "drill.boltcircle": {"flat", "drill"},
         "drill.grill": {"flat", "drill"}, "guitar.electric": {"flat", "ball"},
         "text.lettering": {"vbit", "ball", "flat"}, "edge.profile": {"vbit", "ball", "flat"},
-        "thread.mill": {"flat", "ball"}}
+        "thread.mill": {"flat", "ball"}, "project.board": {"flat", "ball"}, "surface.flutes": {"ball", "vbit", "flat"},
+        "surface.texture": {"ball", "vbit", "flat"}}
 BIT_NAME = {"flat": "flat end mill", "ball": "ball nose", "vbit": "V-bit", "drill": "drill"}
 
 
@@ -140,6 +142,10 @@ def build(job: dict):
     if direction not in ("climb", "conventional"):
         raise JobError(f"cut direction '{direction}' must be climb or conventional")
     tools = tools_from(job)
+    # arc fitting (Machine: Arcs): 0.01 mm, the same in inches
+    arc_tol = (0.01 if units == "mm" else 0.01 / 25.4) if job.get("arc_fit") else 0.0
+    # Machine: full-width feed (% of the feed where the bit is buried; 100 = off)
+    slot = min(1.0, max(0.2, float(job.get("slot_feed") or 100) / 100))
 
     tp = Toolpath()
     warnings = []
@@ -167,7 +173,7 @@ def build(job: dict):
         label = f"step {idx} ({mod.META['name']})"
         try:
             cut = _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direction, spinup,
-                        stock_t, areas, warnings, notes, occupied, spans, stock_wd)
+                        stock_t, areas, warnings, notes, occupied, spans, stock_wd, arc_tol, slot)
         except (ValueError, KeyError, TypeError) as e:   # ParamError is a ValueError
             msg = e.args[0] if e.args else e
             step_errors.append({"step": idx, "error": f"{label}: {msg}", "fix": getattr(e, "fix", None)})
@@ -183,7 +189,7 @@ def build(job: dict):
 
 
 def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direction, spinup,
-          stock_t, areas, warnings, notes, occupied, spans, stock_wd=(0.0, 0.0)):
+          stock_t, areas, warnings, notes, occupied, spans, stock_wd=(0.0, 0.0), arc_tol=0.0, slot=1.0):
     """Adds one step's moves to tp; returns the tool now in the spindle. Raises ParamError (and
     adds nothing to tp) when the step can't be cut."""
     tn = int(step.get("tool", 1))
@@ -203,11 +209,15 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
         params["depth"] = stock_t + params["breakthrough"]
 
     ctx = Ctx(tool=tool, units=units, safe_z=safe_z, clearance=clearance, direction=direction, prev=list(areas))
+    if params.get("rest_prev"):
+        earlier_moves = list(tp.moves)
+        ctx.earlier = lambda z, tol, cell: stock.cleared(earlier_moves, tools, ctx.top, z, tol, cell)
     # an unchanged step (same op, settings, tool, heights - and the steps above, for an op that
     # fits itself round them) is not generated again: editing one step reruns only that step
     key = hash(json.dumps([mod.META["id"], params, vars(tool), safe_z, clearance, direction,
                            areas if getattr(mod, "USES_PREV", False) else None,
-                           stock_wd if params.get("fill") else None], sort_keys=True, default=str))
+                           stock_wd if params.get("fill") else None, arc_tol, slot,
+                           [k for k, *_ in spans] if params.get("rest_prev") else None], sort_keys=True, default=str))
     hit = _STEPS.get(key)
     if hit is None:
         sub = mod.generate(params, ctx)   # before anything goes into tp, so a failing step leaves no trace
@@ -222,16 +232,30 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
             if box:
                 gap = params.get("copy_gap", 0)
                 bw, bh = box[2] - box[0] + gap, box[3] - box[1] + gap
+                packed, grid_n = None, nx * ny
                 if params.get("fill"):
                     sw, sd = stock_wd
                     if not (sw > 0 and sd > 0):
                         raise ParamError("Fill the stock needs the stock width and depth: set them in the Stock step",
                                          fix={"goto": "stock"})
-                    nx = max(1, int((sw - box[0] + gap + 1e-6) // bw))
-                    ny = max(1, int((sd - box[1] + gap + 1e-6) // bh))
-                if nx * ny > 1:
+                    nx = int((sw - box[0] + gap + 1e-6) // bw)
+                    ny = int((sd - box[1] + gap + 1e-6) // bh)
+                    grid_n = nx * ny   # 0 when even one copy runs off the stock
+                    nx, ny = max(1, nx), max(1, ny)
+                    mode = params.get("fill_mode", "boxes")
+                    if mode != "boxes":
+                        packed = nest.nest(sub, ctx.top, tool.radius, gap, sw - box[0], sd - box[1], safe_z, cut_box,
+                                           turn=mode != "tight")
+                if packed and packed[1] > grid_n:
+                    sub, n, how = packed
+                    ctx.note(f"{n} copies nested tight ({how}); a plain grid fits {grid_n}")
+                elif nx * ny > 1:
                     sub = replicate(sub, nx, ny, bw, bh, safe_z)
                     ctx.note(f"{nx * ny} copies ({nx} x {ny}), {bw:g} x {bh:g} apart")
+        if arc_tol:
+            sub = arcfit.fit(sub, arc_tol, 1.0 if units == "mm" else 1 / 25.4)
+        if slot < 0.999 and tool.kind in ("flat", "ball"):
+            sub = engage.ease(sub, tool.radius, ctx.top, slot, 1.0 if units == "mm" else 1 / 25.4)
         hit = (list(sub.moves), (sub.x, sub.y, sub.z), list(ctx.warnings), list(ctx.notes),
                cut_cells(sub, ctx.top), cut_box(sub, tool.radius))
         if len(_STEPS) >= 48:

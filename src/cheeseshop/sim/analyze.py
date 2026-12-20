@@ -17,7 +17,9 @@ def _arc_points(sx, sy, sz, m, seg_deg=6):
     else:
         while sweep <= 1e-12:
             sweep += 2 * math.pi
-    n = max(2, int(abs(math.degrees(sweep)) / seg_deg))
+    # chords within 0.005 of the arc (bounds and preview true to it), at most seg_deg apart
+    step = min(math.radians(seg_deg), 2 * math.acos(max(-1.0, 1 - 0.005 / r)) if r > 0.005 else math.pi)
+    n = max(2, math.ceil(abs(sweep) / step))
     ez = sz if m.z is None else m.z
     return [(cx + r * math.cos(a0 + sweep * t / n), cy + r * math.sin(a0 + sweep * t / n),
              sz + (ez - sz) * t / n) for t in range(1, n + 1)]

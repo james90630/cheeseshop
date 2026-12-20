@@ -5,7 +5,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 
 // the job is kept in this browser (autosave) and comes back on the next visit; Export/Import
 // moves it between browsers
-const blankJob = (post = "grbl") => ({ name: "", units: "mm", post, direction: "climb", safe_z: 5, clearance: 1, rapid_rate: 3000,
+const blankJob = (post = "grbl") => ({ name: "", units: "mm", post, direction: "climb", safe_z: 5, clearance: 1, rapid_rate: 3000, arc_fit: true,
   tools: { "1": { name: "1/4 flat end mill", diameter: 6.35, rpm: 18000, center_cut: true, type: "flat", angle: 0, feed: 1000, plunge: 300 } }, steps: [] });
 const SAVE_KEY = "cheeseshop.job.v1";
 let saveFailed = false;
@@ -1001,7 +1001,7 @@ function renderJob() {
         : field(spec, k, s.params[k], `steps.${i}.params.${k}`);
     // the fields that shape the cut first; machining details and the Origin move under More settings
     const vis = Object.entries(op.params).filter(([, spec]) => shown(spec, s.params, op.params));
-    const POS = new Set(["place", "place_x", "place_y"]), COPY = new Set(["copies_x", "copies_y", "copy_gap", "fill"]);
+    const POS = new Set(["place", "place_x", "place_y"]), COPY = new Set(["copies_x", "copies_y", "copy_gap", "fill", "fill_mode"]);
     const basic = vis.filter(([k, sp]) => !sp.adv && !POS.has(k) && !COPY.has(k)), adv = vis.filter(([k, sp]) => sp.adv && !POS.has(k) && !COPY.has(k));
     const pos = vis.filter(([k]) => POS.has(k)), cps = vis.filter(([k]) => COPY.has(k));
     const changed = [...adv, ...pos, ...cps].filter(([k, sp]) => s.params[k] !== undefined && s.params[k] !== "" && String(s.params[k]) !== String(dflt(sp))).length;
@@ -1067,11 +1067,13 @@ function renderJob() {
       <div class="f wide"><span class="l">Machine</span>${seg("post", "text", POSTS.map(p => [p.name, POSTSHORT[p.name] || p.label]), job.post)}</div>
       <div class="f wide" title="Switching converts every size, depth and feed in the job (Undo puts them back)"><span class="l">Units</span>${seg("units", "text", [["mm", "Millimeters"], ["in", "Inches"]], job.units === "in" ? "in" : "mm")}</div>
       <div class="f wide" title="Default for every operation set to auto. Climb: better finish, needs a rigid machine with no backlash. Conventional: safer on belt-driven or loose machines."><span class="l">Cut direction</span>${seg("direction", "text", [["climb", "Climb"], ["conventional", "Conventional"]], job.direction || "climb")}</div>
+      <div class="f wide" title="Arcs: runs of short straight moves that follow a curve are written as G2 / G3 arcs (within 0.01 mm): much smaller files and smoother motion. Lines only: every move a straight line, as older versions wrote."><span class="l">Curves as</span>${seg("arc_fit", "bool", [[true, "Arcs (G2 / G3)"], [false, "Lines only"]], !!job.arc_fit)}</div>
       <div class="grid" style="margin-top:6px">
         ${field({ type: "length", label: "Safe Z" }, "", job.safe_z, "safe_z")}
         ${field({ type: "length", label: "Clearance", help: "above stock top" }, "", job.clearance, "clearance")}
         ${field({ type: "feed", label: "Rapid", help: "for time estimates" }, "", job.rapid_rate, "rapid_rate")}
         ${field({ type: "feed", label: "Fastest feed", help: "the suggested feeds stay under it" }, "", job.max_feed ?? fromMm(3000, 1), "max_feed")}
+        ${field({ type: "percent", label: "Full-width feed", help: "where the bit cuts its full width (slotting, a pocket's first ring) the feed eases to this % of the step's; 100 = off", min: 20, max: 100 }, "", job.slot_feed ?? 100, "slot_feed")}
         ${field({ type: "rpm", label: "Spindle min", help: "slowest rpm the spindle runs" }, "", job.rpm_min ?? 8000, "rpm_min")}
         ${field({ type: "rpm", label: "Spindle max", help: "fastest rpm" }, "", job.rpm_max ?? 24000, "rpm_max")}
       </div>
@@ -1114,8 +1116,8 @@ const GROUPS = [["cut", "Cut out", ["Profiles", "Slots"]], ["holes", "Pockets & 
                 ["carve", "Carve & engrave", ["Engraving"]], ["surface", "Surface", ["Facing", "Surfacing"]],
                 ["projects", "Projects", ["Projects"]], ["test", "Test", ["Testing"]]];
 const OP_ORDER = ["profile.cut", "edge.profile", "slot.line", "path.arc", "pocket.shape", "pocket.rect", "pocket.circle", "drill.points", "drill.grid",
-  "drill.boltcircle", "drill.grill", "pocket.counterbore", "thread.mill", "hang.keyhole", "joint.cut", "text.lettering", "vcarve.design", "vcarve.inlay", "frame.scroll",
-  "engrave.ruler", "engrave.bezel", "facing.zigzag", "surface.dome", "relief.image"];
+  "drill.boltcircle", "drill.cabinet", "drill.grill", "pocket.counterbore", "thread.mill", "hang.keyhole", "joint.cut", "text.lettering", "vcarve.design", "vcarve.inlay", "frame.scroll",
+  "engrave.ruler", "engrave.bezel", "facing.zigzag", "surface.flutes", "surface.texture", "surface.dome", "relief.image"];
 const GROUP_KEY = "cheeseshop.groups.v1";
 let groupOpen = (() => { try { return JSON.parse(localStorage.getItem(GROUP_KEY) || "null"); } catch (e) { return null; } })()
   || { cut: true, holes: true, joinery: true, carve: true, surface: true, projects: false, test: false };
@@ -1593,6 +1595,7 @@ function showCode(lines) {
   g.innerHTML = out.join("\n");
 }
 $("#send").addEventListener("click", () => sendFluid());
+$("#resume").addEventListener("click", () => resumeJob());
 $("#perbit").addEventListener("click", () => perBit());
 $("#sheet").addEventListener("click", () => setupSheet());
 $("#dl").addEventListener("click", () => result?.ok && (scanOn ? scanSave() : download(fileName("nc"), result.gcode, "text/plain")));
@@ -1660,7 +1663,7 @@ function draw() {
   ctx.fillText(`grid ${+st.toPrecision(3)} ${scanOn ? "mm" : job.units}`, 10, r.height - 10);
 
   drawStock();
-  if (view.mode === "sim") return drawSim(r);
+  if (view.mode === "sim" || view.mode === "load") return drawSim(r);
   const zmin = result.bounds.min[2], zr = Math.max(1e-6, 0 - zmin);
   const side = view.mode === "side";
   // rapids: one dashed path
@@ -1747,6 +1750,9 @@ function simulate() {
   const cell = Math.max(0.08, Math.max(x1 - x0, y1 - y0) / 700);
   const nx = Math.ceil((x1 - x0) / cell) + 1, ny = Math.ceil((y1 - y0) / cell) + 1, h = new Float32Array(nx * ny);
   const stamps = {}, gouges = new Map();
+  // load on the bit: the share of its width in wood at each step along the cut, in 5 bands
+  const LB = [0.3, 0.55, 0.75, 0.9, 1.01], load = LB.map(() => []), loadLen = LB.map(() => 0);
+  let lx = null, ly = null, win = [];   // the last radius of travel: [wood cells, distance] per step
   const stamp = t => {   // cells under the tool and how far above its tip each one is
     const key = t.join("/");
     if (stamps[key]) return stamps[key];
@@ -1772,13 +1778,25 @@ function simulate() {
           if (z < 0 && ci >= 0 && cj >= 0 && ci < nx && cj < ny && z < h[cj * nx + ci] - 0.05) gouges.set(ci + "," + cj, [x, y]);
           continue;
         }
-        if (z >= 0) continue;
+        if (z >= 0) { lx = null; win = []; continue; }
+        let wood = 0;
         for (let q = 0; q < st.length; q += 3) {
           const i = ci + st[q], j = cj + st[q + 1];
           if (i < 0 || j < 0 || i >= nx || j >= ny) continue;
           const v = z + st[q + 2], idx = j * nx + i;
-          if (v < h[idx]) h[idx] = v;
+          if (v < h[idx]) { if (v < h[idx] - 0.05) wood++; h[idx] = v; }
         }
+        if (lx !== null && s > 0) {
+          // the load: wood taken per distance travelled over the bit's width, over the last radius of travel
+          const L = Math.hypot(x - lx, y - ly), R = (sg.t || [3.175])[0] / 2;
+          win.push(wood, L);
+          let tc = 0, td = 0, k = win.length - 2;
+          for (; k >= 0; k -= 2) { tc += win[k]; td += win[k + 1]; if (td >= R) break; }
+          if (k > 0) win = win.slice(k);
+          const e = td > 1e-9 ? Math.min(1, tc * cell * cell / (2 * R * td)) : 0;
+          if (L > 1e-9) { const bnd = LB.findIndex(t => e < t); load[bnd].push(lx, ly, x, y); loadLen[bnd] += L; }
+        }
+        lx = x; ly = y;
       }
     }
   }
@@ -1796,13 +1814,28 @@ function simulate() {
   }
   const can = document.createElement("canvas");
   can.width = nx; can.height = ny; can.getContext("2d").putImageData(img, 0, 0);
-  return (sim = { result, can, x0, y0, x1: x0 + (nx - 1) * cell, y1: y0 + (ny - 1) * cell, gouges: [...gouges.values()], zmin });
+  return (sim = { result, can, x0, y0, x1: x0 + (nx - 1) * cell, y1: y0 + (ny - 1) * cell, gouges: [...gouges.values()], zmin, load, loadLen });
 }
 function drawSim(r) {
   const S = simulate();
   if (!S) return;
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(S.can, X(S.x0), Y(S.y1), (S.x1 - S.x0) * view.s, (S.y1 - S.y0) * view.s);
+  if (view.mode === "load") {
+    // the cut dimmed, then the path coloured by the load on the bit
+    ctx.fillStyle = "rgba(10,10,10,.55)"; ctx.fillRect(X(S.x0), Y(S.y1), (S.x1 - S.x0) * view.s, (S.y1 - S.y0) * view.s);
+    const COL = ["#3fb950", "#a3d94a", "#e3c341", "#f0883e", "#e5484d"];
+    ctx.lineWidth = 2; ctx.lineCap = "round";
+    S.load.forEach((a, b) => {
+      ctx.strokeStyle = COL[b]; ctx.beginPath();
+      for (let k = 0; k < a.length; k += 4) { ctx.moveTo(X(a[k]), Y(a[k + 1])); ctx.lineTo(X(a[k + 2]), Y(a[k + 3])); }
+      ctx.stroke();
+    });
+    const tot = S.loadLen.reduce((p, q) => p + q, 0) || 1, pc = b => Math.round(100 * S.loadLen[b] / tot);
+    ctx.fillStyle = "rgba(230,230,230,.85)"; ctx.font = "12px JetBrains Mono, monospace";
+    ctx.fillText(`load on the bit · full width (red) ${pc(4)}% · heavy (orange) ${pc(3)}% · half (yellow) ${pc(2)}% · light ${pc(0) + pc(1)}% of the cut`, 10, 18);
+    return;
+  }
   ctx.fillStyle = "#e5484d";
   S.gouges.forEach(([x, y]) => { ctx.beginPath(); ctx.arc(X(x), Y(y), 4, 0, 7); ctx.fill(); });
   ctx.fillStyle = "rgba(230,230,230,.85)"; ctx.font = "12px JetBrains Mono, monospace";
@@ -1918,15 +1951,15 @@ function splitDone(r) {
 /* ---------- Send to FluidNC ---------- */
 // FluidNC takes files on its SD card at /upload (its web page does the same). The answer can't be
 // read from another site's page, so the SD card's list is asked for afterwards to check.
-async function sendFluid() {
-  if (!result?.ok) return;
+async function sendFluid(over) {
+  if (!over && !result?.ok) return;
   const host = String(job.fluid_host || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
   if (!host) {
     if (scanOn) setScan(false);
     section = "setup"; renderJob(); showTab("job"); $('[data-path="fluid_host"]')?.focus();
     return OutputFolder.toast("Type the machine's address in Machine (FluidNC address), then Send");
   }
-  const name = scanOn ? scanName() : fileName("nc"), text = result.gcode;
+  const name = over ? over.name : scanOn ? scanName() : fileName("nc"), text = over ? over.text : result.gcode;
   if (location.protocol === "https:") {   // an https page may not call a plain-http address on your network
     await download(name, text, "text/plain");
     window.open("http://" + host + "/", "_blank");
@@ -1947,6 +1980,27 @@ async function sendFluid() {
   } catch (e) { /* the list can't be read from here: not confirmed */ }
   OutputFolder.toast(seen === false ? `Sent ${name}, but ${host}'s SD card doesn't list it: check the card is in`
     : `Sent ${name} to ${host}'s SD card${seen ? "" : " (the machine didn't confirm it; it should be in its file list)"}. Start it from the machine.`);
+}
+
+/* ---------- Resume after a stop ---------- */
+// Asks where the job stopped, makes the resume file (resume.js), saves it, and sends it to
+// FluidNC too when an address is set.
+async function resumeJob() {
+  const text = result?.ok && result.gcode ? result.gcode : scanOn ? scanFile?.text || "" : "";
+  if (!text) return OutputFolder.toast("Nothing to resume: make the G-code first");
+  const spec = prompt("Resume from where it stopped:\n  a line number (1234)\n  a step (s3)\n  or FluidNC's progress (47.5%: from its screen or web page, backed up 20 lines)", "");
+  if (spec == null || !spec.trim()) return;
+  const w = Resume.where(text, spec);
+  if (w.error) return OutputFolder.toast(w.error);
+  const t = job.tools?.[String((job.steps.find(s => s.enabled) || {}).tool || 1)] || {};
+  const base = (scanOn ? scanName() : fileName("nc")).replace(/\.(nc|gcode|ngc|tap|txt)$/i, "");
+  const r = Resume.from(text, w.line, { name: job.name || base, plunge: scanOn ? 0 : +t.plunge || 0, spinup: +job.spinup || 3 });
+  if (r.error) return OutputFolder.toast(r.error);
+  const name = `${base}_resume-L${r.line}.nc`;
+  await download(name, r.text, "text/plain");
+  const host = String(job.fluid_host || "").trim();
+  if (host && location.protocol !== "https:") await sendFluid({ name, text: r.text });
+  OutputFolder.toast(`Saved ${name}: ${r.info}. It pauses first: check the bit and zero, then resume.`);
 }
 
 /* ---------- Setup sheet ---------- */

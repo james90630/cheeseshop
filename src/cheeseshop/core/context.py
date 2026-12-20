@@ -32,6 +32,8 @@ class Ctx:
     # so an op can fit itself round them (a frame round the carving)
     prev: list = field(default_factory=list)
     notes: list = field(default_factory=list)   # results worth showing (a box design), not problems
+    # earlier(z, tol, cell): rectangles the job's earlier steps already cleared down to z (rest machining)
+    earlier: object = None
 
     def note(self, msg):
         self.notes.append(msg)

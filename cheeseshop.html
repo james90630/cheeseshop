@@ -388,7 +388,7 @@ details.more .subh{font:600 11px var(--label);letter-spacing:.08em;text-transfor
       <div class="tb">
         <span class="title">Preview</span>
         <div class="seg" id="viewmode">
-          <button data-v="top" aria-pressed="true">Top</button><button data-v="side" aria-pressed="false">Side</button><button data-v="sim" aria-pressed="false" title="Simulated cut: the toolpaths replayed on a block, each with its tool's shape; red = a rapid through uncut material">Sim</button>
+          <button data-v="top" aria-pressed="true">Top</button><button data-v="side" aria-pressed="false">Side</button><button data-v="sim" aria-pressed="false" title="Simulated cut: the toolpaths replayed on a block, each with its tool's shape; red = a rapid through uncut material">Sim</button><button data-v="load" aria-pressed="false" title="Load on the bit: the cut coloured by how much of the bit's width is in wood (green = a light side cut, red = buried full width)">Load</button>
         </div>
         <span class="spacer"></span>
         <button class="ib" id="zout" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
@@ -407,6 +407,7 @@ details.more .subh{font:600 11px var(--label);letter-spacing:.08em;text-transfor
         <button class="ib" id="sheet" title="Setup sheet: stock, zero, bits in order, times and cost, to print" aria-label="Setup sheet"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 7h3"/></svg>Sheet</button>
         <button class="ib" id="perbit" title="One file per bit (a .zip): each run of steps on one bit as its own G-code" aria-label="One file per bit"><svg viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5z"/><path d="M10 3v3h2v2h-2v2h2v2h-2"/></svg>Per bit</button>
         <button class="ib" id="send" title="Send the G-code to FluidNC's SD card over WiFi (address in Machine)" aria-label="Send to FluidNC"><svg viewBox="0 0 24 24"><path d="M3 11l18-8-8 18-2-8z"/></svg>Send</button>
+        <button class="ib" id="resume" title="Resume after a stop: a file that starts part-way (from a line, a step, or FluidNC's % done), with a safe way back down" aria-label="Resume after a stop"><svg viewBox="0 0 24 24"><path d="M6 4v16M10 5l9 7-9 7z"/></svg>Resume</button>
         <button class="ib" id="copy" title="Copy G-code" aria-label="Copy"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/></svg></button>
         <button class="ib solid" id="dl" title="Save the G-code (.nc), named for the job with the date and time"><svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 15V4M7 10l5 5 5-5"/></svg>.nc</button>
       </div>
@@ -425,7 +426,7 @@ details.more .subh{font:600 11px var(--label);letter-spacing:.08em;text-transfor
 
 params -> Operation -> Toolpath IR -> Post-processor -> G-code
 """
-__version__ = "0.14.0"
+__version__ = "0.15.0"
 </script>
 <script type="text/x-python" data-path="cheeseshop/__main__.py">
 import sys
@@ -644,6 +645,169 @@ if __name__ == "__main__":
 </script>
 <script type="text/x-python" data-path="cheeseshop/core/__init__.py">
 </script>
+<script type="text/x-python" data-path="cheeseshop/core/arcfit.py">
+"""Arc fitting: runs of short straight feeds at one height that follow a circle become G2 / G3
+arcs, and straight runs become one line. The path moves by no more than `tol` anywhere (the
+points and the middle of every chord are checked), so the cut is the same, the file much smaller
+and the machine's planner gets smooth curves instead of hundreds of tiny segments.
+
+Only feed moves at a constant Z and feed rate are touched; ramps, plunges, rapids and the arcs an
+op wrote itself are left as they are."""
+from __future__ import annotations
+import math
+from .ir import Toolpath, Feed, Arc
+
+MAX_PTS = 256        # points one fitted arc may span
+MIN_R, MAX_R = 0.3, 2000.0   # mm: smaller arcs are not worth it, larger ones are straight lines
+
+
+def _circle(a, b, c):
+    """Centre and radius of the circle through three points (None when they're in a line)."""
+    ax, ay = a
+    bx, by = b
+    cx, cy = c
+    d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+    if abs(d) < 1e-12:
+        return None
+    a2, b2, c2 = ax * ax + ay * ay, bx * bx + by * by, cx * cx + cy * cy
+    ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d
+    uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d
+    return ux, uy, math.hypot(ax - ux, ay - uy)
+
+
+def _line_ok(pts, i, j, tol):
+    """pts[i..j] all within tol of the chord pts[i] -> pts[j], in order along it."""
+    (x0, y0), (x1, y1) = pts[i], pts[j]
+    dx, dy = x1 - x0, y1 - y0
+    L = math.hypot(dx, dy)
+    if L < 1e-9:
+        return False
+    ux, uy = dx / L, dy / L
+    last = -1e-9
+    for k in range(i + 1, j):
+        px, py = pts[k][0] - x0, pts[k][1] - y0
+        t = px * ux + py * uy
+        if abs(px * uy - py * ux) > tol or t < last - tol or t > L + tol:
+            return False
+        last = t
+    return True
+
+
+def _arc_ok(pts, i, j, tol, unit):
+    """The arc through pts[i], the middle point and pts[j] (or None): every point and chord
+    middle within tol of it, turning one way, under half a turn."""
+    if j - i < 3:
+        return None
+    c = _circle(pts[i], pts[(i + j) // 2], pts[j])
+    if c is None:
+        return None
+    ux, uy, r = c
+    if not (MIN_R * unit <= r <= MAX_R * unit):
+        return None
+    sweep, sign = 0.0, 0
+    for k in range(i, j + 1):
+        px, py = pts[k]
+        if abs(math.hypot(px - ux, py - uy) - r) > tol:
+            return None
+        if k > i:
+            qx, qy = pts[k - 1]
+            mx, my = (px + qx) / 2, (py + qy) / 2
+            if abs(math.hypot(mx - ux, my - uy) - r) > tol:
+                return None
+            a = math.atan2(py - uy, px - ux) - math.atan2(qy - uy, qx - ux)
+            a = (a + math.pi) % (2 * math.pi) - math.pi
+            s = 1 if a > 0 else -1 if a < 0 else 0
+            if s == 0 or (sign and s != sign):
+                return None
+            sign = s
+            sweep += abs(a)
+    if sweep > math.pi * 0.999:
+        return None
+    return ux, uy, sign < 0
+
+
+def _fit_run(pts, z, f, tol, unit, out):
+    """pts: the run's points (the first is where the tool already is). Appends moves to out."""
+    i, n = 0, len(pts)
+    while i < n - 1:
+        # the longest arc from i (grow by doubling, then halve back): else the longest straight
+        best_j, best = i + 1, None
+        lo, hi = i + 3, min(n - 1, i + MAX_PTS)
+        if lo <= hi and _arc_ok(pts, i, lo, tol, unit):
+            good, step = lo, 4
+            while good + step <= hi and _arc_ok(pts, i, good + step, tol, unit):
+                good += step
+                step *= 2
+            step //= 2
+            while step >= 1:
+                if good + step <= hi and _arc_ok(pts, i, good + step, tol, unit):
+                    good += step
+                step //= 2
+            best_j, best = good, _arc_ok(pts, i, good, tol, unit)
+        lj = i + 1
+        step = 1
+        while lj + step <= min(n - 1, i + 4 * MAX_PTS) and _line_ok(pts, i, lj + step, tol):
+            lj += step
+            step *= 2
+        step //= 2
+        while step >= 1:
+            if lj + step <= min(n - 1, i + 4 * MAX_PTS) and _line_ok(pts, i, lj + step, tol):
+                lj += step
+            step //= 2
+        if best is not None and best_j >= lj:
+            ux, uy, cw = best
+            x0, y0 = pts[i]
+            x1, y1 = pts[best_j]
+            out.append(Arc(x1, y1, z, ux - x0, uy - y0, cw, f))
+            i = best_j
+        else:
+            x1, y1 = pts[lj]
+            out.append(Feed(x1, y1, z, f))
+            i = lj
+
+
+def fit(tp: Toolpath, tol=0.01, unit=1.0) -> Toolpath:
+    """A new toolpath with the arcs fitted (tol and the radius limits in the job's units; unit =
+    1 for mm, 1 / 25.4 for inches)."""
+    out = Toolpath()
+    moves = out.moves
+    x = y = z = None
+    run, rz, rf = [], None, None
+
+    def flush():
+        nonlocal run
+        if len(run) >= 3:
+            _fit_run(run, rz, rf, tol, unit, moves)
+        else:
+            moves.extend(Feed(px, py, rz, rf) for px, py in run[1:])
+        run = []
+
+    for m in tp.moves:
+        k = m.kind
+        if k == "feed" and x is not None and y is not None and z is not None:
+            nx = x if m.x is None else m.x
+            ny = y if m.y is None else m.y
+            nz = z if m.z is None else m.z
+            if abs(nz - z) < 1e-9 and (nx, ny) != (x, y):
+                if run and (abs(rz - nz) > 1e-9 or m.f != rf):
+                    flush()
+                if not run:
+                    run, rz, rf = [(x, y)], nz, m.f
+                run.append((nx, ny))
+                x, y = nx, ny
+                continue
+        if run:
+            flush()
+        moves.append(m)
+        if k in ("rapid", "feed", "arc"):
+            x = x if m.x is None else m.x
+            y = y if m.y is None else m.y
+            z = z if m.z is None else m.z
+    if run:
+        flush()
+    out.x, out.y, out.z = tp.x, tp.y, tp.z
+    return out
+</script>
 <script type="text/x-python" data-path="cheeseshop/core/context.py">
 from __future__ import annotations
 from dataclasses import dataclass, field
@@ -679,6 +843,8 @@ class Ctx:
     # so an op can fit itself round them (a frame round the carving)
     prev: list = field(default_factory=list)
     notes: list = field(default_factory=list)   # results worth showing (a box design), not problems
+    # earlier(z, tol, cell): rectangles the job's earlier steps already cleared down to z (rest machining)
+    earlier: object = None
 
     def note(self, msg):
         self.notes.append(msg)
@@ -686,6 +852,153 @@ class Ctx:
     def warn(self, msg):
         if msg not in self.warnings:
             self.warnings.append(msg)
+</script>
+<script type="text/x-python" data-path="cheeseshop/core/engage.py">
+"""Ease off where the bit is buried: a quick 2D model of the wood (the floor height on a grid
+under the step) follows the bit, and on each feed move measures how much of the bit's width is
+in wood. A side cut at the usual stepover keeps its feed; a full-width cut (slotting: the first
+ring of a pocket, a profile groove, the way into a corner) runs at `pct` of it, with a straight
+line between them for anything from half width to full width. Long moves whose engagement
+changes are split where it does; arcs take the feed of their worst point. Ramps and plunges
+keep their own feed. The model starts from untouched stock at the step's top, so each step is
+judged on its own."""
+from __future__ import annotations
+import math
+from .ir import Toolpath, Feed, Arc
+
+QUANT = 0.05   # feed factors are rounded to 5%, so a move isn't split for nothing
+
+
+def _samples(x, y, z, m, h):
+    """Points along a move every h (the end included): (x, y, z)."""
+    if m.kind == "arc":
+        cx, cy = x + m.i, y + m.j
+        r = math.hypot(m.i, m.j)
+        a0, a1 = math.atan2(y - cy, x - cx), math.atan2(m.y - cy, m.x - cx)
+        sw = -((a0 - a1) % (2 * math.pi)) if m.cw else (a1 - a0) % (2 * math.pi)
+        if abs(sw) < 1e-9:
+            sw = -2 * math.pi if m.cw else 2 * math.pi
+        n = max(1, math.ceil(abs(sw) * r / h))
+        z1 = z if m.z is None else m.z
+        return [(cx + r * math.cos(a0 + sw * k / n), cy + r * math.sin(a0 + sw * k / n), z + (z1 - z) * k / n) for k in range(1, n + 1)]
+    nx = x if m.x is None else m.x
+    ny = y if m.y is None else m.y
+    nz = z if m.z is None else m.z
+    n = max(1, math.ceil(math.hypot(nx - x, ny - y) / h))
+    return [(x + (nx - x) * k / n, y + (ny - y) * k / n, z + (nz - z) * k / n) for k in range(1, n + 1)]
+
+
+def ease(tp: Toolpath, radius: float, top: float, pct: float, unit=1.0) -> Toolpath:
+    """A new toolpath with the feeds eased (pct: 0..1, the feed at full width)."""
+    if pct >= 0.999 or radius <= 0:
+        return tp
+    # the grid: about 6 cells across the radius, at least 0.1 mm
+    g = max(radius / 6, 0.1 * unit)
+    pts, x, y, z = [], None, None, None
+    for m in tp.moves:
+        if m.kind in ("rapid", "feed", "arc"):
+            x = x if m.x is None else m.x
+            y = y if m.y is None else m.y
+            z = z if m.z is None else m.z
+            if x is not None and y is not None:
+                pts.append((x, y))
+            if m.kind == "arc":
+                pts.append((x + m.i - math.hypot(m.i, m.j), y + m.j - math.hypot(m.i, m.j)))
+                pts.append((x + m.i + math.hypot(m.i, m.j), y + m.j + math.hypot(m.i, m.j)))
+    if not pts:
+        return tp
+    x0 = min(p[0] for p in pts) - radius - 2 * g
+    y0 = min(p[1] for p in pts) - radius - 2 * g
+    nx = int((max(p[0] for p in pts) + radius + 2 * g - x0) / g) + 1
+    ny = int((max(p[1] for p in pts) + radius + 2 * g - y0) / g) + 1
+    if nx * ny > 6_000_000:   # a huge step: too big to model quickly, left as it is
+        return tp
+    floor = [[top] * nx for _ in range(ny)]
+    rc = radius / g
+    disk = [(i, j) for i in range(-int(rc) - 1, int(rc) + 2) for j in range(-int(rc) - 1, int(rc) + 2) if i * i + j * j <= rc * rc]
+    nd = len(disk)
+    eps = 0.05 * unit
+
+    def at(px, py, pz):
+        """Cells of wood the bit takes at (px, py, pz), cut away."""
+        ci, cj = int((py - y0) / g + 0.5), int((px - x0) / g + 0.5)
+        n = 0
+        lim = pz + eps
+        for di, dj in disk:
+            row = floor[ci + di]
+            v = row[cj + dj]
+            if v > lim:
+                n += 1
+                row[cj + dj] = pz
+        return n
+
+    # engagement = the wood taken per distance travelled, over the bit's width (1 = full width),
+    # averaged over the last radius of travel so short moves read true
+    win = []
+
+    def engage(cells, ds):
+        win.append((cells, ds))
+        tc = td = 0.0
+        for k in range(len(win) - 1, -1, -1):
+            tc += win[k][0]
+            td += win[k][1]
+            if td >= radius:
+                del win[:k]
+                break
+        return 0.0 if td < 1e-9 else min(1.0, tc * g * g / (2 * radius * td))
+
+    def factor(e):
+        f = 1.0 - (1.0 - pct) * min(1.0, max(0.0, (e - 0.5) / 0.5))
+        return max(pct, round(f / QUANT) * QUANT)
+
+    out = Toolpath()
+    mv = out.moves
+    h = radius / 2
+    x = y = z = None
+    for m in tp.moves:
+        k = m.kind
+        if k not in ("rapid", "feed", "arc") or x is None or y is None or z is None:
+            mv.append(m)
+            if k in ("rapid", "feed", "arc"):
+                x = x if m.x is None else m.x
+                y = y if m.y is None else m.y
+                z = z if m.z is None else m.z
+            continue
+        nz = z if m.z is None else m.z
+        if k == "rapid" or nz >= top - 1e-9 and z >= top - 1e-9:
+            mv.append(m)   # in the air: no wood, nothing to model
+            win.clear()
+        else:
+            sm = _samples(x, y, z, m, h)
+            down = (z - nz) > 0.1 * unit and (z - nz) > 0.05 * math.hypot((m.x if m.x is not None else x) - x,
+                                                                           (m.y if m.y is not None else y) - y)
+            es, qx, qy = [], x, y
+            for px, py, pz in sm:
+                es.append(engage(at(px, py, pz), math.hypot(px - qx, py - qy)))
+                qx, qy = px, py
+            if down:
+                mv.append(m)   # ramps and plunges keep their own feed
+            elif k == "arc":
+                fk = factor(max(es))
+                mv.append(m if fk >= 0.999 else Arc(m.x, m.y, m.z, m.i, m.j, m.cw, m.f * fk))
+            else:
+                # split where the feed factor changes
+                fs = [factor(e) for e in es]
+                start = 0
+                for i in range(1, len(sm) + 1):
+                    if i == len(sm) or abs(fs[i] - fs[start]) > 1e-9:
+                        px, py, pz = sm[i - 1]
+                        if i == len(sm):
+                            px = x if m.x is None else m.x
+                            py = y if m.y is None else m.y
+                            pz = nz
+                        mv.append(Feed(px, py, pz, m.f * fs[start]))
+                        start = i
+        x = x if m.x is None else m.x
+        y = y if m.y is None else m.y
+        z = nz
+    out.x, out.y, out.z = tp.x, tp.y, tp.z
+    return out
 </script>
 <script type="text/x-python" data-path="cheeseshop/core/ir.py">
 """Toolpath intermediate representation.
@@ -852,6 +1165,7 @@ from dataclasses import replace
 from .ir import Toolpath
 from .context import Ctx, Tool
 from .schema import validate, ParamError
+from . import arcfit, engage, nest, stock
 from .. import ops
 
 
@@ -872,7 +1186,8 @@ BITS = {"vcarve.design": {"vbit"}, "vcarve.inlay": {"vbit", "flat"}, "frame.scro
         "drill.points": {"flat", "drill"}, "drill.grid": {"flat", "drill"}, "drill.boltcircle": {"flat", "drill"},
         "drill.grill": {"flat", "drill"}, "guitar.electric": {"flat", "ball"},
         "text.lettering": {"vbit", "ball", "flat"}, "edge.profile": {"vbit", "ball", "flat"},
-        "thread.mill": {"flat", "ball"}}
+        "thread.mill": {"flat", "ball"}, "project.board": {"flat", "ball"}, "surface.flutes": {"ball", "vbit", "flat"},
+        "surface.texture": {"ball", "vbit", "flat"}}
 BIT_NAME = {"flat": "flat end mill", "ball": "ball nose", "vbit": "V-bit", "drill": "drill"}
 
 
@@ -987,6 +1302,10 @@ def build(job: dict):
     if direction not in ("climb", "conventional"):
         raise JobError(f"cut direction '{direction}' must be climb or conventional")
     tools = tools_from(job)
+    # arc fitting (Machine: Arcs): 0.01 mm, the same in inches
+    arc_tol = (0.01 if units == "mm" else 0.01 / 25.4) if job.get("arc_fit") else 0.0
+    # Machine: full-width feed (% of the feed where the bit is buried; 100 = off)
+    slot = min(1.0, max(0.2, float(job.get("slot_feed") or 100) / 100))
 
     tp = Toolpath()
     warnings = []
@@ -1014,7 +1333,7 @@ def build(job: dict):
         label = f"step {idx} ({mod.META['name']})"
         try:
             cut = _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direction, spinup,
-                        stock_t, areas, warnings, notes, occupied, spans, stock_wd)
+                        stock_t, areas, warnings, notes, occupied, spans, stock_wd, arc_tol, slot)
         except (ValueError, KeyError, TypeError) as e:   # ParamError is a ValueError
             msg = e.args[0] if e.args else e
             step_errors.append({"step": idx, "error": f"{label}: {msg}", "fix": getattr(e, "fix", None)})
@@ -1030,7 +1349,7 @@ def build(job: dict):
 
 
 def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direction, spinup,
-          stock_t, areas, warnings, notes, occupied, spans, stock_wd=(0.0, 0.0)):
+          stock_t, areas, warnings, notes, occupied, spans, stock_wd=(0.0, 0.0), arc_tol=0.0, slot=1.0):
     """Adds one step's moves to tp; returns the tool now in the spindle. Raises ParamError (and
     adds nothing to tp) when the step can't be cut."""
     tn = int(step.get("tool", 1))
@@ -1050,11 +1369,15 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
         params["depth"] = stock_t + params["breakthrough"]
 
     ctx = Ctx(tool=tool, units=units, safe_z=safe_z, clearance=clearance, direction=direction, prev=list(areas))
+    if params.get("rest_prev"):
+        earlier_moves = list(tp.moves)
+        ctx.earlier = lambda z, tol, cell: stock.cleared(earlier_moves, tools, ctx.top, z, tol, cell)
     # an unchanged step (same op, settings, tool, heights - and the steps above, for an op that
     # fits itself round them) is not generated again: editing one step reruns only that step
     key = hash(json.dumps([mod.META["id"], params, vars(tool), safe_z, clearance, direction,
                            areas if getattr(mod, "USES_PREV", False) else None,
-                           stock_wd if params.get("fill") else None], sort_keys=True, default=str))
+                           stock_wd if params.get("fill") else None, arc_tol, slot,
+                           [k for k, *_ in spans] if params.get("rest_prev") else None], sort_keys=True, default=str))
     hit = _STEPS.get(key)
     if hit is None:
         sub = mod.generate(params, ctx)   # before anything goes into tp, so a failing step leaves no trace
@@ -1069,16 +1392,30 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
             if box:
                 gap = params.get("copy_gap", 0)
                 bw, bh = box[2] - box[0] + gap, box[3] - box[1] + gap
+                packed, grid_n = None, nx * ny
                 if params.get("fill"):
                     sw, sd = stock_wd
                     if not (sw > 0 and sd > 0):
                         raise ParamError("Fill the stock needs the stock width and depth: set them in the Stock step",
                                          fix={"goto": "stock"})
-                    nx = max(1, int((sw - box[0] + gap + 1e-6) // bw))
-                    ny = max(1, int((sd - box[1] + gap + 1e-6) // bh))
-                if nx * ny > 1:
+                    nx = int((sw - box[0] + gap + 1e-6) // bw)
+                    ny = int((sd - box[1] + gap + 1e-6) // bh)
+                    grid_n = nx * ny   # 0 when even one copy runs off the stock
+                    nx, ny = max(1, nx), max(1, ny)
+                    mode = params.get("fill_mode", "boxes")
+                    if mode != "boxes":
+                        packed = nest.nest(sub, ctx.top, tool.radius, gap, sw - box[0], sd - box[1], safe_z, cut_box,
+                                           turn=mode != "tight")
+                if packed and packed[1] > grid_n:
+                    sub, n, how = packed
+                    ctx.note(f"{n} copies nested tight ({how}); a plain grid fits {grid_n}")
+                elif nx * ny > 1:
                     sub = replicate(sub, nx, ny, bw, bh, safe_z)
                     ctx.note(f"{nx * ny} copies ({nx} x {ny}), {bw:g} x {bh:g} apart")
+        if arc_tol:
+            sub = arcfit.fit(sub, arc_tol, 1.0 if units == "mm" else 1 / 25.4)
+        if slot < 0.999 and tool.kind in ("flat", "ball"):
+            sub = engage.ease(sub, tool.radius, ctx.top, slot, 1.0 if units == "mm" else 1 / 25.4)
         hit = (list(sub.moves), (sub.x, sub.y, sub.z), list(ctx.warnings), list(ctx.notes),
                cut_cells(sub, ctx.top), cut_box(sub, tool.radius))
         if len(_STEPS) >= 48:
@@ -1146,6 +1483,336 @@ def _finish(job, tp, notes, spans, areas, step_errors):
     # is part of the key, as it moves every step
     z0 = (zero, sw, sd)
     tp.spans = [((k, idx, z0), i0, i1) for k, idx, i0, i1 in spans]
+</script>
+<script type="text/x-python" data-path="cheeseshop/core/nest.py">
+"""Tight nesting of a step's copies on the stock.
+
+The grid fill puts copies a whole bounding box apart. Here each copy takes the space its cuts
+really cover (the outline filled in, so a cut-out part keeps its middle), and rows of copies slide
+sideways and drop into each other's gaps: stars, ovals, triangles and guitar bodies sit closer
+than their boxes allow. Alternate rows can be turned 180 degrees (triangles point up, then down),
+and the whole lot can be turned 90 degrees, whichever fits the most copies.
+
+The footprint is a grid of cells held as one Python int per row (bit c = column c). A copy may sit
+above another wherever, column by column, its lowest cell clears the other's highest cell widened
+by the gap: never an overlap, if sometimes a little looser than a true no-fit polygon.
+"""
+from __future__ import annotations
+import math
+from dataclasses import replace
+from .ir import Toolpath
+
+MAX_CELLS = 200   # across the part's longer side
+CANDIDATES = 24   # sideways offsets tried for each row
+
+
+def absolute(tp):
+    """The same moves with every rapid and feed carrying both X and Y (needed before turning)."""
+    out, x, y = [], None, None
+    for m in tp.moves:
+        if m.kind in ("rapid", "feed"):
+            nx = x if m.x is None else m.x
+            ny = y if m.y is None else m.y
+            if (m.x is None) != (m.y is None) and None not in (nx, ny):
+                m = replace(m, x=nx, y=ny)
+            x, y = nx, ny
+        elif m.kind == "arc":
+            x, y = m.x, m.y
+        out.append(m)
+    t = Toolpath()
+    t.moves, t.x, t.y, t.z = out, tp.x, tp.y, tp.z
+    return t
+
+
+def turned(tp, quarter):
+    """tp turned quarter x 90 degrees anticlockwise about the origin (cut direction is kept)."""
+    q = quarter % 4
+    if q == 0:
+        return tp
+    c, s = [(1, 0), (0, 1), (-1, 0), (0, -1)][q]
+
+    def rot(px, py):
+        return c * px - s * py, s * px + c * py
+
+    out = []
+    for m in absolute(tp).moves:
+        if m.kind in ("rapid", "feed") and m.x is not None and m.y is not None:
+            nx, ny = rot(m.x, m.y)
+            m = replace(m, x=nx, y=ny)
+        elif m.kind == "arc":
+            nx, ny = rot(m.x, m.y)
+            ni, nj = rot(m.i, m.j)
+            m = replace(m, x=nx, y=ny, i=ni, j=nj)
+        out.append(m)
+    t = Toolpath()
+    t.moves = out
+    if tp.x is not None and tp.y is not None:
+        t.x, t.y = rot(tp.x, tp.y)
+    t.z = tp.z
+    return t
+
+
+def _moved(tp, dx, dy):
+    t = Toolpath()
+    t.moves = [replace(m, x=None if m.x is None else m.x + dx, y=None if m.y is None else m.y + dy)
+               if m.kind in ("rapid", "feed", "arc") else m for m in tp.moves]
+    t.x = None if tp.x is None else tp.x + dx
+    t.y = None if tp.y is None else tp.y + dy
+    t.z = tp.z
+    return t
+
+
+def _smear(row, w):
+    """row with every set bit widened w bits to each side."""
+    t, d = 0, 1
+    while t < w:
+        d = min(d, w - t)
+        row |= (row << d) | (row >> d)
+        t += d
+        d *= 2
+    return row
+
+
+def _dilate(rows, rc):
+    if rc <= 0:
+        return list(rows)
+    h = len(rows)
+    widths = [int(math.floor(math.sqrt(max(0, rc * rc - dy * dy)))) for dy in range(rc + 1)]
+    cache = {}
+    out = [0] * h
+    for y in range(h):
+        acc = 0
+        for dy in range(-rc, rc + 1):
+            yy = y + dy
+            if 0 <= yy < h and rows[yy]:
+                w = widths[abs(dy)]
+                k = (yy, w)
+                v = cache.get(k)
+                if v is None:
+                    v = cache[k] = _smear(rows[yy], w)
+                acc |= v
+        out[y] = acc
+    return out
+
+
+def _filled(rows, width):
+    """rows with every enclosed hole filled (cells not reachable from the border are inside)."""
+    h = len(rows)
+    full = (1 << width) - 1
+    free = [full & ~r for r in rows]
+    out = [0] * h
+    out[0], out[-1] = free[0], free[-1]
+    edge = 1 | (1 << (width - 1))
+    for y in range(h):
+        out[y] |= free[y] & edge
+    changed = True
+    while changed:
+        changed = False
+        for order in (range(h), range(h - 1, -1, -1)):
+            for y in order:
+                v = out[y]
+                if y > 0:
+                    v |= out[y - 1]
+                if y < h - 1:
+                    v |= out[y + 1]
+                v |= (v << 1) | (v >> 1)
+                v &= free[y]
+                # spread along the row through free cells in one go
+                while True:
+                    n = (v | (v << 1) | (v >> 1)) & free[y]
+                    if n == v:
+                        break
+                    v = n
+                if v != out[y]:
+                    out[y] = v
+                    changed = True
+    return [full & ~o for o in out]
+
+
+class Footprint:
+    """The cells one copy covers (m) and the same widened by the gap (g), with column and row profiles."""
+
+    def __init__(self, tp, top, radius, res, pad, gap_cells, w_mm, h_mm):
+        self.res, self.pad = res, pad
+        self.w_mm, self.h_mm = w_mm, h_mm
+        width = int(math.ceil(w_mm / res)) + 2 * pad + 2
+        height = int(math.ceil(h_mm / res)) + 2 * pad + 2
+        rows = [0] * height
+        step = res / 2
+
+        def mark(px, py):
+            cx, cy = int(px / res) + pad, int(py / res) + pad
+            if 0 <= cy < height and 0 <= cx < width:
+                rows[cy] |= 1 << cx
+
+        x = y = z = None
+        for m in tp.moves:
+            if m.kind not in ("rapid", "feed", "arc"):
+                continue
+            nx = x if m.x is None else m.x
+            ny = y if m.y is None else m.y
+            nz = z if m.z is None else m.z
+            cutting = m.kind != "rapid" and None not in (x, y, nx, ny, nz) and min(z if z is not None else nz, nz) < top - 0.05
+            if cutting:
+                if m.kind == "arc":
+                    cx, cy = x + m.i, y + m.j
+                    r = math.hypot(m.i, m.j)
+                    a0 = math.atan2(y - cy, x - cx)
+                    a1 = math.atan2(ny - cy, nx - cx)
+                    sweep = (a0 - a1) if m.cw else (a1 - a0)
+                    sweep %= 2 * math.pi
+                    if sweep < 1e-9:
+                        sweep = 2 * math.pi
+                    n = max(2, int(r * sweep / step) + 1)
+                    for k in range(n + 1):
+                        a = a0 + (-sweep if m.cw else sweep) * k / n
+                        mark(cx + r * math.cos(a), cy + r * math.sin(a))
+                else:
+                    n = max(1, int(math.hypot(nx - x, ny - y) / step) + 1)
+                    for k in range(n + 1):
+                        mark(x + (nx - x) * k / n, y + (ny - y) * k / n)
+            x, y, z = nx, ny, nz
+        rows = _dilate(rows, int(math.ceil(radius / res)) + 1)
+        self.m = _filled(rows, width)
+        full = (1 << width) - 1
+        self.g = [r & full for r in _dilate(self.m, gap_cells)]
+        self.width, self.height = width, height
+        self.bot = self._cols(self.m, low=True)
+        self.top = self._cols(self.g, low=False)
+        self.left = [(r & -r).bit_length() - 1 if r else None for r in self.m]
+        self.right = [r.bit_length() - 1 if r else None for r in self.g]
+
+    def _cols(self, rows, low):
+        prof = [None] * self.width
+        order = range(len(rows)) if low else range(len(rows) - 1, -1, -1)
+        for y in order:
+            r = rows[y]
+            while r:
+                b = r & -r
+                c = b.bit_length() - 1
+                if prof[c] is None:
+                    prof[c] = y
+                r ^= b
+        return prof
+
+
+def _pitch(f):
+    """Smallest step along a row so neighbouring copies clear each other by the gap."""
+    a = 1
+    for lm, rg in zip(f.left, f.right):
+        if lm is not None and rg is not None:
+            a = max(a, rg - lm + 1)
+    return a
+
+
+def _need_table(lo, hi, span):
+    """need[dx + span] = how far up hi must sit, dx cells to the right of lo, to clear it (None: never meet)."""
+    out = []
+    for dx in range(-span, span + 1):
+        best = None
+        for c, t in enumerate(lo.top):
+            if t is None:
+                continue
+            j = c - dx
+            if 0 <= j < hi.width:
+                b = hi.bot[j]
+                if b is not None:
+                    v = t - b + 1
+                    if best is None or v > best:
+                        best = v
+        out.append(best)
+    return out
+
+
+def _rows(kinds, foot, need, span, a, avail_w, avail_h, res):
+    """Greedy rows: each row slides sideways to drop as low as it can. Returns [(kind, x_cells, y_cells)]."""
+    placed_rows = []   # (kind, s, y)
+    out = []
+    j = 0
+    step = max(1, a // CANDIDATES)
+    while True:
+        kind = kinds[j % len(kinds)]
+        f = foot[kind]
+        if j == 0:
+            best = (0, 0)
+        else:
+            best = None
+            for s in range(0, a, step):
+                y = 0
+                for (pk, ps, py) in placed_rows:
+                    tab = need[(pk, kind)]
+                    base = s - ps
+                    k0 = -((span + base) // a) - 1
+                    for k in range(k0, k0 + 2 * span // a + 4):
+                        dx = base + k * a
+                        if -span <= dx <= span:
+                            v = tab[dx + span]
+                            if v is not None and py + v > y:
+                                y = py + v
+                if best is None or y < best[1]:
+                    best = (s, y)
+        s, y = best
+        if y * res + f.h_mm > avail_h + 1e-6:
+            break
+        n = 0
+        k = 0
+        while (s + k * a) * res + f.w_mm <= avail_w + 1e-6:
+            out.append((kind, s + k * a, y))
+            k += 1
+            n += 1
+        if n == 0:
+            break
+        placed_rows.append((kind, s, y))
+        j += 1
+        if j > 2000:
+            break
+    return out
+
+
+def nest(sub, top, radius, gap, avail_w, avail_h, safe_z, box_fn, turn=False):
+    """Copies of sub packed into avail_w x avail_h from sub's own corner. Returns (toolpath, count, how)
+    or None if the part doesn't fit at all."""
+    variants = {}
+    base = absolute(sub)
+    b0 = box_fn(base, radius)
+    if not b0:
+        return None
+    for name, quarter in (("0", 0), ("180", 2), ("90", 1), ("270", 3))[:4 if turn else 2]:
+        t = turned(base, quarter)
+        b = box_fn(t, radius)
+        t = _moved(t, -b[0], -b[1])
+        variants[name] = (t, b[2] - b[0], b[3] - b[1])
+    longest = max(b0[2] - b0[0], b0[3] - b0[1])
+    res = max(0.25, longest / MAX_CELLS)
+    gap_cells = int(math.ceil(gap / res)) + 1
+    pad = int(math.ceil(radius / res)) + gap_cells + 3
+    foot = {k: Footprint(t, top, radius, res, pad, gap_cells, w, h) for k, (t, w, h) in variants.items()}
+    span = max(f.width for f in foot.values()) + pad
+    best = None
+    for kinds, label in ((("0",), "staggered rows"), (("0", "180"), "staggered rows, every other row turned 180°"),
+                         (("90",), "turned 90°, staggered rows"),
+                         (("90", "270"), "turned 90°, staggered rows, every other row turned 180°"))[:4 if turn else 2]:
+        need = {(p, q): _need_table(foot[p], foot[q], span) for p in set(kinds) for q in set(kinds)}
+        a = max(_pitch(foot[k]) for k in kinds)
+        spots = _rows(kinds, foot, need, span, a, avail_w, avail_h, res)
+        if spots and (best is None or len(spots) > len(best[0])):
+            best = (spots, label)
+    if not best:
+        return None
+    spots, label = best
+    # cut row by row, back and forth
+    rows = {}
+    for kind, xc, yc in spots:
+        rows.setdefault(yc, []).append((xc, kind))
+    out = Toolpath()
+    for n, yc in enumerate(sorted(rows)):
+        line = sorted(rows[yc], reverse=n % 2 == 1)
+        for xc, kind in line:
+            t = _moved(variants[kind][0], b0[0] + xc * res, b0[1] + yc * res)
+            if out.moves:
+                out.rapid(z=safe_z)
+            out.extend(t)
+    return out, len(spots), label
 </script>
 <script type="text/x-python" data-path="cheeseshop/core/paths.py">
 """Shared toolpath building blocks."""
@@ -1384,6 +2051,134 @@ def validate(schema: dict, raw: dict | None, units: str = "mm") -> dict:
         out[name] = _coerce(name, spec, v)
     return out
 </script>
+<script type="text/x-python" data-path="cheeseshop/core/stock.py">
+"""What the earlier steps of a job have already cut, for rest machining.
+
+The earlier moves are run over a grid with the bit each one was cut with (flat, ball nose or
+V-bit): a cell counts as cleared where some move took the wood down to the depth asked for. The
+cleared cells come back as rectangles (runs along a row, merged with the same run in the rows
+above), which the pocket engine unions and takes away from what it has to clear.
+
+Rows are Python ints (bit c = column c), so a bit's footprint is stamped a row at a time.
+"""
+from __future__ import annotations
+import math
+from .engage import _samples
+
+MAX_CELLS = 3_000_000
+
+
+def _reach(kind, radius, angle, depth_below):
+    """Radius at which a bit with its tip depth_below under the target still cuts to the target."""
+    if depth_below < 0:
+        return -1.0
+    if kind == "ball":
+        if depth_below >= radius:
+            return radius
+        return math.sqrt(max(0.0, radius * radius - (radius - depth_below) ** 2))
+    if kind == "vbit":
+        half = math.radians((angle or 90) / 2)
+        return min(radius, depth_below * math.tan(half))
+    return radius
+
+
+def cleared(moves, tools, top, z_target, tol, cell):
+    """Rectangles (x0, y0, x1, y1) of the cells the moves took down to z_target (+ tol).
+
+    moves: the job's toolpath so far (tool changes say which bit cuts what); tools: {number: Tool}.
+    Returns ([], cell) when nothing reaches that deep."""
+    lim = z_target + tol
+    hits = []   # (x, y, reach)
+    tool = None
+    x = y = z = None
+    for m in moves:
+        k = m.kind
+        if k == "tool":
+            tool = tools.get(m.number)
+            continue
+        if k not in ("rapid", "feed", "arc"):
+            continue
+        if k != "rapid" and tool is not None and None not in (x, y, z):
+            nz = z if m.z is None else m.z
+            if min(z, nz) <= lim:
+                for px, py, pz in _samples(x, y, z, m, cell):
+                    r = _reach(tool.kind, tool.radius, tool.angle, lim - pz)
+                    if r > 0:
+                        hits.append((px, py, r))
+                r0 = _reach(tool.kind, tool.radius, tool.angle, lim - z)
+                if r0 > 0:
+                    hits.append((x, y, r0))
+        if k == "arc":
+            x, y = m.x, m.y
+            z = z if m.z is None else m.z
+        else:
+            x = x if m.x is None else m.x
+            y = y if m.y is None else m.y
+            z = z if m.z is None else m.z
+    if not hits:
+        return [], cell
+    rmax = max(h[2] for h in hits)
+    x0 = min(h[0] for h in hits) - rmax - cell
+    y0 = min(h[1] for h in hits) - rmax - cell
+    x1 = max(h[0] for h in hits) + rmax + cell
+    y1 = max(h[1] for h in hits) + rmax + cell
+    while ((x1 - x0) / cell + 1) * ((y1 - y0) / cell + 1) > MAX_CELLS:
+        cell *= 1.5
+    nx = int((x1 - x0) / cell) + 2
+    ny = int((y1 - y0) / cell) + 2
+    rows = [0] * ny
+    disks = {}
+    for px, py, r in hits:
+        rc = r / cell
+        key = round(rc * 4)
+        d = disks.get(key)
+        if d is None:
+            q = key / 4
+            # only cells wholly inside the bit's reach count (centre within reach - half a cell)
+            qi = max(0.0, q - 0.71)
+            n = int(qi) + 1
+            d = disks[key] = [(dy, int(math.floor(math.sqrt(max(0.0, qi * qi - dy * dy)))))
+                              for dy in range(-n, n + 1) if abs(dy) <= qi]
+        ci = int((py - y0) / cell + 0.5)
+        cj = int((px - x0) / cell + 0.5)
+        for dy, w in d:
+            yy = ci + dy
+            if 0 <= yy < ny:
+                lo = cj - w
+                if lo < 0:
+                    rows[yy] |= ((1 << (2 * w + 1)) - 1) >> (-lo)
+                else:
+                    rows[yy] |= ((1 << (2 * w + 1)) - 1) << lo
+    # runs along each row, merged upwards while the same run carries on
+    rects, open_runs = [], {}
+    for j in range(ny + 1):
+        runs = set()
+        r = rows[j] if j < ny else 0
+        c = 0
+        while r:
+            if r & 1:
+                s = c
+                while r & 1:
+                    r >>= 1
+                    c += 1
+                runs.add((s, c))
+            else:
+                t = (r & -r).bit_length() - 1
+                r >>= t
+                c += t
+        still = {}
+        for run, start in open_runs.items():
+            if run in runs:
+                still[run] = start
+            else:
+                rects.append((x0 + (run[0] - 0.5) * cell, y0 + (start - 0.5) * cell,
+                              x0 + (run[1] - 0.5) * cell, y0 + (j - 0.5) * cell))
+        for run in runs:
+            if run not in still:
+                still[run] = j
+        open_runs = still
+    return rects, cell
+</script>
 <script type="text/x-python" data-path="cheeseshop/ops/__init__.py">
 """Operation registry. Any module in this package with META/PARAMS/generate is an op."""
 import importlib
@@ -1421,6 +2216,10 @@ COPIES = {
                  "help": "between the cuts of neighbouring copies (bit width included)"},
     "fill": {"type": "bool", "label": "Fill the stock", "default": False,
              "help": "as many copies as fit on the stock (Stock step) from where this one is; put it in a corner with Origin"},
+    "fill_mode": {"type": "choice", "label": "Fill with", "default": "boxes", "when": {"fill": [True]},
+                  "options": ["boxes", "tight", "tight, may turn 90°"],
+                  "help": "boxes: a plain grid. tight: rows slide into each other's gaps, every other row may turn 180° "
+                          "(the grain keeps its way). may turn 90°: also tries the parts turned across the grain"},
 }
 PLACE_KEYS = set(PLACE) | set(COPIES)
 
@@ -3596,7 +4395,10 @@ DOGBONE = {"dogbone": {"type": "choice", "label": "Corners", "default": "round",
                        "help": "round = the bit's radius stays in inside corners; dogbone / T-bone = the bit runs into "
                                "each corner so a square part fits (T-bone: along the longer side, less visible)"}}
 REST = {"rest": {"type": "length", "label": "Rest: bigger bit Ø", "default": 0, "min": 0,
-                 "help": "0 = clear it all; else only what a bit this size (an earlier step) couldn't reach"}}
+                 "help": "0 = clear it all; else only what a bit this size (an earlier step) couldn't reach"},
+        "rest_prev": {"type": "bool", "label": "Rest: only what earlier steps left", "default": False,
+                      "help": "follows the earlier steps' real cuts (any bit, any shape) and clears only the wood "
+                              "they left above this depth: corners, slots, the ridges a ball nose leaves"}}
 
 
 def call(q, ctx, p, finish=0.0, dogbone="round", rest=0.0, adaptive=False, dogbone_in=None, trochoid=False):
@@ -3646,6 +4448,8 @@ def _lap(tp, loop, s0, s1, f, z=None, z0=None):
     done = 0.0
     while done < span - 1e-9:
         a = (s0 + done) % loop.L
+        if loop.L - a < 1e-9:   # at the end of the loop (rounding): round to its start
+            a = 0.0
         b = min(loop.L, a + (span - done))
         for v, (x, y) in loop.walk(a, b):
             if z0 is None:
@@ -3671,7 +4475,8 @@ def ring(tp, ctx, pts, z_from, z, feed, plunge, ramp):
         _lap(tp, loop, 0, need, feed, z=z, z0=z_from)
         _lap(tp, loop, need, loop.L + need, feed)
     else:   # a small ring: down over more than one lap (a helix), then a flat one
-        laps = math.ceil(need / loop.L - 1e-9)
+        # (at most 50 laps: on a ring that small - the middle of a deep, narrow hole - that is all but a plunge anyway)
+        laps = min(50, math.ceil(need / loop.L - 1e-9))
         _lap(tp, loop, 0, laps * loop.L, feed, z=z, z0=z_from)
         _lap(tp, loop, 0, loop.L, feed)
 
@@ -3827,6 +4632,13 @@ def run(tp, ctx, q, p, depth, *, finish=0.0, dogbone="round", rest=0.0, dogbone_
     if rest and rest <= ctx.tool.diameter + 1e-9:
         raise ParamError(f"the rest bit must be bigger than this {ctx.tool.diameter:g} bit (0 = clear it all)",
                          fix={"set": {"rest": 0}})
+    if p.get("rest_prev") and ctx.earlier is not None:
+        cell = max(0.05, min(0.5, ctx.tool.radius / 4))
+        rects, cell = ctx.earlier(ctx.top - depth, 0.02, cell)
+        if rects:
+            q = dict(q, cleared=[list(r) for r in rects], clearedCell=cell)
+        else:
+            ctx.warn("no earlier step reaches this depth here: the whole pocket is cleared")
     data = call(q, ctx, p, finish, dogbone, rest, adaptive, dogbone_in, trochoid)
     if not data["comps"]:
         raise ParamError("nothing to pocket")
@@ -4013,6 +4825,228 @@ def generate(p, ctx):
     tp = Toolpath()
     engrave_segments(tp, ctx, segments(p), p["depth"], p["stepdown"], p["feed"], p["plunge"])
     return tp
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/board.py">
+"""Cutting / cheese board: a board of a set size and shape (rounded rectangle, oval, or a paddle
+with a handle), a juice groove round the inside, handle slots at the ends, a hanging hole, then
+the outline cut out with holding tabs. One step, in that order."""
+import math
+from ..core.ir import Toolpath
+from ..core.paths import z_levels
+from ..core.schema import ParamError, validate
+from . import _common as c
+from . import _contour as CT
+from . import _pocket as PK
+from . import _shapes as SH
+from . import profile_cut as PC
+from . import profile_shape as PS
+
+META = {"id": "project.board", "name": "Cutting / cheese board", "category": "Projects",
+        "blurb": "Board with a juice groove, handle slots and hang hole, cut out",
+        "description": "A cutting, cheese or serving board in one step: a rounded rectangle, an oval, or a paddle with a "
+                       "handle; a juice groove round the inside (a ball nose bit gives the classic rounded groove); "
+                       "handle slots through one or both ends; a hanging hole; then the outline cut out with tabs. "
+                       "Round the edges over afterwards with Edge: chamfer / round-over."}
+
+THICKNESS = "thickness"
+NOT_OVAL = {"shape": ["rounded rectangle", "paddle (handle)"]}
+GROOVE = {"groove": [True]}
+PARAMS = {
+    "shape": {"type": "choice", "label": "Shape", "default": "rounded rectangle",
+              "options": ["rounded rectangle", "oval", "paddle (handle)"]},
+    "cx": {"type": "length", "label": "Centre X", "default": 200, "help": "the middle of the board (not the handle)"},
+    "cy": {"type": "length", "label": "Centre Y", "default": 130},
+    "width": {"type": "length", "label": "Width (X)", "default": 380, "min": 40},
+    "height": {"type": "length", "label": "Depth (Y)", "default": 250, "min": 40},
+    "corner_r": {"type": "length", "label": "Corner radius", "default": 30, "min": 0, "when": NOT_OVAL},
+    "handle_len": {"type": "length", "label": "Handle length", "default": 120, "min": 20,
+                   "when": {"shape": ["paddle (handle)"]}, "help": "how far the handle sticks out on the right"},
+    "handle_w": {"type": "length", "label": "Handle width", "default": 50, "min": 15, "when": {"shape": ["paddle (handle)"]}},
+    "thickness": {"type": "length", "label": "Board thickness", "default": 19, "min": 3,
+                  "help": "the stock thickness (Stock step) when it is set"},
+    "groove": {"type": "bool", "label": "Juice groove", "default": True},
+    "groove_in": {"type": "length", "label": "Groove in from the edge", "default": 20, "min": 3, "when": GROOVE,
+                  "help": "edge of the board to the middle of the groove"},
+    "groove_w": {"type": "length", "label": "Groove width", "default": 10, "min": 0.5, "when": GROOVE,
+                 "help": "wider than the bit: passes side by side"},
+    "groove_d": {"type": "length", "label": "Groove depth", "default": 5, "min": 0.2, "when": GROOVE},
+    "groove_r": {"type": "length", "label": "Groove corner radius", "default": 25, "min": 0, "when": GROOVE,
+                 "help": "round the groove's corners (its middle line)"},
+    "handles": {"type": "choice", "label": "Handle slots", "default": "none", "options": ["none", "one end", "both ends"],
+                "help": "finger slots through the board near the ends (left end first)"},
+    "slot_len": {"type": "length", "label": "Slot length", "default": 90, "min": 20, "when": {"handles": ["one end", "both ends"]}},
+    "slot_w": {"type": "length", "label": "Slot width", "default": 28, "min": 8, "when": {"handles": ["one end", "both ends"]}},
+    "slot_in": {"type": "length", "label": "Slot in from the end", "default": 18, "min": 3, "when": {"handles": ["one end", "both ends"]}},
+    "hang_hole": {"type": "length", "label": "Hanging hole Ø", "default": 0, "min": 0,
+                  "help": "0 = none; at the right end (the handle's tip on a paddle)"},
+    "cut_out": {"type": "bool", "label": "Cut it out", "default": True},
+    "tabs": {"type": "int", "label": "Tabs", "default": 6, "min": 0, "max": 20, "when": {"cut_out": [True]}},
+    "breakthrough": {"type": "length", "label": "Breakthrough", "default": 0.5, "min": 0},
+    "stepdown": {"type": "length", "label": "Max stepdown", "default": 4, "min": 0.01},
+    **PK.PATTERN,
+    **c.stepover(45, 90),
+    **c.feeds(1000, 300),
+    **c.DIRECTION,
+    **c.RAMP,
+}
+
+
+def _arc(cx, cy, r, a0, a1, out):
+    n = max(2, math.ceil(abs(a1 - a0) * r / CT.SEG))
+    for k in range(n + 1):
+        a = a0 + (a1 - a0) * k / n
+        out.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+
+
+def rrect(cx, cy, w, h, rc):
+    """Rounded rectangle centred on (cx, cy), anticlockwise."""
+    rc = max(0.0, min(rc, w / 2, h / 2))
+    pts = PC.outline({"shape": "rounded rectangle" if rc > 1e-9 else "rectangle", "size_x": w, "size_y": h, "corner_r": rc})
+    return [(cx + x, cy + y) for x, y in pts]
+
+
+def paddle(cx, cy, w, h, rc, hl, hw):
+    """A rounded-rectangle board with a round-ended handle on its right side, anticlockwise."""
+    x0, y0, x1, y1 = cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2
+    rc = max(0.0, min(rc, w / 2, (h - hw) / 2))
+    out = []
+    _arc(x1 + hl - hw / 2, cy, hw / 2, -math.pi / 2, math.pi / 2, out)       # the handle's round end
+    out = [(x1, cy - hw / 2)] + out + [(x1, cy + hw / 2)]
+    if rc > 1e-9:
+        _arc(x1 - rc, y1 - rc, rc, 0, math.pi / 2, out)
+        _arc(x0 + rc, y1 - rc, rc, math.pi / 2, math.pi, out)
+        _arc(x0 + rc, y0 + rc, rc, math.pi, 1.5 * math.pi, out)
+        _arc(x1 - rc, y0 + rc, rc, 1.5 * math.pi, 2 * math.pi, out)
+    else:
+        out += [(x1, y1), (x0, y1), (x0, y0), (x1, y0)]
+    clean = [out[0]]
+    for q in out[1:]:
+        if math.dist(q, clean[-1]) > 1e-9:
+            clean.append(q)
+    return clean
+
+
+def _groove(tp, ctx, p, loops):
+    """The groove: each loop (inside out) ramped down along itself, level by level."""
+    levels = z_levels(ctx.top, p["groove_d"], p["stepdown"])
+    climb = c.climb(p, ctx)
+    z_prev = ctx.top
+    for z in levels:
+        for pts in loops:
+            pts = pts if climb else pts[::-1]
+            if tp.x is not None:
+                pts = PK._nearest(pts, tp.x, tp.y)
+            PK._over(tp, ctx, pts[0][0], pts[0][1], z_prev, p["plunge"])
+            PK.ring(tp, ctx, pts, z_prev, z, p["feed"], p["plunge"], p.get("ramp_angle", 3))
+        z_prev = z
+    tp.rapid(z=ctx.safe_z)
+
+
+def generate(p, ctx):
+    W, H, T = p["width"], p["height"], p["thickness"]
+    r = ctx.tool.radius
+    cx, cy, shape = p["cx"], p["cy"], p["shape"]
+    rc = p["corner_r"] if shape != "oval" else 0
+    if shape == "paddle (handle)" and p["handle_w"] > H - 2 * min(rc, W / 2) + 1e-9:
+        raise ParamError(f"the {p['handle_w']:g} handle is wider than the board's straight side",
+                         fix={"set": {"handle_w": round(max(15, (H - 2 * rc) * 0.8), 1)}})
+    deep = T + p["breakthrough"]
+    tp = Toolpath()
+    notes = [f"{shape} board {W:g} x {H:g} x {T:g}"]
+
+    # the handle slots: where they are decides how far in the groove runs at the ends
+    slots = []
+    if p["handles"] != "none":
+        if shape == "paddle (handle)":
+            ctx.warn("a paddle has its handle: the handle slots are left out")
+        else:
+            sl, sw, si = p["slot_len"], p["slot_w"], p["slot_in"]
+            if sl > H - 2 * si:
+                raise ParamError(f"the {sl:g} slots don't fit across the {H:g} board", fix={"set": {"slot_len": round(H * 0.4, 1)}})
+            if sw <= 2 * r:
+                raise ParamError(f"the {sw:g} slots are narrower than the {2 * r:g} bit", fix={"set": {"slot_w": round(2 * r + 4, 1)}})
+            ends = [-1] if p["handles"] == "one end" else [-1, 1]
+            for e in ends:
+                sx = cx + e * (W / 2 - si - sw / 2)
+                if shape == "oval":   # in from the curved end: the slot's outer corners stay inside
+                    a, b = W / 2, H / 2
+                    xin = a * math.sqrt(max(0.0, 1 - (sl / 2 / b) ** 2)) - si - sw / 2
+                    sx = cx + e * xin
+                pts = PC.outline({"shape": "slot", "size_x": sw, "size_y": sl})
+                slots.append([(sx + x, cy + y) for x, y in pts])
+            notes.append(f"{len(slots)} handle slot{'s' if len(slots) > 1 else ''} {sw:g} x {sl:g}")
+
+    # the juice groove: concentric loops round its middle line
+    if p["groove"]:
+        gi, gw, gr = p["groove_in"], p["groove_w"], p["groove_r"]
+        if p["groove_d"] >= T:
+            raise ParamError(f"the groove ({p['groove_d']:g}) must be shallower than the {T:g} board",
+                             fix={"set": {"groove_d": round(T / 3, 1)}})
+        half = max(0.0, (gw - 2 * r) / 2)   # how far the outer passes are off the middle line
+        offs = [0.0]
+        if half > 1e-9:   # side by side passes, no more than 80% of the bit apart
+            m = math.ceil(2 * half / (1.6 * r))
+            offs = [-half + 2 * half * k / m for k in range(m + 1)]
+        gx = gi
+        if slots:   # stop the groove short of the slots: its outer edge 8 inside their inner edges
+            inner = min(cx - max(q[0] for q in sl) if max(q[0] for q in sl) < cx else min(q[0] for q in sl) - cx for sl in slots)
+            gx = max(gi, W / 2 - inner + 8 + gw / 2)
+        loops = []
+        for d in offs:   # d > 0 = towards the middle
+            ix, iy = gx + d, gi + d
+            if shape == "oval":
+                a, b = W / 2 - ix, H / 2 - iy
+                if min(a, b) <= 1:
+                    raise ParamError("the groove leaves no room inside: bring it nearer the edge", fix={"set": {"groove_in": 10}})
+                loops.append(CT.ellipse(cx, cy, a, b))
+            else:
+                w2, h2 = W - 2 * ix, H - 2 * iy
+                if min(w2, h2) <= 2:
+                    raise ParamError("the groove leaves no room inside: bring it nearer the edge", fix={"set": {"groove_in": 10}})
+                loops.append(rrect(cx, cy, w2, h2, max(0.0, gr - d) if gr > 0 else 0.0))
+        loops.sort(key=lambda q: abs(_area(q)))
+        _groove(tp, ctx, p, loops)
+        notes.append(f"juice groove {gw:g} wide, {p['groove_d']:g} deep, {gi:g} in" + (f" ({len(loops)} passes)" if len(loops) > 1 else ""))
+
+    q_pocket = dict(p, pattern=p.get("pattern", "offset"))
+    for s in slots:
+        PK.run(tp, ctx, SH.paths_query([s], "the handle slot"), q_pocket, deep)
+
+    if p["hang_hole"] > 0:
+        d = p["hang_hole"]
+        if d <= 2 * r:
+            raise ParamError(f"the {d:g} hanging hole is no bigger than the {2 * r:g} bit", fix={"set": {"hang_hole": round(2 * r + 4, 1)}})
+        if shape == "paddle (handle)":
+            hx = cx + W / 2 + p["handle_len"] - p["handle_w"] / 2
+            if d > p["handle_w"] - 10:
+                raise ParamError(f"the {d:g} hole doesn't fit the {p['handle_w']:g} handle", fix={"set": {"hang_hole": round(p['handle_w'] / 3, 1)}})
+        else:
+            hx = cx + W / 2 - max(12, d)
+            if any(min(q[0] for q in s) - d / 2 - 5 < hx < max(q[0] for q in s) + d / 2 + 5 for s in slots):
+                hx = cx + W / 2 - p["slot_in"] / 2
+                if p["slot_in"] < d + 6:
+                    raise ParamError("the hanging hole has no room beside the right slot: make Slot in from the end bigger",
+                                     fix={"set": {"slot_in": round(d + 10, 1)}})
+        PK.run(tp, ctx, SH.paths_query([CT.circle(hx, cy, d / 2)], "the hanging hole"), q_pocket, deep)
+        notes.append(f"hanging hole Ø{d:g}")
+
+    if p["cut_out"]:
+        if shape == "oval":
+            outline = CT.ellipse(cx, cy, W / 2, H / 2)
+        elif shape == "paddle (handle)":
+            outline = paddle(cx, cy, W, H, rc, p["handle_len"], p["handle_w"])
+        else:
+            outline = rrect(cx, cy, W, H, rc)
+        q = validate(PS.PARAMS, {}, ctx.units)
+        q.update(SH.paths_query([outline], "the board"), side="outside", depth=deep, stepdown=p["stepdown"],
+                 feed=p["feed"], plunge=p["plunge"], direction=p["direction"], tabs=p["tabs"])
+        tp.extend(PS.generate(q, ctx))
+    ctx.note("; ".join(notes) + ". Round the edges over with Edge: chamfer / round-over")
+    return tp
+
+
+def _area(pts):
+    return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pts, pts[1:] + pts[:1])) / 2
 </script>
 <script type="text/x-python" data-path="cheeseshop/ops/bolt_circle.py">
 import math
@@ -4202,6 +5236,133 @@ def generate(p, ctx):
         ctx.warn(f"the mitres are 45°: they need a 90° V-bit, T{ctx.tool.number} is {ctx.tool.angle:g}°")
     r = E.call("vbox", q)
     return E.finish(r, ctx, E.pick(r), p["x"], p["y"], safe_above=SAFE)
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/cabinet.py">
+"""Cabinet hardware: 35 mm cup-hinge bores in a door (with the screw marks of the 45 / 9.5 plate
+pattern), or 32 mm system shelf-pin rows in a cabinet side.
+
+Holes the bit's size are drilled (pecked); bigger ones are bored with a helix, and the hinge cups
+cleared as a pocket. Positions are measured the way cabinet makers do: from the door's hinge edge
+and its ends, and from the side panel's front and back edges."""
+import math
+from ..core.ir import Toolpath
+from ..core.paths import helix_down
+from ..core.schema import ParamError
+from . import _contour as CT
+from . import _pocket as PK
+from . import _shapes as SH
+from . import drill as DR
+
+META = {"id": "drill.cabinet", "name": "Hinge cups / shelf pins", "category": "Holes",
+        "blurb": "35 mm hinge cup bores, or 32 mm system shelf-pin rows",
+        "description": "Hinge cups: 35 mm cup bores along a door's hinge edge (a set distance in, a set distance from each "
+                       "end, more hinges spread between), with the two screw marks of the usual 45 / 9.5 plate pattern. "
+                       "Shelf pins: rows of 5 mm holes 32 mm apart, a set distance from the front and back edges of a "
+                       "cabinet side. The door or side lies with its bottom-left corner at X0 Y0 (or set the corner)."}
+
+HINGE = {"make": ["hinge cups"]}
+PINS = {"make": ["shelf pins"]}
+PARAMS = {
+    "make": {"type": "choice", "label": "Make", "default": "hinge cups", "options": ["hinge cups", "shelf pins"]},
+    "x0": {"type": "length", "label": "Panel corner X", "default": 0, "help": "the panel's bottom-left corner"},
+    "y0": {"type": "length", "label": "Panel corner Y", "default": 0},
+    "panel_len": {"type": "length", "label": "Panel length (Y)", "default": 700, "min": 50,
+                  "help": "the door's height or the side's height, along Y"},
+    "panel_w": {"type": "length", "label": "Panel width (X)", "default": 400, "min": 30, "when": PINS},
+    "hinge_side": {"type": "choice", "label": "Hinge edge", "default": "left", "options": ["left", "right"], "when": HINGE},
+    "hinges": {"type": "int", "label": "Hinges", "default": 2, "min": 1, "max": 8, "when": HINGE},
+    "cup_d": {"type": "length", "label": "Cup Ø", "default": 35, "min": 5, "when": HINGE},
+    "cup_depth": {"type": "length", "label": "Cup depth", "default": 13, "min": 0.5, "when": HINGE},
+    "cup_edge": {"type": "length", "label": "Cup edge from door edge", "default": 4, "min": 0, "when": HINGE,
+                 "help": "the boring distance (3 to 6 on most hinges)"},
+    "from_end": {"type": "length", "label": "Hinge from the ends", "default": 100, "min": 20, "when": HINGE,
+                 "help": "door end to the cup's centre; more hinges are spread evenly between"},
+    "screws": {"type": "choice", "label": "Screw marks", "default": "45 / 9.5", "options": ["45 / 9.5", "48 / 6", "none"],
+               "when": HINGE, "help": "the plate screws: apart along the edge / further in than the cup's centre"},
+    "mark_depth": {"type": "length", "label": "Mark depth", "default": 2, "min": 0.1, "when": HINGE,
+                   "help": "a short spot for each screw (or bored to the hole Ø below if the bit is smaller)"},
+    "screw_d": {"type": "length", "label": "Screw hole Ø", "default": 0, "min": 0, "when": HINGE,
+                "help": "0 = a spot the bit's size"},
+    "pin_d": {"type": "length", "label": "Pin hole Ø", "default": 5, "min": 1, "when": PINS},
+    "pin_depth": {"type": "length", "label": "Pin hole depth", "default": 10, "min": 0.5, "when": PINS},
+    "setback": {"type": "length", "label": "Rows in from front / back", "default": 37, "min": 5, "when": PINS,
+                "help": "the 32 mm system's 37 mm"},
+    "pitch": {"type": "length", "label": "Hole spacing", "default": 32, "min": 5, "when": PINS},
+    "first": {"type": "length", "label": "First hole from the bottom", "default": 96, "min": 5, "when": PINS},
+    "last": {"type": "length", "label": "Last hole from the top", "default": 96, "min": 5, "when": PINS},
+    "peck": {"type": "length", "label": "Peck depth", "default": 4, "min": 0, "help": "for drilled holes; 0 = straight in"},
+    "stepdown": {"type": "length", "label": "Max stepdown", "default": 3, "min": 0.01},
+    "stepover": {"type": "percent", "label": "Stepover", "default": 45, "min": 5, "max": 90, "help": "% of the bit, in the cups"},
+    "feed": {"type": "feed", "label": "Feed", "default": 1000, "min": 1},
+    "plunge": {"type": "feed", "label": "Plunge feed", "default": 300, "min": 1},
+    "ramp_angle": {"type": "angle", "label": "Ramp angle", "default": 3, "min": 0, "max": 30},
+}
+
+
+def holes(tp, ctx, p, pts, d, depth):
+    """Holes of Ø d: drilled when the bit is that size, bored with a helix when it is smaller."""
+    D = 2 * ctx.tool.radius
+    if d < D - 0.05:
+        raise ParamError(f"the {d:g} holes are smaller than the {D:g} bit: use a {d:g} bit or smaller")
+    pts = DR.shortest(pts)
+    if d <= D + 0.05:
+        q = {"depth": depth, "peck": p["peck"], "retract": 2, "dwell": 0, "feed": p["plunge"], "travel": "safe Z"}
+        tp.extend(DR.drill_at(q, ctx, pts))
+        return "drilled"
+    rh = (d - D) / 2
+    for x, y in pts:
+        tp.rapid(z=ctx.safe_z)
+        tp.rapid(x + rh, y)
+        tp.rapid(z=ctx.top + ctx.clearance)
+        tp.feed(z=ctx.top, f=p["plunge"])
+        helix_down(tp, x, y, rh, ctx.top, ctx.top - depth, p["ramp_angle"], False, p["feed"])
+        tp.feed(x, y, f=p["feed"])   # off the wall before lifting
+        tp.rapid(z=ctx.safe_z)
+    return "bored"
+
+
+def generate(p, ctx):
+    tp = Toolpath()
+    tp.rapid(z=ctx.safe_z)
+    x0, y0, L = p["x0"], p["y0"], p["panel_len"]
+    if p["make"] == "hinge cups":
+        n, fe, cd = p["hinges"], p["from_end"], p["cup_d"]
+        if n > 1 and 2 * fe >= L:
+            raise ParamError(f"hinges {fe:g} from each end don't fit a {L:g} door", fix={"set": {"from_end": round(L / 5)}})
+        ys = [y0 + L / 2] if n == 1 else [y0 + fe + (L - 2 * fe) * k / (n - 1) for k in range(n)]
+        inward = 1 if p["hinge_side"] == "left" else -1
+        edge = x0   # the hinge edge's X (on the right: the corner X is that edge)
+        if p["hinge_side"] == "right":
+            ctx.note("hinge edge on the right: Panel corner X is that edge")
+        cx = edge + inward * (p["cup_edge"] + cd / 2)
+        q = {"stepover": p["stepover"], "stepdown": p["stepdown"], "feed": p["feed"], "plunge": p["plunge"],
+             "ramp_angle": p["ramp_angle"], "pattern": "offset", "direction": "auto"}
+        for y in ys:
+            PK.run(tp, ctx, SH.paths_query([CT.circle(cx, y, cd / 2)], f"the {cd:g} cup"), q, p["cup_depth"])
+        msg = f"{n} hinge cup{'s' if n > 1 else ''} Ø{cd:g} x {p['cup_depth']:g} deep, centres {abs(cx - edge):g} in, at Y " + \
+              ", ".join(f"{y:g}" for y in ys)
+        if p["screws"] != "none":
+            apart, inset = (45, 9.5) if p["screws"].startswith("45") else (48, 6)
+            sx = cx + inward * inset
+            pts = [(sx, y + s * apart / 2) for y in ys for s in (-1, 1)]
+            sd = p["screw_d"] or 2 * ctx.tool.radius
+            how = holes(tp, ctx, p, pts, sd, p["mark_depth"])
+            msg += f"; screw marks {p['screws']} ({how})"
+        ctx.note(msg)
+    else:
+        W, sb, pitch = p["panel_w"], p["setback"], p["pitch"]
+        if 2 * sb >= W:
+            raise ParamError(f"rows {sb:g} in from each edge don't fit a {W:g} side", fix={"set": {"setback": round(W / 4)}})
+        span = L - p["first"] - p["last"]
+        if span < 0:
+            raise ParamError("the first and last holes overlap: less from the bottom / top", fix={"set": {"first": round(L / 3), "last": round(L / 3)}})
+        k = int(span / pitch + 1e-9) + 1
+        ys = [y0 + p["first"] + pitch * i for i in range(k)]
+        pts = [(x, y) for x in (x0 + sb, x0 + W - sb) for y in ys]
+        how = holes(tp, ctx, p, pts, p["pin_d"], p["pin_depth"])
+        ctx.note(f"2 rows of {k} shelf-pin holes Ø{p['pin_d']:g} x {p['pin_depth']:g}, {pitch:g} apart, {sb:g} in ({how})")
+    tp.rapid(z=ctx.safe_z)
+    return tp
 </script>
 <script type="text/x-python" data-path="cheeseshop/ops/counterbore.py">
 from dataclasses import replace
@@ -4713,6 +5874,161 @@ def generate(p, ctx):
                     tp.feed(y=y, f=p["feed"])
                 tp.feed(x=x_to if left else x_from, f=p["feed"])
                 left = not left
+    return tp
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/flutes.py">
+"""Flutes and reeds: decorative parallel grooves (flutes) or rounded beads (reeds) across a panel,
+a door, a box side or a table leg's face.
+
+Flutes: one groove per flute, the width of the bit or wider (side-by-side passes); the ends
+stopped square to the bit, tapered (the bit rises out over a length: with a ball nose that is the
+classic teardrop end), or run out past the panel's ends. Reeds: half-round beads side by side,
+each cut by passes along it whose depth follows the bead's curve (for a ball nose: the curve
+offset by the ball, so the bead comes out true). Passes run back and forth to save moves."""
+import math
+from ..core.ir import Toolpath
+from ..core.paths import z_levels
+from ..core.schema import ParamError
+from . import _common as c
+
+META = {"id": "surface.flutes", "name": "Flutes / reeds", "category": "Surfacing",
+        "blurb": "Parallel decorative grooves or rounded beads across a panel",
+        "description": "Fluting: parallel grooves with a ball nose or V-bit, ends stopped, tapered (teardrop) or run out. "
+                       "Reeding: rounded beads side by side, cut with a ball nose in passes that follow the bead's curve. "
+                       "Set the area, the direction and how many."}
+
+FLUTES = {"style": ["flutes"]}
+REEDS = {"style": ["reeds"]}
+PARAMS = {
+    "style": {"type": "choice", "label": "Make", "default": "flutes", "options": ["flutes", "reeds"]},
+    "direction": {"type": "choice", "label": "Running", "default": "along Y", "options": ["along Y", "along X"],
+                  "help": "the way the grooves or beads run"},
+    "cx": {"type": "length", "label": "Centre X", "default": 100},
+    "cy": {"type": "length", "label": "Centre Y", "default": 100},
+    "length": {"type": "length", "label": "Length", "default": 150, "min": 1, "help": "along the grooves"},
+    "across": {"type": "length", "label": "Across", "default": 120, "min": 1, "help": "the width they fill, edge to edge"},
+    "count": {"type": "int", "label": "How many", "default": 7, "min": 1, "max": 400},
+    "width": {"type": "length", "label": "Flute width", "default": 0, "min": 0, "when": FLUTES,
+              "help": "0 = the bit's width; wider = side by side passes"},
+    "depth": {"type": "length", "label": "Depth", "default": 3, "min": 0.05,
+              "help": "flutes: their depth; reeds: from the top of a bead down to where two meet"},
+    "ends": {"type": "choice", "label": "Ends", "default": "tapered", "options": ["tapered", "stopped", "run out"],
+             "when": FLUTES, "help": "tapered = the bit rises out (a teardrop end with a ball nose); "
+                                     "stopped = square to the bit; run out = past the ends of the length"},
+    "taper": {"type": "length", "label": "Taper length", "default": 20, "min": 0.5, "when": {"style": ["flutes"], "ends": ["tapered"]}},
+    "stepover": {"type": "percent", "label": "Stepover", "default": 10, "min": 2, "max": 90, "when": REEDS,
+                 "help": "% of the bit's diameter between passes across a bead: smaller = smoother"},
+    "stepdown": {"type": "length", "label": "Max stepdown", "default": 3, "min": 0.01},
+    **c.feeds(1500, 300),
+}
+
+
+def _frame(p):
+    """(along, across) -> (x, y)."""
+    if p["direction"] == "along Y":
+        return lambda a, b: (p["cx"] + b, p["cy"] + a)
+    return lambda a, b: (p["cx"] + a, p["cy"] + b)
+
+
+def _profile_z(z_top, depth, ramp, a, a0, a1):
+    """Depth at `a` along a flute from a0 to a1 with tapered ends of length `ramp`."""
+    t = min(a - a0, a1 - a, ramp)
+    return z_top - depth * max(0.0, min(1.0, t / ramp)) if ramp > 0 else z_top - depth
+
+
+def _flutes(tp, ctx, p):
+    r = ctx.tool.radius
+    L, A, n = p["length"], p["across"], p["count"]
+    pitch = A / n
+    w = p["width"] or 2 * r
+    if w < 2 * r - 1e-9:
+        raise ParamError(f"a {w:g} flute is narrower than the {2 * r:g} bit: 0 = the bit's width",
+                         fix={"set": {"width": 0}})
+    if w > pitch + 1e-9:
+        raise ParamError(f"{n} flutes {w:g} wide don't fit in {A:g}: at most {int(A // w)}",
+                         fix={"set": {"count": max(1, int(A // w))}})
+    if p["ends"] == "tapered" and 2 * p["taper"] > L:
+        raise ParamError(f"two {p['taper']:g} tapers are longer than the {L:g} flute", fix={"set": {"taper": round(L / 3, 1)}})
+    to = _frame(p)
+    half = max(0.0, (w - 2 * r) / 2)
+    offs = [0.0] if half < 1e-9 else [-half + 2 * half * k / math.ceil(2 * half / (1.6 * r)) for k in range(math.ceil(2 * half / (1.6 * r)) + 1)]
+    # ends: the bit's centre stops a radius in (stopped), at the ends (tapered: the end is where it leaves
+    # the wood), or a radius past them (run out)
+    ends = p["ends"]
+    a0, a1 = (-L / 2 + r, L / 2 - r) if ends == "stopped" else (-L / 2 - r - 1, L / 2 + r + 1) if ends == "run out" else (-L / 2, L / 2)
+    if a1 <= a0:
+        raise ParamError("the length is shorter than the bit")
+    top = ctx.top
+    levels = z_levels(top, p["depth"], p["stepdown"])
+    lo, hi = min(a0, a1), max(a0, a1)
+    tl = p["taper"] if ends == "tapered" else 0.0
+    # along a flute: every mm through the tapers, straight between them
+    stations = [lo + tl * k / max(1, math.ceil(tl)) for k in range(max(1, math.ceil(tl)) + 1)] if tl else [lo]
+    stations += [hi - tl + tl * k / max(1, math.ceil(tl)) for k in range(max(1, math.ceil(tl)) + 1)] if tl else [hi]
+    flip = False
+    for i in range(n):
+        b = -A / 2 + pitch * (i + 0.5)
+        for zl in levels:
+            frac = (top - zl) / p["depth"]
+            for d in offs:
+                seq = stations[::-1] if flip else stations
+                x, y = to(seq[0], b + d)
+                tp.rapid(z=top + ctx.clearance)
+                tp.rapid(x, y)
+                z0 = top - (top - _profile_z(top, p["depth"], tl, seq[0], lo, hi)) * frac
+                tp.feed(z=z0, f=p["plunge"])
+                for a in seq[1:]:
+                    tp.feed(*to(a, b + d), top - (top - _profile_z(top, p["depth"], tl, a, lo, hi)) * frac, f=p["feed"])
+                flip = not flip
+            tp.rapid(z=top + ctx.clearance)
+    tp.rapid(z=ctx.safe_z)
+    ctx.note(f"{n} flutes {w:g} wide, {p['depth']:g} deep, {pitch:.2f} apart, ends {ends}")
+
+
+def _reeds(tp, ctx, p):
+    r = ctx.tool.radius
+    L, A, n, h = p["length"], p["across"], p["count"], p["depth"]
+    w = A / n
+    if h > w / 2 + 1e-9:
+        raise ParamError(f"a bead {w:.2f} wide can be at most {w / 2:.2f} high (a half round)", fix={"set": {"depth": round(w / 2, 2)}})
+    if ctx.tool.kind not in ("ball",):
+        ctx.warn("reeds come out rounded only with a ball nose bit; this bit leaves them faceted")
+    rho = (w * w / 4 + h * h) / (2 * h)   # the bead's radius
+    ball = r if ctx.tool.kind == "ball" else 0.0
+    top = ctx.top
+    so = max(0.02, p["stepover"] / 100 * 2 * r)
+    m = max(2, math.ceil(w / so))
+    to = _frame(p)
+    a0, a1 = -L / 2 - r - 1, L / 2 + r + 1   # run out past both ends
+    flip = False
+    for i in range(n):
+        bc = -A / 2 + w * (i + 0.5)
+        zc = top - rho   # the bead's axis
+        passes = []
+        for k in range(m + 1):
+            u = -w / 2 + w * k / m
+            # tip height: the ball's centre rides the bead's circle grown by the ball, tip a ball below it
+            zt = zc + math.sqrt(max(0.0, (rho + ball) ** 2 - u * u)) - ball if ball else zc + math.sqrt(max(0.0, rho * rho - u * u))
+            passes.append((u, max(top - h, min(top, zt))))
+        for u, zt in passes:
+            for zl in z_levels(top, top - zt, p["stepdown"]) if top - zt > 1e-6 else []:
+                aa, bb = (a1, a0) if flip else (a0, a1)
+                x, y = to(aa, bc + u)
+                tp.rapid(z=top + ctx.clearance)
+                tp.rapid(x, y)
+                tp.feed(z=zl, f=p["plunge"])
+                tp.feed(*to(bb, bc + u), f=p["feed"])
+                flip = not flip
+    tp.rapid(z=ctx.safe_z)
+    low = min(z for _, z in passes)
+    ctx.note(f"{n} reeds {w:.2f} wide, {h:g} high (bead radius {rho:.2f}), {m + 1} passes each" +
+             (f"; the {2 * r:g} ball reaches {top - low:.2f} down between beads (a smaller ball goes deeper)" if top - low < h - 0.05 else ""))
+
+
+def generate(p, ctx):
+    tp = Toolpath()
+    tp.rapid(z=ctx.safe_z)
+    (_flutes if p["style"] == "flutes" else _reeds)(tp, ctx, p)
     return tp
 </script>
 <script type="text/x-python" data-path="cheeseshop/ops/grill.py">
@@ -8271,6 +9587,233 @@ def generate(p, ctx):
     tp.rapid(z=ctx.safe_z)
     return tp
 </script>
+<script type="text/x-python" data-path="cheeseshop/ops/texture.py">
+"""Texture fill: a decorative texture cut into the surface inside any shape (the Profile cut
+shapes, a drawing, lettering), with a ball nose or V-bit.
+
+  dimples      a hex grid of round dimples, each a short plunge (hammered: sizes and places varied)
+  waves        parallel grooves whose depth rises and falls like a wave, each row shifted
+  basket weave squares of short grooves, the direction changing square to square
+  strokes      short tapered strokes at random angles (a hand-tooled look)
+
+Grooves and strokes start and end tapered (the bit rises out), and everything is clipped to the
+shape, the bit's centre kept a margin inside it. A seed makes the random patterns repeatable."""
+import json
+import math
+import random
+from ..core.ir import Toolpath
+from ..core.schema import ParamError
+from . import _common as c
+from . import _engine as E
+from . import _shapes as SH
+
+META = {"id": "surface.texture", "name": "Texture fill", "category": "Surfacing",
+        "blurb": "Dimples, waves, basket weave or tooled strokes inside any shape",
+        "description": "Fills a shape (a rectangle, circle, any closed drawing, lettering) with a texture cut by a ball "
+                       "nose or V-bit: hammered dimples, waves, basket weave or hand-tooled strokes. Good for box lids, "
+                       "sign backgrounds, panels and handles. Islands in a drawing are left plain."}
+
+PATTERNS = ["dimples", "hammered", "waves", "basket weave", "strokes"]
+PARAMS = {
+    **SH.SHAPE_FIELDS,
+    "pattern": {"type": "choice", "label": "Texture", "default": "hammered", "options": PATTERNS},
+    "spacing": {"type": "length", "label": "Spacing", "default": 8, "min": 0.5,
+                "help": "between dimples, wave rows, grooves in a square, or strokes"},
+    "depth": {"type": "length", "label": "Depth", "default": 1.5, "min": 0.05, "help": "the deepest point"},
+    "wave": {"type": "length", "label": "Wave length", "default": 30, "min": 2, "when": {"pattern": ["waves"]}},
+    "cell": {"type": "length", "label": "Square size", "default": 24, "min": 2, "when": {"pattern": ["basket weave"]}},
+    "stroke": {"type": "length", "label": "Stroke length", "default": 18, "min": 1, "when": {"pattern": ["strokes"]}},
+    "angle": {"type": "angle", "label": "Angle", "default": 0, "min": -180, "max": 180,
+              "help": "turns the rows / squares", "when": {"pattern": ["waves", "basket weave", "dimples", "hammered"]}},
+    "vary": {"type": "percent", "label": "Variation", "default": 35, "min": 0, "max": 100,
+             "when": {"pattern": ["hammered", "strokes"]}, "help": "how much sizes and places wander"},
+    "seed": {"type": "int", "label": "Seed", "default": 1, "min": 0, "max": 99999,
+             "when": {"pattern": ["hammered", "strokes"]}, "help": "another number = another random layout"},
+    "margin": {"type": "length", "label": "Margin", "default": 1, "min": 0, "help": "the bit's centre stays this far inside the shape"},
+    **c.feeds(1500, 400),
+}
+PARAMS["shape"] = dict(PARAMS["shape"], help="the area to texture: a shape of the size below, a drawing, or lettering")
+
+
+def _region(p, ctx):
+    q = dict(SH.query(p), offsets=[-p["margin"]] if p["margin"] > 0 else [0], climb=True)
+    r = E.call("offsets", q)
+    for w in r.get("warnings", []):
+        ctx.warn(w)
+    rings = [[tuple(v) for v in ring] for ring in json.loads(E.pick(r, "offsets.json")["text"])["sets"][0]]
+    if not rings:
+        raise ParamError("the margin leaves nothing of the shape to texture", fix={"set": {"margin": 0}})
+    return rings, r.get("notes", "")
+
+
+class Inside:
+    """Even-odd point in the region's rings, with a bucket grid of edges for speed."""
+
+    def __init__(self, rings):
+        self.edges = [(a, b) for ring in rings for a, b in zip(ring, ring[1:] + ring[:1]) if a[1] != b[1]]
+        ys = [v[1] for ring in rings for v in ring]
+        xs = [v[0] for ring in rings for v in ring]
+        self.box = (min(xs), min(ys), max(xs), max(ys))
+        self.h = max(1e-6, (self.box[3] - self.box[1]) / 200)
+        self.rows = {}
+        for e in self.edges:
+            y0, y1 = sorted((e[0][1], e[1][1]))
+            for k in range(int((y0 - self.box[1]) / self.h), int((y1 - self.box[1]) / self.h) + 1):
+                self.rows.setdefault(k, []).append(e)
+
+    def __call__(self, x, y):
+        if not (self.box[0] <= x <= self.box[2] and self.box[1] <= y <= self.box[3]):
+            return False
+        inside = False
+        for (ax, ay), (bx, by) in self.rows.get(int((y - self.box[1]) / self.h), []):
+            if (ay > y) != (by > y) and x < ax + (bx - ax) * (y - ay) / (by - ay):
+                inside = not inside
+        return inside
+
+
+def _clip(line, inside, step):
+    """The parts of a polyline [(x, y, z)] inside the region, resampled every `step`."""
+    out, cur = [], []
+    for i, ((ax, ay, az), (bx, by, bz)) in enumerate(zip(line, line[1:])):
+        n = max(1, math.ceil(math.hypot(bx - ax, by - ay) / step))
+        for k in range(0 if i == 0 else 1, n + 1):
+            t = k / n
+            q = (ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t)
+            if inside(q[0], q[1]):
+                cur.append(q)
+            elif cur:
+                out.append(cur)
+                cur = []
+    if cur:
+        out.append(cur)
+    return [s for s in out if len(s) >= 2]
+
+
+def _taper(pts, top, depth, ends):
+    """Depths along a stroke: down over `ends` from each end, flat between."""
+    L = [0.0]
+    for a, b in zip(pts, pts[1:]):
+        L.append(L[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+    tot = L[-1]
+    e = min(ends, tot / 2)
+    return [(x, y, top - depth * (min(1.0, min(s, tot - s) / e) if e > 1e-9 else 1.0)) for (x, y), s in zip(pts, L)]
+
+
+def generate(p, ctx):
+    rings, note = _region(p, ctx)
+    inside = Inside(rings)
+    x0, y0, x1, y1 = inside.box
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    big = math.hypot(x1 - x0, y1 - y0) / 2 + p["spacing"]
+    th = math.radians(p.get("angle", 0))
+    ct, st = math.cos(th), math.sin(th)
+    rot = lambda u, v: (cx + u * ct - v * st, cy + u * st + v * ct)
+    rnd = random.Random(p["seed"])
+    top, D, s, pat = ctx.top, p["depth"], p["spacing"], p["pattern"]
+    vary = p.get("vary", 0) / 100
+    tp = Toolpath()
+    tp.rapid(z=ctx.safe_z)
+    lift = top + ctx.clearance
+    count = 0
+
+    def stroke(seg):
+        nonlocal count
+        if tp.x is None or math.hypot(tp.x - seg[0][0], tp.y - seg[0][1]) > 1e-6 or tp.z is None or tp.z < lift - 1e-9:
+            tp.rapid(z=lift)
+            tp.rapid(seg[0][0], seg[0][1])
+        tp.feed(z=seg[0][2], f=p["plunge"])
+        for x, y, z in seg[1:]:
+            tp.feed(x, y, z, f=p["feed"])
+        tp.rapid(z=lift)
+        count += 1
+
+    step = max(0.2, min(1.0, s / 8))
+    if pat in ("dimples", "hammered"):
+        rows = int(big / (s * 0.866)) + 1
+        pts = []
+        for j in range(-rows, rows + 1):
+            for i in range(-int(big / s) - 1, int(big / s) + 2):
+                u, v = (i + (0.5 if j % 2 else 0)) * s, j * s * 0.866
+                d = D
+                if pat == "hammered":
+                    u += rnd.uniform(-1, 1) * vary * s * 0.4
+                    v += rnd.uniform(-1, 1) * vary * s * 0.4
+                    d = D * (1 - vary * rnd.random() * 0.6)
+                x, y = rot(u, v)
+                if inside(x, y):
+                    pts.append((x, y, d))
+        # serpentine order, row by row
+        pts.sort(key=lambda q: (round((q[1] - y0) / (s * 0.8)), q[0] if round((q[1] - y0) / (s * 0.8)) % 2 == 0 else -q[0]))
+        for x, y, d in pts:
+            tp.rapid(z=lift)
+            tp.rapid(x, y)
+            tp.feed(z=top - d, f=p["plunge"])
+            count += 1
+        tp.rapid(z=lift)
+        what = f"{count} {'hammered ' if pat == 'hammered' else ''}dimples {s:g} apart, up to {D:g} deep"
+    elif pat == "waves":
+        lam, flip = p["wave"], False
+        for j, v in enumerate([k * s for k in range(-int(big / s) - 1, int(big / s) + 2)]):
+            ph = (j % 2) * math.pi / 2
+            line = []
+            u = -big
+            while u <= big:
+                z = top - D * (0.55 + 0.45 * math.sin(2 * math.pi * u / lam + ph))
+                line.append((*rot(u, v), z))
+                u += step
+            if flip:
+                line.reverse()
+            flip = not flip
+            for seg in _clip(line, inside, step):
+                xy = [(x, y) for x, y, _ in seg]
+                tz = _taper(xy, top, D, min(s, 4))
+                stroke([(x, y, max(z, tz[k][2])) for k, (x, y, z) in enumerate(seg)])
+        what = f"{count} wave grooves {s:g} apart, wave length {lam:g}, up to {D:g} deep"
+    elif pat == "basket weave":
+        cs = p["cell"]
+        n = max(1, int(cs / s))
+        g = cs / n
+        m = int(big / cs) + 1
+        for j in range(-m, m + 1):
+            for i in (range(-m, m + 1) if j % 2 == 0 else range(m, -m - 1, -1)):
+                along_u = (i + j) % 2 == 0
+                for k in range(n):
+                    off = -cs / 2 + g * (k + 0.5)
+                    a, b = (-cs / 2 + g * 0.3, off), (cs / 2 - g * 0.3, off)
+                    if not along_u:
+                        a, b = (a[1], a[0]), (b[1], b[0])
+                    (au, av), (bu, bv) = a, b
+                    line = [(*rot(i * cs + au, j * cs + av), 0.0), (*rot(i * cs + bu, j * cs + bv), 0.0)]
+                    for seg in _clip(line, inside, step):
+                        stroke(_taper([(x, y) for x, y, _ in seg], top, D, min(g, cs / 4)))
+        what = f"basket weave: {cs:g} squares of {n} grooves, {count} grooves, {D:g} deep"
+    else:   # strokes
+        area = sum(abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(r, r[1:] + r[:1])) / 2) for r in rings)
+        want = max(1, int(area / (s * p["stroke"] * 0.6)))
+        tries, L0 = 0, p["stroke"]
+        pts = []
+        while len(pts) < want and tries < want * 20:
+            tries += 1
+            x, y = rnd.uniform(x0, x1), rnd.uniform(y0, y1)
+            if inside(x, y):
+                pts.append((x, y))
+        pts.sort(key=lambda q: (round((q[1] - y0) / L0), q[0] if round((q[1] - y0) / L0) % 2 == 0 else -q[0]))
+        for x, y in pts:
+            a = rnd.uniform(0, math.pi)
+            L = L0 * (1 - vary * rnd.random() * 0.6)
+            d = D * (1 - vary * rnd.random() * 0.5)
+            line = [(x - math.cos(a) * L / 2, y - math.sin(a) * L / 2, 0.0), (x + math.cos(a) * L / 2, y + math.sin(a) * L / 2, 0.0)]
+            for seg in _clip(line, inside, step):
+                stroke(_taper([(q[0], q[1]) for q in seg], top, d, L / 3))
+        what = f"{count} tooled strokes about {L0:g} long, up to {D:g} deep"
+    if not count:
+        raise ParamError("the texture doesn't land inside the shape: smaller spacing, or a bigger shape", fix={"set": {"spacing": round(s / 2, 2)}})
+    if ctx.tool.kind not in ("ball", "vbit"):
+        ctx.warn("textures look best cut with a ball nose or V-bit; a flat bit leaves flat-bottomed marks")
+    tp.rapid(z=ctx.safe_z)
+    ctx.note((note + "; " if note else "") + what)
+    return tp
+</script>
 <script type="text/x-python" data-path="cheeseshop/ops/thread_mill.py">
 """Helical bore and thread milling.
 
@@ -8909,7 +10452,9 @@ def _arc_points(sx, sy, sz, m, seg_deg=6):
     else:
         while sweep <= 1e-12:
             sweep += 2 * math.pi
-    n = max(2, int(abs(math.degrees(sweep)) / seg_deg))
+    # chords within 0.005 of the arc (bounds and preview true to it), at most seg_deg apart
+    step = min(math.radians(seg_deg), 2 * math.acos(max(-1.0, 1 - 0.005 / r)) if r > 0.005 else math.pi)
+    n = max(2, math.ceil(abs(sweep) / step))
     ez = sz if m.z is None else m.z
     return [(cx + r * math.cos(a0 + sweep * t / n), cy + r * math.sin(a0 + sweep * t / n),
              sz + (ez - sz) * t / n) for t in range(1, n + 1)]
@@ -21453,6 +22998,17 @@ if (typeof module !== 'undefined') module.exports = VC;
         dom = G.intersect(dom, G.offset(left, rad + 0.1, ARC));
         if (!dom.length) throw new Error('what the ' + I.restDia + ' bit left is narrower than the ' + I.toolDia + ' tool');
       }
+      if (I.cleared && I.cleared.length){
+        // rest from the earlier steps: what they already took down to this depth is left out
+        var clr = G.union(I.cleared.map(function(r){ return [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]]; }), 'nonzero');
+        var cc = Math.max(0.02, I.clearedCell || 0.1);
+        var left2 = G.difference(region, G.offset(clr, cc * 0.75, ARC));   // cell edges are conservative
+        left2 = lostSpots(G.offset(G.offset(left2, -cc, ARC), cc, ARC), rad);
+        if (!left2.length) throw new Error('the earlier steps already cleared all of ' + sh.name + ' to this depth');
+        dom = G.intersect(dom, G.offset(left2, rad + 0.1, ARC));
+        if (!dom.length) throw new Error('what the earlier steps left in ' + sh.name + ' is narrower than the ' + I.toolDia + ' tool');
+        rest = true;
+      }
       var lost = lostSpots(G.difference(region, G.offset(wall, rad, ARC)), rad);
       if (I.dogbone && I.dogbone !== 'none') lost = [];
       if (lost.length){
@@ -21580,7 +23136,7 @@ if (typeof module !== 'undefined') module.exports = VC;
       });
       if (!out.length) throw new Error('nothing to pocket in ' + sh.name);
       var wb = G.bbox(region), notes = sh.name + ': ' + (wb.x1 - wb.x0).toFixed(1) + ' x ' + (wb.y1 - wb.y0).toFixed(1) +
-          (out.length > 1 ? ', ' + out.length + ' separate areas' : '') + (rest ? ', only what the ' + I.restDia + ' bit left' : '') +
+          (out.length > 1 ? ', ' + out.length + ' separate areas' : '') + (rest ? ', only what ' + (I.cleared && I.cleared.length ? 'the earlier steps' : 'the ' + I.restDia + ' bit') + ' left' : '') +
           (cs.length ? ', ' + nbones + (nbones === 1 ? ' dogbone' : ' dogbones') : '');
       if (TR) notes += ', trochoidal loops ' + (2 * TR.rt).toFixed(2) + ' wide' +
                        (TR.narrow ? ', ' + TR.narrow + (TR.narrow === 1 ? ' narrow part' : ' narrow parts') + ' cleared first in plain rings' : '');
@@ -23473,6 +25029,117 @@ if (typeof module !== "undefined" && module.exports) module.exports = GScan;
 })();
 </script>
 <script>
+// Resume after a stop: a new G-code file that picks the job up again part-way. The machine
+// state at that point (units, work offset, bit, spindle, feed, where the tool was) is read from
+// the lines before it; the file starts with a pause to check the bit and zero, goes up to a safe
+// height, over to where the tool was, starts the spindle, comes down at the plunge feed and
+// carries on from there. Works on any G-code (a loaded file too), not only Cheese Shop's.
+//   Resume.where(text, spec): spec = a line number ("1234"), a step ("s3" or "step 3": where
+//     that step's comment is), or FluidNC's SD progress ("47.5%": the share of the file's bytes,
+//     backed up 20 lines so nothing is skipped). -> {line} or {error}
+//   Resume.from(text, line, opt): opt {name, plunge, spinup}. -> {text, line, info} or {error}
+const Resume = (() => {
+  const strip = l => l.replace(/\(.*?\)|;.*$/g, "").trim().toUpperCase();
+  const words = l => { const o = []; l.replace(/([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))/g, (_, k, v) => { o.push([k, +v]); return ""; }); return o; };
+
+  function where(text, spec) {
+    const lines = text.split(/\r?\n/), s = String(spec || "").trim().toLowerCase();
+    let m;
+    if ((m = s.match(/^([\d.]+)\s*%$/))) {
+      const want = Math.max(0, Math.min(100, +m[1])) / 100 * text.length;
+      let pos = 0, i = 0;
+      for (; i < lines.length; i++) { pos += lines[i].length + 1; if (pos > want) break; }
+      return { line: Math.max(1, i + 1 - 20) };
+    }
+    if ((m = s.match(/^s(?:tep)?\s*(\d+)$/))) {
+      const re = new RegExp("^\\(" + m[1] + ": ");
+      const i = lines.findIndex(l => re.test(l.trim()));
+      return i < 0 ? { error: `no step ${m[1]} in this G-code` } : { line: i + 1 };
+    }
+    if ((m = s.match(/^(?:line\s*)?(\d+)$/))) {
+      const n = +m[1];
+      return n >= 1 && n <= lines.length ? { line: n } : { error: `line ${n} is past the end (${lines.length} lines)` };
+    }
+    return { error: "type a line number (1234), a step (s3) or FluidNC's progress (47.5%)" };
+  }
+
+  function from(text, line, opt = {}) {
+    const lines = text.split(/\r?\n/);
+    if (!(line >= 1 && line <= lines.length)) return { error: `line ${line} is not in the file` };
+    const st = { units: null, abs: true, wcs: null, plane: "G17", motion: 0, f: null, x: null, y: null, z: null,
+                 spindle: null, s: null, tool: null, toolNote: null, maxZ: null, cut: false };
+    for (let i = 0; i < line - 1; i++) {
+      const raw = lines[i], c = strip(raw);
+      const note = raw.match(/\((?:Load tool|Change to) (T\d+[^)]*?)(?:, then resume)?\)/i);
+      if (note) st.toolNote = note[1];
+      if (!c) continue;
+      const w = words(c);
+      if (w.some(([k, v]) => k === "G" && (v === 38.2 || v === 38.3 || v === 38.4 || v === 38.5 || v === 10 || v === 92))) {
+        if (w.some(([k, v]) => k === "G" && v === 91)) st.abs = false;   // probing runs relative, then G90 again
+        continue;   // probing and zero-setting: done already, the zero stands
+      }
+      let motion = null;
+      for (const [k, v] of w) {
+        if (k === "G") {
+          if (v === 20 || v === 21) st.units = "G" + v;
+          else if (v === 90) st.abs = true;
+          else if (v === 91) st.abs = false;
+          else if (v >= 54 && v <= 59.3) st.wcs = "G" + v;
+          else if (v === 17 || v === 18 || v === 19) st.plane = "G" + v;
+          else if (v === 0 || v === 1 || v === 2 || v === 3) motion = v;
+        } else if (k === "M") {
+          if (v === 3 || v === 4) st.spindle = "M" + v;
+          else if (v === 5) st.spindle = null;
+          else if (v === 6) st.tool = st.pendingT ?? st.tool;
+        } else if (k === "T") st.pendingT = v;
+        else if (k === "S") st.s = v;
+        else if (k === "F") st.f = v;
+      }
+      if (motion !== null) st.motion = motion;
+      if (st.abs) {
+        for (const [k, v] of w) {
+          if (k === "X") st.x = v;
+          else if (k === "Y") st.y = v;
+          else if (k === "Z") { st.z = v; st.maxZ = Math.max(st.maxZ ?? v, v); }
+        }
+      }
+      if (st.z !== null && st.z < 0 && st.motion !== 0) st.cut = true;
+    }
+    if (!st.abs) return { error: "the G-code is in relative mode (G91) at that line: pick a line a little later" };
+    if (st.x === null || st.y === null || st.z === null) return { error: "the tool's position isn't known yet at that line: resume from a later line (or just run the file from the start)" };
+    const mm = st.units !== "G20", u = v => +(+v).toFixed(mm ? 3 : 4);
+    const safe = u(Math.max(st.maxZ ?? 0, mm ? 5 : 0.2)), clear = mm ? 1 : 0.04;
+    const plunge = u(opt.plunge || (st.f ? st.f / 3 : mm ? 300 : 12));
+    const tool = st.toolNote || (st.tool !== null ? "T" + st.tool : "the bit this part uses");
+    const out = [
+      `(${opt.name || "job"}: resumed from line ${line})`,
+      `(Check ${tool.replace(/[()]/g, "")} is in the spindle and Z is still zeroed on the same spot, then resume)`,
+      [st.units || "G21", "G90", "G94", st.plane, st.wcs].filter(Boolean).join(" "),
+      "M5", `G0 Z${safe}`, "M0",
+      `G0 X${u(st.x)} Y${u(st.y)}`,
+    ];
+    if (st.spindle) out.push(`${st.spindle}${st.s !== null ? " S" + u(st.s) : ""}`, `G4 P${opt.spinup ?? 3}`);
+    if (st.z < safe) {
+      const above = u(Math.max(st.z, 0) + clear);
+      if (above < safe) out.push(`G0 Z${above}`);
+      out.push(`G1 Z${u(st.z)} F${plunge}`);
+    }
+    if (st.f !== null) out.push(`F${u(st.f)}`);
+    // the first line carried on: its motion mode written out if it leans on the one before
+    let first = lines[line - 1];
+    const fc = strip(first);
+    if (fc && /[XYZ]/.test(fc) && !words(fc).some(([k, v]) => k === "G" && [0, 1, 2, 3].includes(v))) first = `G${st.motion} ${first.trim()}`;
+    out.push(first, ...lines.slice(line));
+    const info = `resumes at line ${line} with ${tool}: X${u(st.x)} Y${u(st.y)} Z${u(st.z)}` +
+                 (st.spindle ? `, spindle ${st.spindle}${st.s !== null ? " S" + u(st.s) : ""}` : ", spindle off") +
+                 (st.f !== null ? `, F${u(st.f)}` : "") + (st.cut ? "" : " (nothing was cut before it)");
+    return { text: out.join("\n"), line, info };
+  }
+  return { where, from };
+})();
+if (typeof module !== "undefined") module.exports = Resume;
+</script>
+<script>
 "use strict";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -23480,7 +25147,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 
 // the job is kept in this browser (autosave) and comes back on the next visit; Export/Import
 // moves it between browsers
-const blankJob = (post = "grbl") => ({ name: "", units: "mm", post, direction: "climb", safe_z: 5, clearance: 1, rapid_rate: 3000,
+const blankJob = (post = "grbl") => ({ name: "", units: "mm", post, direction: "climb", safe_z: 5, clearance: 1, rapid_rate: 3000, arc_fit: true,
   tools: { "1": { name: "1/4 flat end mill", diameter: 6.35, rpm: 18000, center_cut: true, type: "flat", angle: 0, feed: 1000, plunge: 300 } }, steps: [] });
 const SAVE_KEY = "cheeseshop.job.v1";
 let saveFailed = false;
@@ -24476,7 +26143,7 @@ function renderJob() {
         : field(spec, k, s.params[k], `steps.${i}.params.${k}`);
     // the fields that shape the cut first; machining details and the Origin move under More settings
     const vis = Object.entries(op.params).filter(([, spec]) => shown(spec, s.params, op.params));
-    const POS = new Set(["place", "place_x", "place_y"]), COPY = new Set(["copies_x", "copies_y", "copy_gap", "fill"]);
+    const POS = new Set(["place", "place_x", "place_y"]), COPY = new Set(["copies_x", "copies_y", "copy_gap", "fill", "fill_mode"]);
     const basic = vis.filter(([k, sp]) => !sp.adv && !POS.has(k) && !COPY.has(k)), adv = vis.filter(([k, sp]) => sp.adv && !POS.has(k) && !COPY.has(k));
     const pos = vis.filter(([k]) => POS.has(k)), cps = vis.filter(([k]) => COPY.has(k));
     const changed = [...adv, ...pos, ...cps].filter(([k, sp]) => s.params[k] !== undefined && s.params[k] !== "" && String(s.params[k]) !== String(dflt(sp))).length;
@@ -24542,11 +26209,13 @@ function renderJob() {
       <div class="f wide"><span class="l">Machine</span>${seg("post", "text", POSTS.map(p => [p.name, POSTSHORT[p.name] || p.label]), job.post)}</div>
       <div class="f wide" title="Switching converts every size, depth and feed in the job (Undo puts them back)"><span class="l">Units</span>${seg("units", "text", [["mm", "Millimeters"], ["in", "Inches"]], job.units === "in" ? "in" : "mm")}</div>
       <div class="f wide" title="Default for every operation set to auto. Climb: better finish, needs a rigid machine with no backlash. Conventional: safer on belt-driven or loose machines."><span class="l">Cut direction</span>${seg("direction", "text", [["climb", "Climb"], ["conventional", "Conventional"]], job.direction || "climb")}</div>
+      <div class="f wide" title="Arcs: runs of short straight moves that follow a curve are written as G2 / G3 arcs (within 0.01 mm): much smaller files and smoother motion. Lines only: every move a straight line, as older versions wrote."><span class="l">Curves as</span>${seg("arc_fit", "bool", [[true, "Arcs (G2 / G3)"], [false, "Lines only"]], !!job.arc_fit)}</div>
       <div class="grid" style="margin-top:6px">
         ${field({ type: "length", label: "Safe Z" }, "", job.safe_z, "safe_z")}
         ${field({ type: "length", label: "Clearance", help: "above stock top" }, "", job.clearance, "clearance")}
         ${field({ type: "feed", label: "Rapid", help: "for time estimates" }, "", job.rapid_rate, "rapid_rate")}
         ${field({ type: "feed", label: "Fastest feed", help: "the suggested feeds stay under it" }, "", job.max_feed ?? fromMm(3000, 1), "max_feed")}
+        ${field({ type: "percent", label: "Full-width feed", help: "where the bit cuts its full width (slotting, a pocket's first ring) the feed eases to this % of the step's; 100 = off", min: 20, max: 100 }, "", job.slot_feed ?? 100, "slot_feed")}
         ${field({ type: "rpm", label: "Spindle min", help: "slowest rpm the spindle runs" }, "", job.rpm_min ?? 8000, "rpm_min")}
         ${field({ type: "rpm", label: "Spindle max", help: "fastest rpm" }, "", job.rpm_max ?? 24000, "rpm_max")}
       </div>
@@ -24589,8 +26258,8 @@ const GROUPS = [["cut", "Cut out", ["Profiles", "Slots"]], ["holes", "Pockets & 
                 ["carve", "Carve & engrave", ["Engraving"]], ["surface", "Surface", ["Facing", "Surfacing"]],
                 ["projects", "Projects", ["Projects"]], ["test", "Test", ["Testing"]]];
 const OP_ORDER = ["profile.cut", "edge.profile", "slot.line", "path.arc", "pocket.shape", "pocket.rect", "pocket.circle", "drill.points", "drill.grid",
-  "drill.boltcircle", "drill.grill", "pocket.counterbore", "thread.mill", "hang.keyhole", "joint.cut", "text.lettering", "vcarve.design", "vcarve.inlay", "frame.scroll",
-  "engrave.ruler", "engrave.bezel", "facing.zigzag", "surface.dome", "relief.image"];
+  "drill.boltcircle", "drill.cabinet", "drill.grill", "pocket.counterbore", "thread.mill", "hang.keyhole", "joint.cut", "text.lettering", "vcarve.design", "vcarve.inlay", "frame.scroll",
+  "engrave.ruler", "engrave.bezel", "facing.zigzag", "surface.flutes", "surface.texture", "surface.dome", "relief.image"];
 const GROUP_KEY = "cheeseshop.groups.v1";
 let groupOpen = (() => { try { return JSON.parse(localStorage.getItem(GROUP_KEY) || "null"); } catch (e) { return null; } })()
   || { cut: true, holes: true, joinery: true, carve: true, surface: true, projects: false, test: false };
@@ -25068,6 +26737,7 @@ function showCode(lines) {
   g.innerHTML = out.join("\n");
 }
 $("#send").addEventListener("click", () => sendFluid());
+$("#resume").addEventListener("click", () => resumeJob());
 $("#perbit").addEventListener("click", () => perBit());
 $("#sheet").addEventListener("click", () => setupSheet());
 $("#dl").addEventListener("click", () => result?.ok && (scanOn ? scanSave() : download(fileName("nc"), result.gcode, "text/plain")));
@@ -25135,7 +26805,7 @@ function draw() {
   ctx.fillText(`grid ${+st.toPrecision(3)} ${scanOn ? "mm" : job.units}`, 10, r.height - 10);
 
   drawStock();
-  if (view.mode === "sim") return drawSim(r);
+  if (view.mode === "sim" || view.mode === "load") return drawSim(r);
   const zmin = result.bounds.min[2], zr = Math.max(1e-6, 0 - zmin);
   const side = view.mode === "side";
   // rapids: one dashed path
@@ -25222,6 +26892,9 @@ function simulate() {
   const cell = Math.max(0.08, Math.max(x1 - x0, y1 - y0) / 700);
   const nx = Math.ceil((x1 - x0) / cell) + 1, ny = Math.ceil((y1 - y0) / cell) + 1, h = new Float32Array(nx * ny);
   const stamps = {}, gouges = new Map();
+  // load on the bit: the share of its width in wood at each step along the cut, in 5 bands
+  const LB = [0.3, 0.55, 0.75, 0.9, 1.01], load = LB.map(() => []), loadLen = LB.map(() => 0);
+  let lx = null, ly = null, win = [];   // the last radius of travel: [wood cells, distance] per step
   const stamp = t => {   // cells under the tool and how far above its tip each one is
     const key = t.join("/");
     if (stamps[key]) return stamps[key];
@@ -25247,13 +26920,25 @@ function simulate() {
           if (z < 0 && ci >= 0 && cj >= 0 && ci < nx && cj < ny && z < h[cj * nx + ci] - 0.05) gouges.set(ci + "," + cj, [x, y]);
           continue;
         }
-        if (z >= 0) continue;
+        if (z >= 0) { lx = null; win = []; continue; }
+        let wood = 0;
         for (let q = 0; q < st.length; q += 3) {
           const i = ci + st[q], j = cj + st[q + 1];
           if (i < 0 || j < 0 || i >= nx || j >= ny) continue;
           const v = z + st[q + 2], idx = j * nx + i;
-          if (v < h[idx]) h[idx] = v;
+          if (v < h[idx]) { if (v < h[idx] - 0.05) wood++; h[idx] = v; }
         }
+        if (lx !== null && s > 0) {
+          // the load: wood taken per distance travelled over the bit's width, over the last radius of travel
+          const L = Math.hypot(x - lx, y - ly), R = (sg.t || [3.175])[0] / 2;
+          win.push(wood, L);
+          let tc = 0, td = 0, k = win.length - 2;
+          for (; k >= 0; k -= 2) { tc += win[k]; td += win[k + 1]; if (td >= R) break; }
+          if (k > 0) win = win.slice(k);
+          const e = td > 1e-9 ? Math.min(1, tc * cell * cell / (2 * R * td)) : 0;
+          if (L > 1e-9) { const bnd = LB.findIndex(t => e < t); load[bnd].push(lx, ly, x, y); loadLen[bnd] += L; }
+        }
+        lx = x; ly = y;
       }
     }
   }
@@ -25271,13 +26956,28 @@ function simulate() {
   }
   const can = document.createElement("canvas");
   can.width = nx; can.height = ny; can.getContext("2d").putImageData(img, 0, 0);
-  return (sim = { result, can, x0, y0, x1: x0 + (nx - 1) * cell, y1: y0 + (ny - 1) * cell, gouges: [...gouges.values()], zmin });
+  return (sim = { result, can, x0, y0, x1: x0 + (nx - 1) * cell, y1: y0 + (ny - 1) * cell, gouges: [...gouges.values()], zmin, load, loadLen });
 }
 function drawSim(r) {
   const S = simulate();
   if (!S) return;
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(S.can, X(S.x0), Y(S.y1), (S.x1 - S.x0) * view.s, (S.y1 - S.y0) * view.s);
+  if (view.mode === "load") {
+    // the cut dimmed, then the path coloured by the load on the bit
+    ctx.fillStyle = "rgba(10,10,10,.55)"; ctx.fillRect(X(S.x0), Y(S.y1), (S.x1 - S.x0) * view.s, (S.y1 - S.y0) * view.s);
+    const COL = ["#3fb950", "#a3d94a", "#e3c341", "#f0883e", "#e5484d"];
+    ctx.lineWidth = 2; ctx.lineCap = "round";
+    S.load.forEach((a, b) => {
+      ctx.strokeStyle = COL[b]; ctx.beginPath();
+      for (let k = 0; k < a.length; k += 4) { ctx.moveTo(X(a[k]), Y(a[k + 1])); ctx.lineTo(X(a[k + 2]), Y(a[k + 3])); }
+      ctx.stroke();
+    });
+    const tot = S.loadLen.reduce((p, q) => p + q, 0) || 1, pc = b => Math.round(100 * S.loadLen[b] / tot);
+    ctx.fillStyle = "rgba(230,230,230,.85)"; ctx.font = "12px JetBrains Mono, monospace";
+    ctx.fillText(`load on the bit · full width (red) ${pc(4)}% · heavy (orange) ${pc(3)}% · half (yellow) ${pc(2)}% · light ${pc(0) + pc(1)}% of the cut`, 10, 18);
+    return;
+  }
   ctx.fillStyle = "#e5484d";
   S.gouges.forEach(([x, y]) => { ctx.beginPath(); ctx.arc(X(x), Y(y), 4, 0, 7); ctx.fill(); });
   ctx.fillStyle = "rgba(230,230,230,.85)"; ctx.font = "12px JetBrains Mono, monospace";
@@ -25393,15 +27093,15 @@ function splitDone(r) {
 /* ---------- Send to FluidNC ---------- */
 // FluidNC takes files on its SD card at /upload (its web page does the same). The answer can't be
 // read from another site's page, so the SD card's list is asked for afterwards to check.
-async function sendFluid() {
-  if (!result?.ok) return;
+async function sendFluid(over) {
+  if (!over && !result?.ok) return;
   const host = String(job.fluid_host || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
   if (!host) {
     if (scanOn) setScan(false);
     section = "setup"; renderJob(); showTab("job"); $('[data-path="fluid_host"]')?.focus();
     return OutputFolder.toast("Type the machine's address in Machine (FluidNC address), then Send");
   }
-  const name = scanOn ? scanName() : fileName("nc"), text = result.gcode;
+  const name = over ? over.name : scanOn ? scanName() : fileName("nc"), text = over ? over.text : result.gcode;
   if (location.protocol === "https:") {   // an https page may not call a plain-http address on your network
     await download(name, text, "text/plain");
     window.open("http://" + host + "/", "_blank");
@@ -25422,6 +27122,27 @@ async function sendFluid() {
   } catch (e) { /* the list can't be read from here: not confirmed */ }
   OutputFolder.toast(seen === false ? `Sent ${name}, but ${host}'s SD card doesn't list it: check the card is in`
     : `Sent ${name} to ${host}'s SD card${seen ? "" : " (the machine didn't confirm it; it should be in its file list)"}. Start it from the machine.`);
+}
+
+/* ---------- Resume after a stop ---------- */
+// Asks where the job stopped, makes the resume file (resume.js), saves it, and sends it to
+// FluidNC too when an address is set.
+async function resumeJob() {
+  const text = result?.ok && result.gcode ? result.gcode : scanOn ? scanFile?.text || "" : "";
+  if (!text) return OutputFolder.toast("Nothing to resume: make the G-code first");
+  const spec = prompt("Resume from where it stopped:\n  a line number (1234)\n  a step (s3)\n  or FluidNC's progress (47.5%: from its screen or web page, backed up 20 lines)", "");
+  if (spec == null || !spec.trim()) return;
+  const w = Resume.where(text, spec);
+  if (w.error) return OutputFolder.toast(w.error);
+  const t = job.tools?.[String((job.steps.find(s => s.enabled) || {}).tool || 1)] || {};
+  const base = (scanOn ? scanName() : fileName("nc")).replace(/\.(nc|gcode|ngc|tap|txt)$/i, "");
+  const r = Resume.from(text, w.line, { name: job.name || base, plunge: scanOn ? 0 : +t.plunge || 0, spinup: +job.spinup || 3 });
+  if (r.error) return OutputFolder.toast(r.error);
+  const name = `${base}_resume-L${r.line}.nc`;
+  await download(name, r.text, "text/plain");
+  const host = String(job.fluid_host || "").trim();
+  if (host && location.protocol !== "https:") await sendFluid({ name, text: r.text });
+  OutputFolder.toast(`Saved ${name}: ${r.info}. It pauses first: check the bit and zero, then resume.`);
 }
 
 /* ---------- Setup sheet ---------- */

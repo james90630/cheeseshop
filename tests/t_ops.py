@@ -1341,5 +1341,245 @@ check(s["ok"] and [f["tool"] for f in s["files"]] == [1, 2] and all("M30" in f["
       "one file per bit: T1's steps, then T2's, each a whole program")
 check(len(r.get("step_times") or []) == 1 and r["step_times"][0]["time_s"] > 0, "each step's time is reported (setup sheet)")
 
+
+# ---- arc fitting (Machine: Curves as arcs)
+from cheeseshop.core import arcfit                 # noqa: E402
+from cheeseshop.core.ir import Toolpath as _TP     # noqa: E402
+_t = _TP()
+_t.rapid(120, 100, 0)
+for k in range(1, 211):
+    a = 2 * math.pi * k / 210
+    _t.feed(100 + 20 * math.cos(a), 100 + 20 * math.sin(a), f=800)
+_t.feed(150, 100, f=800)
+_t.feed(150, 130, -1, f=300)
+_f = arcfit.fit(_t, 0.01)
+arcs_f = [m for m in _f.moves if m.kind == "arc"]
+ends_ok = all(abs(math.hypot(m.x - 100, m.y - 100) - 20) < 1e-6 and abs(math.hypot(m.i, m.j) - 20) < 0.011 for m in arcs_f)
+check(2 <= len(arcs_f) <= 4 and ends_ok and all(not m.cw for m in arcs_f) and _f.moves[-1].kind == "feed" and _f.moves[-1].z == -1,
+      f"arc fit: a 210-segment circle becomes {len(arcs_f)} G3 arcs on it; the ramp after it stays a line")
+_t2 = _TP()
+_t2.rapid(0, 0, -1)
+for k in range(1, 101):
+    _t2.feed(k * 0.5, 0.003 * (-1) ** k, f=500)
+_f2 = arcfit.fit(_t2, 0.01)
+check(len([m for m in _f2.moves if m.kind == "feed"]) == 1, "arc fit: a run of straight bits within the tolerance becomes one line")
+
+
+def fitted(op, params, tool=6.35, **extra):
+    j = dict(job(op, params, tool), **extra)
+    a = api.run_job(j)
+    b = api.run_job(dict(j, arc_fit=True))
+    return a, b
+
+
+for lab, op, prm, tool in (("pocket any shape (oval)", "pocket.shape", {"shape": "oval", "cx": 100, "cy": 100, "depth": 6}, 6.35),
+                           ("profile cut (circle)", "profile.cut", {"shape": "circle", "cx": 100, "cy": 100, "diameter": 50, "depth": 3, "tabs": 0}, 6.35),
+                           ("trochoidal pocket", "pocket.shape", {"shape": "circle", "cx": 100, "cy": 100, "diameter": 40, "depth": 6,
+                                                                   "pattern": TRO, "adaptive_stepdown": 6}, 6.35),
+                           ("guitar body", "guitar.electric", {}, 6.35)):
+    a, b = fitted(op, prm, tool)
+    same = a["ok"] and b["ok"] and all(abs(a["cut_bounds"][k][i] - b["cut_bounds"][k][i]) < 0.02 for k in ("min", "max") for i in range(3))
+    check(same and b["lines"] < a["lines"] * {"trochoidal pocket": 0.95, "guitar body": 0.6}.get(lab, 0.5) and abs(b["time_s"] - a["time_s"]) < 0.05 * a["time_s"] + 2,
+          f"arc fit: {lab}: {a.get('lines')} -> {b.get('lines')} lines, same cut ({a.get('cut_bounds')} / {b.get('cut_bounds')}), "
+          f"time {a.get('time_s')} -> {b.get('time_s')} s {b.get('error', '')}")
+# the fitted path stays on the original: every original point within the tolerance of a densely sampled fitted path
+a, b = fitted("profile.cut", {"shape": "oval", "cx": 100, "cy": 100, "size_x": 80, "size_y": 40, "depth": 3, "tabs": 0})
+orig = [(m[1], m[2]) for m in motions(a["gcode"]) if m[0] == 1 and m[3] is not None and abs(m[3] + 3) < 1e-6]
+
+
+def dense(g, zc, h=0.02):
+    out, x, y, z, mode = [], None, None, None, 0
+    for raw in g.splitlines():
+        line = re.sub(r"\(.*?\)|;.*$", "", raw).strip()
+        w = dict((k, float(v)) for k, v in re.findall(r"([GXYZIJ])([-+]?[\d.]+)", line))
+        if "G" in w and w["G"] in (0, 1, 2, 3):
+            mode = int(w["G"])
+        if not any(k in w for k in "XYZ"):
+            continue
+        nx, ny, nz = w.get("X", x), w.get("Y", y), w.get("Z", z)
+        if x is not None and z is not None and abs(nz - zc) < 1e-6 and abs(z - zc) < 1e-6:
+            if mode == 1:
+                n = max(1, int(math.hypot(nx - x, ny - y) / h))
+                out += [(x + (nx - x) * k / n, y + (ny - y) * k / n) for k in range(n + 1)]
+            elif mode in (2, 3):
+                cx, cy = x + w.get("I", 0), y + w.get("J", 0)
+                rr, a0, a1 = math.hypot(x - cx, y - cy), math.atan2(y - cy, x - cx), math.atan2(ny - cy, nx - cx)
+                sw = (a1 - a0) % (2 * math.pi) if mode == 3 else -((a0 - a1) % (2 * math.pi))
+                n = max(2, int(abs(sw) * rr / h))
+                out += [(cx + rr * math.cos(a0 + sw * k / n), cy + rr * math.sin(a0 + sw * k / n)) for k in range(n + 1)]
+        x, y, z = nx, ny, nz
+    return out
+
+
+cells = {}
+for q in dense(b["gcode"], -3):
+    cells.setdefault((int(q[0]), int(q[1])), []).append(q)
+worst = max(min(math.hypot(q[0] - p[0], q[1] - p[1]) for i in (-1, 0, 1) for j in (-1, 0, 1)
+                for q in cells.get((int(p[0]) + i, int(p[1]) + j), [(1e9, 1e9)])) for p in orig)
+check(worst < 0.012 + 0.02, f"arc fit: the fitted oval stays within 0.01 mm of the original points (worst {worst:.4f})")
+a, b = fitted("profile.cut", {"shape": "circle", "cx": 2, "cy": 2, "diameter": 1, "depth": 0.04, "tabs": 0}, tool=0.05, units="in")
+check(b["ok"] and "G3" in b["gcode"] or "G2" in b["gcode"], f"arc fit: works in inches ({b.get('error', '')})")
+
+
+# ---- full-width feed (Machine): the feed eases where the bit is buried
+
+
+def feed_share(g, full):
+    """Share of the cutting length (below Z0, flat) fed slower than `full`."""
+    slow = tot = 0.0
+    x = y = z = None
+    f = None
+    mode = 0
+    for raw in g.splitlines():
+        line = re.sub(r"\(.*?\)|;.*$", "", raw).strip()
+        w = dict((k, float(v)) for k, v in re.findall(r"([GXYZIJF])([-+]?[\d.]+)", line))
+        if "G" in w and w["G"] in (0, 1, 2, 3):
+            mode = int(w["G"])
+        f = w.get("F", f)
+        if not any(k in w for k in "XYZ"):
+            continue
+        nx, ny, nz = w.get("X", x), w.get("Y", y), w.get("Z", z)
+        if x is not None and mode in (1, 2, 3) and z is not None and nz is not None and nz < -0.01 and abs(nz - z) < 1e-9:
+            L = math.hypot(nx - x, ny - y) if mode == 1 else math.hypot(w.get("I", 0), w.get("J", 0)) * 1.5
+            tot += L
+            if f < full - 1e-6:
+                slow += L
+        x, y, z = nx, ny, nz
+    return slow / tot if tot else 0.0
+
+
+base = dict(job("pocket.shape", {"shape": "rectangle", "cx": 100, "cy": 100, "size_x": 80, "size_y": 50, "depth": 5}), slot_feed=60)
+po = api.run_job(base)
+fs = sorted({float(v) for v in re.findall(r"F([\d.]+)", po.get("gcode", ""))})
+share = feed_share(po.get("gcode", ""), 1000)
+check(po["ok"] and min(f for f in fs if f > 300) <= 700 and 1000 in fs and 0.01 < share < 0.75,
+      f"full-width feed: an offset pocket eases its first ring and the corners, the side cuts keep the feed ({share:.0%} slower, feeds {fs[:8]})")
+pc = api.run_job(dict(job("profile.cut", {"shape": "circle", "cx": 100, "cy": 100, "diameter": 50, "depth": 3, "tabs": 0}), slot_feed=60))
+share = feed_share(pc.get("gcode", ""), 1000)
+check(pc["ok"] and share > 0.9, f"full-width feed: a profile groove is full width nearly all the way ({share:.0%} at the eased feed)")
+tr = api.run_job(dict(job("pocket.shape", {"shape": "rectangle", "cx": 100, "cy": 100, "size_x": 80, "size_y": 50, "depth": 12,
+                                            "pattern": TRO, "adaptive_stepdown": 12}), slot_feed=60))
+share = feed_share(tr.get("gcode", ""), 1000)
+check(tr["ok"] and share < 0.08, f"full-width feed: trochoidal loops almost never bury the bit ({share:.1%} eased)")
+off = api.run_job(job("pocket.shape", {"shape": "rectangle", "cx": 100, "cy": 100, "size_x": 80, "size_y": 50, "depth": 5}))
+check(po["time_s"] > off["time_s"] and po["cut_bounds"] == off["cut_bounds"], f"full-width feed: same cut, a little longer ({off['time_s']} -> {po['time_s']} s)")
+
+
+# ---- 0.15: Cutting / cheese board, Flutes / reeds
+
+
+def bj(op, params, kind="ball", **extra):
+    j = job(op, params)
+    j["tools"]["1"]["type"] = kind
+    j.update(extra)
+    return api.run_job(j)
+
+
+b0 = bj("project.board", {})
+check(b0["ok"] and box_is(b0, 10 - R, 5 - R, 390 + R, 255 + R, 0.05) and abs(b0["cut_bounds"]["min"][2] + 19.5) < 1e-6 and not b0["warnings"],
+      f"board: a 380 x 250 board cut out round its outline, through the 19 board ({b0.get('cut_bounds')}, {b0.get('error', '')}, {b0.get('warnings')})")
+gz = [m for m in motions(b0["gcode"]) if m[3] is not None and abs(m[3] + 5) < 1e-6]
+gx = [m[1] for m in gz]
+check(gz and abs(min(gx) - (10 + 20 - 1.825)) < 0.05 and abs(max(gx) - (390 - 20 + 1.825)) < 0.05,
+      f"board: the juice groove 10 wide, its middle 20 in, two passes ({gz and (min(gx), max(gx))})")
+b1 = bj("project.board", {"shape": "oval", "handles": "both ends", "hang_hole": 0})
+check(b1["ok"] and "2 handle slots" in " ".join(b1["notes"]), f"board: an oval with handle slots at both ends ({b1.get('notes')}, {b1.get('error', '')})")
+b2 = bj("project.board", {"shape": "paddle (handle)", "hang_hole": 12})
+check(b2["ok"] and abs(b2["cut_bounds"]["max"][0] - (390 + 120 + R)) < 0.05 and "hanging hole" in " ".join(b2["notes"]),
+      f"board: a paddle with a 120 handle and a hanging hole in it ({b2.get('cut_bounds')}, {b2.get('error', '')})")
+b3 = bj("project.board", {"groove_d": 30})
+check(not b3["ok"] and b3.get("fix") == {"set": {"groove_d": 6.3}}, f"board: a groove deeper than the board is refused with a fix ({b3.get('error')})")
+f0 = bj("surface.flutes", {})
+zs = [m[3] for m in motions(f0["gcode"]) if m[0] == 1 and m[3] is not None]
+check(f0["ok"] and abs(min(zs) + 3) < 1e-6 and len({round(z, 3) for z in zs}) > 10 and not f0["warnings"],
+      f"flutes: 7 flutes 3 deep with tapered (teardrop) ends ({f0.get('error', '')}, {f0.get('warnings')})")
+xs = sorted({round(m[1], 3) for m in motions(f0["gcode"]) if m[0] == 1 and m[3] is not None and abs(m[3] + 3) < 1e-6})
+check(len(xs) == 7 and all(abs((xs[i + 1] - xs[i]) - 120 / 7) < 1e-3 for i in range(6)), f"flutes: evenly spaced across the 120 ({xs})")
+f1 = bj("surface.flutes", {"direction": "along X", "ends": "stopped", "width": 10, "count": 5})
+check(f1["ok"] and abs(f1["cut_bounds"]["min"][0] - (25 + R)) < 1e-3 and abs(f1["cut_bounds"]["max"][0] - (175 - R)) < 1e-3,
+      f"flutes: stopped ends a radius in, along X, 10 wide in passes ({f1.get('cut_bounds')}, {f1.get('error', '')})")
+f2 = bj("surface.flutes", {"count": 30, "width": 6.35})
+check(not f2["ok"] and f2.get("fix", {}).get("set", {}).get("count") == 18, f"flutes: too many to fit is refused with a fix ({f2.get('error')})")
+f3 = bj("surface.flutes", {"style": "reeds", "depth": 2})
+check(f3["ok"] and abs(f3["cut_bounds"]["min"][2] + 2) < 0.4 and "reeds" in " ".join(f3["notes"]),
+      f"reeds: 7 rounded beads with a ball nose ({f3.get('cut_bounds')}, {f3.get('notes')}, {f3.get('error', '')})")
+f4 = bj("surface.flutes", {"style": "reeds"}, kind="flat")
+check(f4["ok"] and any("ball nose" in w for w in f4["warnings"]), f"reeds: a flat bit is warned about ({f4.get('warnings')})")
+
+
+# ---- 0.15: Hinge cups / shelf pins
+h0 = api.run_job(job("drill.cabinet", {}))
+cb = h0.get("cut_bounds") or {}
+spots = sorted({(round(m[1], 3), round(m[2], 3)) for m in motions(h0.get("gcode", "")) if m[3] is not None and abs(m[3] + 2) < 1e-6
+                and min(math.hypot(m[1] - 21.5, m[2] - c) for c in (100, 600)) > 17.6})
+check(h0["ok"] and abs(cb["min"][0] - (21.5 - 17.5 + R)) < 0.01 and abs(cb["min"][2] + 13) < 1e-6
+      and spots == [(31.0, 77.5), (31.0, 122.5), (31.0, 577.5), (31.0, 622.5)],
+      f"hinge cups: two 35 cups 21.5 in, 100 from the ends, 13 deep; screw marks 45 apart, 9.5 further in ({cb}, {spots})")
+h1 = api.run_job(job("drill.cabinet", {"hinges": 3, "hinge_side": "right", "x0": 400, "screws": "none"}))
+check(h1["ok"] and abs(h1["cut_bounds"]["max"][0] - (400 - 4 - R)) < 0.01 and "Y 100, 350, 600" in " ".join(h1["notes"]),
+      f"hinge cups: three on a right-hand hinge edge, spread evenly ({h1.get('cut_bounds')}, {h1.get('notes')})")
+s0 = api.run_job(job("drill.cabinet", {"make": "shelf pins"}, tool=5))
+holes = {(round(m[1], 3), round(m[2], 3)) for m in motions(s0.get("gcode", "")) if m[3] is not None and abs(m[3] + 10) < 1e-6}
+check(s0["ok"] and len(holes) == 32 and (37.0, 96.0) in holes and (363.0, 576.0) in holes,
+      f"shelf pins: 2 rows of 16 holes 32 apart, 37 in from front and back ({len(holes)}, {s0.get('error', '')})")
+s1 = api.run_job(job("drill.cabinet", {"make": "shelf pins"}, tool=3.175))
+check(s1["ok"] and "bored" in " ".join(s1["notes"]) and any(l.startswith(("G2", "G3")) for l in s1["gcode"].splitlines()),
+      f"shelf pins: a smaller bit bores the 5 holes with a helix ({s1.get('notes')})")
+s2 = api.run_job(job("drill.cabinet", {"make": "shelf pins"}))
+check(not s2["ok"] and "smaller than the 6.35 bit" in s2["error"], f"shelf pins: a bit bigger than the holes is refused ({s2.get('error')})")
+
+# ---- 0.15: Texture fill
+for pat in ("dimples", "hammered", "waves", "basket weave", "strokes"):
+    t0 = bj("surface.texture", {"pattern": pat})
+    cb = t0.get("cut_bounds") or {}
+    check(t0["ok"] and not t0["warnings"] and cb["min"][0] >= 10 - 1e-6 and cb["max"][0] <= 90 + 1e-6
+          and cb["min"][1] >= 25 - 1e-6 and cb["max"][1] <= 75 + 1e-6 and abs(cb["min"][2] + 1.5) < 0.01,
+          f"texture {pat}: inside the 80 x 50, 1.5 deep with a ball nose ({cb}, {t0.get('warnings')}, {t0.get('error', '')})")
+t1 = bj("surface.texture", {"pattern": "hammered", "seed": 7})
+t2 = bj("surface.texture", {"pattern": "hammered", "seed": 7})
+t3 = bj("surface.texture", {"pattern": "hammered", "seed": 8})
+check(t1["gcode"] == t2["gcode"] and t1["gcode"] != t3["gcode"], "texture: the same seed gives the same marks, another seed different ones")
+t4 = bj("surface.texture", {"margin": 40})
+check(not t4["ok"] and "margin" in t4["error"], f"texture: a margin that eats the shape is refused ({t4.get('error')})")
+t5 = bj("surface.texture", {}, kind="flat")
+check(t5["ok"] and any("flat bit" in w for w in t5["warnings"]), f"texture: a flat bit is warned about ({t5.get('warnings')})")
+
+# ---- 0.15: Tight nesting of copies
+for shape, extra in (("polygon", {"poly_sides": 3, "across": 60}), ("star", {"points": 5, "across": 70})):
+    pj = {"shape": shape, **extra, "side": "outside", "depth": 3, "fill": True, "copy_gap": 4}
+    g0 = api.run_job(dict(job("profile.cut", pj), stock_w=400, stock_d=300))
+    t0 = api.run_job(dict(job("profile.cut", {**pj, "fill_mode": "tight"}), stock_w=400, stock_d=300))
+    gn = re.search(r"(\d+) copies \(", " ".join(g0.get("notes", [])))
+    tn = re.search(r"(\d+) copies nested tight", " ".join(t0.get("notes", [])))
+    cb = t0.get("cut_bounds") or {}
+    check(t0["ok"] and gn and tn and int(tn.group(1)) > int(gn.group(1)) and cb["max"][0] <= 400 + 1e-6 and cb["max"][1] <= 300 + 1e-6,
+          f"nest: {shape}s fill the 400 x 300 tighter than a grid ({t0.get('notes')}, {g0.get('notes')}, {cb})")
+t1 = api.run_job(dict(job("profile.cut", {"shape": "rectangle", "size_x": 80, "size_y": 50, "side": "outside", "depth": 3,
+                                          "fill": True, "fill_mode": "tight"}), stock_w=400, stock_d=300))
+check(t1["ok"] and "nested tight" not in " ".join(t1["notes"]), f"nest: rectangles stay a plain grid (nothing gained) ({t1.get('notes')})")
+t2 = api.run_job(dict(job("profile.cut", {"shape": "rectangle", "size_x": 60, "size_y": 200, "side": "outside", "depth": 3,
+                                          "fill": True, "fill_mode": "tight, may turn 90°", "place": "bottom-left"}), stock_w=470, stock_d=180))
+check(t2["ok"] and "4 copies nested tight (turned 90" in " ".join(t2["notes"]), f"nest: long parts on a short sheet turn 90° when allowed ({t2.get('notes')}, {t2.get('error')})")
+
+# ---- 0.15: Rest from what the earlier steps really cut
+def two(p1, p2, t1, t2):
+    return {"name": "t", "units": "mm", "safe_z": 7, "clearance": 1, "rapid_rate": 3000,
+            "tools": {"1": t1, "2": t2},
+            "steps": [{"op": "pocket.shape", "tool": 1, "params": p1}, {"op": "pocket.shape", "tool": 2, "params": p2}]}
+BIG, SMALL = {"name": "b", "diameter": 12.7, "rpm": 18000}, {"name": "s", "diameter": 3.175, "rpm": 18000}
+RP = {"shape": "rectangle", "size_x": 100, "size_y": 60, "depth": 5}
+r0 = api.run_job(two(RP, {**RP, "rest_prev": True}, BIG, SMALL))
+g2 = r0["gcode"][r0["gcode"].index("(2:"):] if r0["ok"] else ""
+xs = [float(v) for v in re.findall(r"X([-\d.]+)", g2)]
+check(r0["ok"] and xs and all(x < 7 or x > 93 for x in xs) and "only what the earlier steps left" in " ".join(r0["notes"]),
+      f"rest from earlier steps: after a 12.7 bit only the corners are cut ({min(xs or [0])}..{max(xs or [0])})")
+r1 = api.run_job(two(RP, {**RP, "size_x": 60, "size_y": 30, "rest_prev": True}, SMALL, SMALL))
+check(r1["step_errors"] and "already cleared all" in r1["step_errors"][0]["error"], f"rest from earlier steps: nothing left is said ({r1.get('step_errors')})")
+r2 = api.run_job(two(RP, {**RP, "depth": 8, "rest_prev": True}, BIG, SMALL))
+check(r2["ok"] and any("no earlier step reaches this depth" in w for w in r2["warnings"]), f"rest from earlier steps: deeper than they went clears it all ({r2.get('warnings')})")
+r3 = api.run_job(two({**RP, "stepover": 60}, {**RP, "rest_prev": True}, {"name": "ball", "diameter": 6.35, "rpm": 18000, "type": "ball"},
+                     {"name": "f", "diameter": 6.35, "rpm": 18000}))
+check(r3["ok"] and "only what the earlier steps left" in " ".join(r3["notes"]), f"rest from earlier steps: a flat bit takes the ridges a ball nose left ({r3.get('notes')})")
+
 print("\n" + (f"{fails} FAILED" if fails else "all passed"))
 sys.exit(1 if fails else 0)

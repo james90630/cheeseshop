@@ -12,6 +12,7 @@ tools/sync_vendor.py); see README.md.
 import os
 import shutil
 import subprocess
+import time
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -54,10 +55,22 @@ def main():
         else:
             print("note: harfbuzzjs is not in out/node_modules, so outline-font lettering is not tested "
                   "(npm install --prefix out harfbuzzjs@1.6.4 adds it)")
-        subprocess.run([sys.executable, os.path.join(HERE, "tests", "t_ops.py"), x], check=True, env=env)
+        # the op checks and the scanner's samples run side by side (each takes minutes)
         smp = os.path.join(OUT, "samples")   # the scanner: its cases, then every op's G-code must scan clean
-        subprocess.run([sys.executable, os.path.join(HERE, "tests", "mk_samples.py"), x, smp], check=True, env=env)
+        if os.path.isdir(smp):
+            shutil.rmtree(smp)
+        t0 = time.time()
+        with open(os.path.join(OUT, "samples.log"), "w", encoding="utf-8") as slog:
+            ms = subprocess.Popen([sys.executable, os.path.join(HERE, "tests", "mk_samples.py"), x, smp], env=env,
+                                  stdout=slog, stderr=subprocess.STDOUT)
+            ops_rc = subprocess.run([sys.executable, os.path.join(HERE, "tests", "t_ops.py"), x], env=env).returncode
+            ms_rc = ms.wait()
+        print(open(os.path.join(OUT, "samples.log"), encoding="utf-8").read().strip())
+        print(f"op checks and samples: {time.time() - t0:.0f} s")
+        if ops_rc or ms_rc:
+            raise SystemExit("op checks failed" if ops_rc else "making the samples failed (out/samples.log)")
         subprocess.run(["node", os.path.join(HERE, "tests", "t_scan.js"), smp], check=True)
+        subprocess.run(["node", os.path.join(HERE, "tests", "t_resume.js"), smp], check=True)
     # the scanner on its own: a page for GitHub Pages and the Claude artifact
     step(os.path.join(HERE, "tools", "mk_scanner.py"), page, os.path.join(OUT, "gscan.html"), os.path.join(OUT, "gscan-artifact.html"))
     if "--release" in sys.argv:
