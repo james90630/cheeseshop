@@ -25,7 +25,17 @@ ADVANCED = {"feed", "plunge", "direction", "stepdown", "stepover", "entry", "ram
             "tabW", "tabH", "tabWidth", "tabHeight", "kerning", "ligatures", "contextual", "swash", "salt", "ss",
             "features", "tracking", "lineSpacing", "guideOffset", "flip", "mirror", "slotStep", "allow", "band",
             "gap", "partGap", "rotateOn", "finish_stepover", "allowance", "toolSmooth", "denoise", "gamma"}
-PLACE_KEYS = set(PLACE)
+# ... and copies: the step repeated in a grid (or as many as fit on the stock), the job does it too
+COPIES = {
+    "copies_x": {"type": "int", "label": "Copies across (X)", "default": 1, "min": 1, "max": 100,
+                 "help": "the step repeated side by side"},
+    "copies_y": {"type": "int", "label": "Copies up (Y)", "default": 1, "min": 1, "max": 100},
+    "copy_gap": {"type": "length", "label": "Gap between copies", "default": 5, "min": 0,
+                 "help": "between the cuts of neighbouring copies (bit width included)"},
+    "fill": {"type": "bool", "label": "Fill the stock", "default": False,
+             "help": "as many copies as fit on the stock (Stock step) from where this one is; put it in a corner with Origin"},
+}
+PLACE_KEYS = set(PLACE) | set(COPIES)
 
 
 def advanced(key, spec):
@@ -46,7 +56,8 @@ def _discover():
             oid = mod.META["id"]
             if oid in _REGISTRY:
                 raise RuntimeError(f"duplicate op id {oid}")
-            mod.PARAMS = {k: advanced(k, v) for k, v in {**PLACE, **{k: tool_feed(k, v) for k, v in mod.PARAMS.items()}}.items()}
+            mod.PARAMS = {k: advanced(k, v) for k, v in {**PLACE, **{k: tool_feed(k, v) for k, v in mod.PARAMS.items()},
+                                                          **COPIES}.items()}
             _REGISTRY[oid] = mod
 
 

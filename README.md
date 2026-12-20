@@ -63,11 +63,12 @@ converts every number.
 
 | Group | Operations |
 | --- | --- |
-| Cut out | **Profile cut** (rectangle, rounded rectangle, circle, oval, slot, polygon, star, drawing (SVG / DXF), lettering), Slot: straight, Groove: arc / circle |
-| Pockets & holes | Pocket: rectangle, Pocket: circle / bore, Drill holes, Drill grid, Bolt circle, Vent / grill holes, Counterbore |
+| Cut out | **Profile cut** (rectangle, rounded rectangle, circle, oval, slot, polygon, star, drawing (SVG / DXF), lettering), Edge: chamfer / round-over, Slot: straight, Groove: arc / circle |
+| Pockets & holes | **Pocket: any shape** (islands, adaptive, rest, dogbones), Pocket: rectangle, Pocket: circle / bore, Drill holes, Drill grid, Bolt circle, Vent / grill holes, Counterbore, Thread mill / helical bore, Keyhole hanger |
+| Joinery | Finger joint (boards A / B), Half lap, Mortise, Tenon, Bow-tie key and pocket |
 | Carve & engrave | Lettering (font library, text along curves), V-carve (SVG / DXF / built-in ornaments), V-carve inlay (pocket + plug), Scroll frame, Ruler scale, Dial ticks |
 | Surface | Facing, Dome / dish, Image relief (picture → 3D carving) |
-| Projects | Box panels, Box: V-bit mitre, Phone stand, Phone stand: landscape, Speaker box, Rudder sensor housing (AS5600), Electric guitar (body, neck, fretboard) |
+| Projects | Parts tray / sign blank, Box panels, Box: V-bit mitre, Phone stand, Phone stand: landscape, Speaker box, Rudder sensor housing (AS5600), Electric guitar (body, neck, fretboard) |
 | Test | Test pattern |
 
 **Profile cut** cuts out (outside the line), cuts a hole (inside) or follows the line, to a depth
@@ -75,7 +76,22 @@ or through the stock with tabs. Only the size fields for the chosen shape show. 
 the old Rectangle profile or Shape cutout still open and cut the same; those two are just no
 longer in the list.
 
-Every op also has an **Origin** (put the cut's centre, a corner or an edge middle at Place X/Y).
+Every op also has an **Origin** (put the cut's centre, a corner or an edge middle at Place X/Y)
+and **Copies** (a grid of copies, or fill the stock).
+
+**Pocket: any shape** clears any outline and leaves islands standing. Corners can be dogboned or
+T-boned (also on Pocket: rectangle and Profile cut) so square parts fit. *Adaptive* cuts a narrow
+middle, then thin rings at a deep stepdown; *Rest* cuts only what a bigger, earlier bit left. Profile
+cut's finish allowance adds one pass on the line with lead-in / lead-out arcs.
+
+**Shop features** (G-code toolbar and Machine):
+
+- **Probe**: Z probe at each tool change, and Z or an XYZ corner probe at the start (touch plate).
+- **Per bit**: a zip with one .nc per tool run.
+- **Send**: uploads to a FluidNC controller over WiFi (open the page from a file; from the https
+  site it downloads and opens the controller's WebUI).
+- **Setup sheet**: stock, zero, bits in order, steps, times and cost, ready to print.
+- **Templates**: add a built-in or saved set of steps (cutting board, coasters, sign, box joint…) in one go.
 
 ### Lettering
 

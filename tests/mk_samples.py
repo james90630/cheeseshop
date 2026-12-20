@@ -105,4 +105,32 @@ for name, opid, params, dia, kind in LETTERS:
             raise SystemExit(f"{name} {post}: {r['error']}")
         open(os.path.join(out, f"{name}-{post}.nc"), "w", encoding="utf-8").write(r["gcode"])
         n += 1
+# 0.13: the new ops' other settings, dogbones, finish passes, copies and touch-plate probing
+FLAT, BALL, V90 = (6.35, "flat", 0), (6.35, "ball", 0), (12.7, "vbit", 90)
+NEW = [("pocket-star-dogbone", "pocket.shape", {"shape": "star", "dogbone": "dogbone"}, FLAT, {}),
+       ("pocket-adaptive", "pocket.shape", {"pattern": "adaptive (light, deep)", "depth": 10, "shape": "oval"}, FLAT, {}),
+       ("pocket-finish-tbone", "pocket.shape", {"finish": 0.5, "dogbone": "T-bone"}, FLAT, {}),
+       ("pocket-rest", "pocket.shape", {"rest": 12.7}, (3.175, "flat", 0), {}),
+       ("pocket-plate-islands", "pocket.shape", {"shape": "drawing (SVG / DXF)", "file": {"name": "plate.dxf", "text": PLATE}}, FLAT, {}),
+       ("profile-finish-lead", "profile.cut", {"shape": "star", "through": True, "finish": 0.5}, FLAT, {"stock_t": 12}),
+       ("profile-dogbone-inside", "profile.cut", {"shape": "rectangle", "side": "inside", "dogbone": "dogbone"}, FLAT, {}),
+       ("pocket-rect-dogbone", "pocket.rect", {"dogbone": "dogbone"}, FLAT, {}),
+       ("edge-roundover-ball", "edge.profile", {"edge": "round-over", "size": 6}, BALL, {}),
+       ("edge-chamfer-vbit", "edge.profile", {}, V90, {}),
+       ("thread-internal", "thread.mill", {"mode": "internal thread", "diameter": 20}, (8, "flat", 0), {}),
+       ("thread-external", "thread.mill", {"mode": "external thread", "diameter": 20}, FLAT, {}),
+       ("tray-sign", "project.tray", {"kind": "sign blank"}, FLAT, {}),
+       ("copies-fill", "pocket.circle", {"cx": 20, "cy": 20, "diameter": 20, "fill": True}, FLAT, {"stock_w": 120, "stock_d": 80})]
+NEW += [(f"joint-{j.split(':')[0].replace(' ', '-')}{'-b' if j.endswith('B') else ''}", "joint.cut", {"joint": j}, FLAT, {})
+        for j in ("finger joint: board A", "finger joint: board B", "half lap", "tenon", "mortise", "bow-tie pocket", "bow-tie key")]
+for name, opid, params, (dia, kind, ang), extra in NEW:
+    tool = {"name": "t1", "diameter": dia, "rpm": 18000, "type": kind, "angle": ang, "feed": 1000, "plunge": 300}
+    for post in ("grbl", "fluidnc", "linuxcnc"):
+        job = dict({"name": name, "units": "mm", "safe_z": 5, "clearance": 1, "rapid_rate": 3000, "post": post,
+                    "tools": {"1": tool}, "steps": [{"op": opid, "tool": 1, "params": params}]}, **extra)
+        r = api.run_job(job, post)
+        if not r["ok"]:
+            raise SystemExit(f"{name} {post}: {r['error']}")
+        open(os.path.join(out, f"{name}-{post}.nc"), "w", encoding="utf-8").write(r["gcode"])
+        n += 1
 print(n, "files ->", out)

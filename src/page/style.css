@@ -341,3 +341,10 @@ details.more .subh{font:600 11px var(--label);letter-spacing:.08em;text-transfor
 .msgs .fixit:hover{background:var(--gold);border-color:var(--gold);color:var(--accent-ink)}
 .step.flash{box-shadow:0 0 0 2px var(--gold-hi);transition:box-shadow .3s}
 .toolbtns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+
+.tpl{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:14px;padding-top:10px;border-top:1px dashed var(--line, #444)}
+.tpl .l{font:600 11px var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.tpl select{flex:1;min-width:200px}
+.tplrow{display:flex;gap:6px;flex:1;min-width:240px}
+.tplrow input{flex:1;min-width:120px}
+#pane-job > .subh{font:600 11px var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:14px 0 4px}

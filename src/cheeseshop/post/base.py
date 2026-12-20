@@ -13,6 +13,57 @@ class Post:
         self.safe_z = safe_z
         self.dec = 3 if units == "mm" else 4
         self._num = {}
+        self.configure({})
+
+    def configure(self, job, corner=(0.0, 0.0)):
+        """Touch-plate probing and the tool change position, from the job's Machine settings.
+        corner: where the stock's front-left corner is in work coordinates (the XYZ probe zeroes on it)."""
+        k = 1.0 if self.units == "mm" else 1 / 25.4
+        num = lambda key, d: float(job.get(key)) if job.get(key) not in (None, "") else d * k
+        self.probe_start = job.get("probe_start", "none")     # none | Z | XYZ corner
+        self.probe_change = job.get("tool_change", "pause") == "probe Z"
+        self.plate_t = num("plate_t", 15)
+        self.plate_lip = num("plate_lip", 10)
+        self.probe_f = num("probe_feed", 100)
+        self.probe_dist = 25 * k
+        self.back = 2 * k
+        tx, ty = job.get("tc_x"), job.get("tc_y")
+        self.tc_xy = (float(tx), float(ty)) if job.get("tc_at") and tx not in (None, "") and ty not in (None, "") else None
+        self.corner = corner
+        return self
+
+    # -- touch plate --
+    def _probe_z(self):
+        n, b = self.n, self.back
+        return ["G91", f"G38.2 Z-{n(self.probe_dist)} F{n(self.probe_f)}", f"G0 Z{n(b)}",
+                f"G38.2 Z-{n(2 * b)} F{n(self.probe_f / 4)}", "G90", f"G10 L20 P0 Z{n(self.plate_t)}",
+                f"G0 Z{n(max(self.safe_z, self.plate_t + 5 * self.back / 2))}"]
+
+    def probe_lines(self, m, start):
+        """Probing after a tool is loaded: Z on the plate (start or change), or the XYZ corner (start)."""
+        mode = self.probe_start if start else ("Z" if self.probe_change else "none")
+        if mode == "none":
+            return []
+        n, b, r = self.n, self.back, m.diameter / 2
+        if mode != "XYZ corner":
+            return [self.comment("Touch plate on the stock under the bit, clip on, then resume"), "M0", *self._probe_z(),
+                    self.comment("Take the touch plate and clip away, then resume"), "M0"]
+        up, drop, travel = 5 * b / 2, self.plate_t + b, self.probe_dist
+        cx, cy = self.corner
+        out = [self.comment("Corner touch plate on the front-left corner of the stock, the bit over the plate, clip on, then resume"),
+               "M0", *self._probe_z()[:-1], "G91", f"G0 Z{n(up)}"]
+        for ax, other, at in (("X", None, cx), ("Y", "X", cy)):
+            if other:   # back over the plate before going round it the other way
+                out += ["G90", f"G0 {other}{n(cx + 2 * self.plate_lip)}", "G91"]
+            out += [f"G0 {ax}-{n(travel)}", f"G0 Z-{n(up + drop)}", f"G38.2 {ax}{n(travel)} F{n(self.probe_f)}",
+                    f"G0 {ax}-{n(b)}", f"G38.2 {ax}{n(2 * b)} F{n(self.probe_f / 4)}", "G90",
+                    f"G10 L20 P0 {ax}{n(at - self.plate_lip - r)}", "G91", f"G0 {ax}-{n(b)}", f"G0 Z{n(up + drop)}"]
+        out += ["G90", f"G0 Z{n(max(self.safe_z, self.plate_t + up))}",
+                self.comment("Take the touch plate and clip away, then resume"), "M0"]
+        return out
+
+    def tool_lines(self, m):
+        return self.tool_change(m) + self.probe_lines(m, m.first)
 
     # -- formatting --
     def n(self, v):
@@ -43,7 +94,8 @@ class Post:
         desc = f"T{m.number} {m.name} D{self.n(m.diameter)}"
         if m.first:
             return [self.comment(f"Load tool {desc}")]
-        return ["M5", f"G0 Z{self.n(self.safe_z)}",
+        xy = [f"G0 X{self.n(self.tc_xy[0])} Y{self.n(self.tc_xy[1])}"] if self.tc_xy else []
+        return ["M5", f"G0 Z{self.n(self.safe_z)}", *xy,
                 self.comment(f"Change to {desc}, then resume"), "M0"]
 
     def spindle(self, m):
@@ -106,7 +158,7 @@ class Post:
             elif k == "dwell":
                 out += self.dwell(m)
             elif k == "tool":
-                out += self.tool_change(m)
+                out += self.tool_lines(m)
                 if not m.first:
                     pos[2] = None  # operator may have touched off; force Z on next move
             elif k == "spindle":

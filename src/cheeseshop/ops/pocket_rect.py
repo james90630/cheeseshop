@@ -3,6 +3,7 @@ from ..core.ir import Toolpath
 from ..core.paths import relocate, z_levels, approach, ramp_entry, rect_corners, helix_down
 from ..core.schema import ParamError
 from . import _common as c
+from ._pocket import DOGBONE
 
 META = {"id": "pocket.rect", "name": "Pocket: rectangle", "category": "Pockets",
         "blurb": "Clear a rectangular recess to a depth",
@@ -24,7 +25,30 @@ PARAMS = {
     **c.entry("plunge", "ramp", "helix"),
     **c.RAMP,
     **c.FINISH,
+    **DOGBONE,
 }
+
+
+def bones(pts, wall, pocket, style, r):
+    """The wall pass with a dogbone (or T-bone) at each corner: out to touch the corner and back."""
+    if style == "round":
+        return pts
+    (wx0, wy0, wx1, wy1), (px0, py0, px1, py1) = wall, pocket
+    across = (px1 - px0) >= (py1 - py0)   # T-bone: along the longer side
+    out = []
+    for x, y in pts:
+        out.append((x, y))
+        for (vx, vy), (cx, cy) in (((wx0, wy0), (px0, py0)), ((wx1, wy0), (px1, py0)), ((wx1, wy1), (px1, py1)), ((wx0, wy1), (px0, py1))):
+            if abs(x - vx) < 1e-9 and abs(y - vy) < 1e-9 and (x, y) not in out[:-1]:
+                if style == "dogbone":
+                    k = r / math.sqrt(2)
+                    to = (cx + math.copysign(k, vx - cx), cy + math.copysign(k, vy - cy))
+                elif across:
+                    to = (cx, vy)
+                else:
+                    to = (vx, cy)
+                out += [to, (x, y)]
+    return out
 
 
 def generate(p, ctx):
@@ -38,6 +62,7 @@ def generate(p, ctx):
     if wx0 > wx1 + 1e-9 or wy0 > wy1 + 1e-9:
         raise ParamError(f"pocket is smaller than the {ctx.tool.diameter:g} tool",
                          fix={"bit_under": min(p["width"], p["length"])})
+    box = (p["x"], p["y"], p["x"] + p["width"], p["y"] + p["length"])
     cx0, cy0, cx1, cy1 = wx0 + fa, wy0 + fa, wx1 - fa, wy1 - fa
     if cx0 > cx1 + 1e-9 or cy0 > cy1 + 1e-9:
         raise ParamError("finish allowance is too big for this pocket", fix={"set": {"finish": 0}})
@@ -93,7 +118,10 @@ def generate(p, ctx):
                 tp.feed(cx0 if fwd else cx1, y, f=p["feed"])
                 tp.feed(cx1 if fwd else cx0, y, f=p["feed"])
                 fwd = not fwd
-            for x, y in rect_corners(*loops[-1], ccw):  # wall pass in the chosen direction
+            wpts = rect_corners(*loops[-1], ccw)  # wall pass in the chosen direction
+            if fa <= 0:
+                wpts = bones(wpts, (wx0, wy0, wx1, wy1), box, p["dogbone"], r)
+            for x, y in wpts:
                 tp.feed(x, y, f=p["feed"])
         else:
             last = len(loops) - 1
@@ -101,6 +129,8 @@ def generate(p, ctx):
                 pts = rect_corners(*lp, ccw)
                 if p["pattern"] == "spiral" and i < last:
                     pts = pts[:-1]  # don't close the loop: run straight on to the next one out
+                if i == last and fa <= 0:
+                    pts = bones(pts, (wx0, wy0, wx1, wy1), box, p["dogbone"], r)
                 for x, y in pts:
                     tp.feed(x, y, f=p["feed"])
         z_prev = z
@@ -110,6 +140,6 @@ def generate(p, ctx):
         tp.rapid(wx0, wy0)
         for z in z_levels(ctx.top, p["depth"], p["stepdown"]):
             tp.feed(z=z, f=p["plunge"])
-            for x, y in rect_corners(wx0, wy0, wx1, wy1, ccw):
+            for x, y in bones(rect_corners(wx0, wy0, wx1, wy1, ccw), (wx0, wy0, wx1, wy1), box, p["dogbone"], r):
                 tp.feed(x, y, f=p["feed"])
     return tp

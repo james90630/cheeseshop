@@ -24,7 +24,8 @@ BITS = {"vcarve.design": {"vbit"}, "vcarve.inlay": {"vbit", "flat"}, "frame.scro
         "path.arc": {"flat", "ball", "vbit"}, "slot.line": {"flat", "ball", "vbit"},
         "drill.points": {"flat", "drill"}, "drill.grid": {"flat", "drill"}, "drill.boltcircle": {"flat", "drill"},
         "drill.grill": {"flat", "drill"}, "guitar.electric": {"flat", "ball"},
-        "text.lettering": {"vbit", "ball", "flat"}}
+        "text.lettering": {"vbit", "ball", "flat"}, "edge.profile": {"vbit", "ball", "flat"},
+        "thread.mill": {"flat", "ball"}}
 BIT_NAME = {"flat": "flat end mill", "ball": "ball nose", "vbit": "V-bit", "drill": "drill"}
 
 
@@ -67,6 +68,21 @@ def shift(tp, dx, dy):
     if tp.x is not None:
         tp.x += dx
         tp.y += dy
+
+
+def replicate(sub, nx, ny, px, py, safe_z):
+    """The step's moves nx x ny times, px / py apart, row by row back and forth."""
+    out = Toolpath()
+    for j in range(ny):
+        for i in (range(nx) if j % 2 == 0 else range(nx - 1, -1, -1)):
+            c = Toolpath()
+            c.moves = list(sub.moves)
+            c.x, c.y, c.z = sub.x, sub.y, sub.z
+            shift(c, i * px, j * py)
+            if out.moves:
+                out.rapid(z=safe_z)
+            out.extend(c)
+    return out
 
 
 CELL = 2.0   # mm, grid for the overlap check
@@ -134,6 +150,7 @@ def build(job: dict):
     occupied = []
     spans = []
     stock_t = float(job.get("stock_t") or 0)
+    stock_wd = (float(job.get("stock_w") or 0), float(job.get("stock_d") or 0))
     steps = [s for s in job.get("steps", []) if s.get("enabled", True)]
     if not steps:
         raise JobError("add an operation to generate G-code")
@@ -150,7 +167,7 @@ def build(job: dict):
         label = f"step {idx} ({mod.META['name']})"
         try:
             cut = _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direction, spinup,
-                        stock_t, areas, warnings, notes, occupied, spans)
+                        stock_t, areas, warnings, notes, occupied, spans, stock_wd)
         except (ValueError, KeyError, TypeError) as e:   # ParamError is a ValueError
             msg = e.args[0] if e.args else e
             step_errors.append({"step": idx, "error": f"{label}: {msg}", "fix": getattr(e, "fix", None)})
@@ -166,7 +183,7 @@ def build(job: dict):
 
 
 def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direction, spinup,
-          stock_t, areas, warnings, notes, occupied, spans):
+          stock_t, areas, warnings, notes, occupied, spans, stock_wd=(0.0, 0.0)):
     """Adds one step's moves to tp; returns the tool now in the spindle. Raises ParamError (and
     adds nothing to tp) when the step can't be cut."""
     tn = int(step.get("tool", 1))
@@ -189,7 +206,8 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
     # an unchanged step (same op, settings, tool, heights - and the steps above, for an op that
     # fits itself round them) is not generated again: editing one step reruns only that step
     key = hash(json.dumps([mod.META["id"], params, vars(tool), safe_z, clearance, direction,
-                           areas if getattr(mod, "USES_PREV", False) else None], sort_keys=True, default=str))
+                           areas if getattr(mod, "USES_PREV", False) else None,
+                           stock_wd if params.get("fill") else None], sort_keys=True, default=str))
     hit = _STEPS.get(key)
     if hit is None:
         sub = mod.generate(params, ctx)   # before anything goes into tp, so a failing step leaves no trace
@@ -198,6 +216,22 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
             if box:
                 ax, ay = anchor(box, params["place"])
                 shift(sub, params["place_x"] - ax, params["place_y"] - ay)
+        nx, ny = params.get("copies_x", 1), params.get("copies_y", 1)
+        if params.get("fill") or nx * ny > 1:
+            box = cut_box(sub, tool.radius)
+            if box:
+                gap = params.get("copy_gap", 0)
+                bw, bh = box[2] - box[0] + gap, box[3] - box[1] + gap
+                if params.get("fill"):
+                    sw, sd = stock_wd
+                    if not (sw > 0 and sd > 0):
+                        raise ParamError("Fill the stock needs the stock width and depth: set them in the Stock step",
+                                         fix={"goto": "stock"})
+                    nx = max(1, int((sw - box[0] + gap + 1e-6) // bw))
+                    ny = max(1, int((sd - box[1] + gap + 1e-6) // bh))
+                if nx * ny > 1:
+                    sub = replicate(sub, nx, ny, bw, bh, safe_z)
+                    ctx.note(f"{nx * ny} copies ({nx} x {ny}), {bw:g} x {bh:g} apart")
         hit = (list(sub.moves), (sub.x, sub.y, sub.z), list(ctx.warnings), list(ctx.notes),
                cut_cells(sub, ctx.top), cut_box(sub, tool.radius))
         if len(_STEPS) >= 48:

@@ -1111,5 +1111,155 @@ if HAS_HB:
 else:
     print("note  outline-font lettering not tested: no HarfBuzz (npm install --prefix out harfbuzzjs@1.6.4)")
 
+# ---- 0.13: Pocket: any shape, dogbones, finish + lead arcs, edges, joints, keyhole, threads, tray, copies, probing ----
+def ps(params, tool=6.35, kind="flat", **extra):
+    j = job("pocket.shape", dict({"cx": 100, "cy": 100}, **params), tool)
+    j["tools"]["1"]["type"] = kind
+    j.update(extra)
+    return api.run_job(j)
+r = ps({"shape": "rectangle", "size_x": 80, "size_y": 50, "depth": 5})
+check(box_is(r, 60 + R, 75 + R, 140 - R, 125 - R) and abs(r["cut_bounds"]["min"][2] + 5) < 1e-6,
+      f"pocket any shape: an 80 x 50 rectangle, the bit a radius inside the walls, 5 deep ({r.get('cut_bounds')}, {r.get('error', '')})")
+mv = motions(r["gcode"])
+plunges, low = 0, 0.0
+for a, b in zip(mv, mv[1:]):
+    if b[3] is not None and a[3] is not None and b[3] < low - 0.6 and (a[1], a[2]) == (b[1], b[2]):
+        plunges += 1   # straight down into wood no level has cleared yet
+    if b[3] is not None:
+        low = min(low, b[3])
+check(plunges == 0, f"pocket any shape: every level ramps in along a ring (no straight plunges into wood: {plunges})")
+r = ps({"shape": "circle", "diameter": 50})
+check(box_is(r, 75 + R, 75 + R, 125 - R, 125 - R, 0.05), f"pocket any shape: a 50 circle ({r.get('cut_bounds')})")
+r = ps({"shape": "drawing (SVG / DXF)", "file": {"name": "part.dxf", "text": PART}, "depth": 3})
+cuts = [(m[1], m[2]) for m in motions(r["gcode"]) if m[0] == 1 and m[3] is not None and abs(m[3] + 3) < 1e-6]
+hole = [c for c in cuts if math.hypot(c[0] - 80, c[1] - 100) < 8 + R - 0.02]
+check(r["ok"] and cuts and not hole, f"pocket any shape: a circle inside the plate is an island, left standing ({len(hole)} cuts in it)")
+rd = ps({"shape": "rectangle", "size_x": 80, "size_y": 50, "dogbone": "dogbone"})
+cb = rd["cut_bounds"]
+check(rd["ok"] and abs(cb["min"][0] - (60 + R / math.sqrt(2))) < 0.01 and "4 dogbones" in " ".join(rd["notes"]),
+      f"pocket any shape: dogbones reach R/sqrt2 from each corner ({cb and cb['min']}, {rd.get('notes')})")
+rt = ps({"shape": "rectangle", "size_x": 80, "size_y": 50, "dogbone": "T-bone"})
+check(rt["ok"] and abs(rt["cut_bounds"]["min"][0] - 60) < 0.01 and abs(rt["cut_bounds"]["min"][1] - (75 + R)) < 0.01,
+      f"pocket any shape: T-bones run along the longer side into the corner ({rt.get('cut_bounds')})")
+ra = ps({"shape": "rectangle", "size_x": 80, "size_y": 50, "depth": 12, "pattern": "adaptive (light, deep)", "adaptive_stepdown": 12})
+check(ra["ok"] and abs(ra["cut_bounds"]["min"][2] + 12) < 1e-6, f"pocket any shape: adaptive reaches the depth ({ra.get('error', '')})")
+zs = sorted({round(m[3], 3) for m in motions(ra["gcode"]) if m[0] == 1 and m[3] is not None and m[3] < 0})
+check(-1.5 in zs and -12 in zs, f"pocket any shape: adaptive = a middle at the usual stepdown, then rings at full depth ({zs[:6]})")
+rf = ps({"shape": "circle", "diameter": 50, "finish": 0.5})
+check(rf["ok"] and box_is(rf, 75 + R, 75 + R, 125 - R, 125 - R, 0.05), "pocket any shape: with a finish allowance the walls still end up exact")
+rr = ps({"shape": "rectangle", "size_x": 80, "size_y": 50, "rest": 12.7}, tool=3.175)
+full = ps({"shape": "rectangle", "size_x": 80, "size_y": 50}, tool=3.175)
+check(rr["ok"] and rr["time_s"] < full["time_s"] / 4 and "only what the 12.7 bit left" in " ".join(rr["notes"]),
+      f"pocket any shape: rest machining clears only the corners a 1/2in bit left ({rr.get('time_s')} vs {full.get('time_s')} s)")
+r = ps({"shape": "rectangle", "size_x": 80, "size_y": 50, "rest": 3})
+check(not r["ok"] and "bigger than" in r["error"] and r.get("fix") == {"set": {"rest": 0}}, f"pocket any shape: a rest bit smaller than this one: {r.get('error')}")
+r = ps({"shape": "circle", "diameter": 4})
+check(not r["ok"] and "narrower than" in r["error"], f"pocket any shape: smaller than the bit: {r.get('error')}")
+r = api.run_job(job("pocket.rect", {"dogbone": "dogbone"}))
+check(r["ok"] and abs(r["cut_bounds"]["min"][0] - R / math.sqrt(2)) < 0.01, f"pocket rectangle: dogbones too ({r.get('cut_bounds')})")
+r = pcut("rectangle", size_x=80, size_y=50, side="inside", dogbone="dogbone")
+check(r["ok"] and abs(r["cut_bounds"]["min"][0] - (60 + R / math.sqrt(2))) < 0.01 and not r["warnings"], f"profile cut inside: dogbones ({r.get('cut_bounds')})")
+r = pcut("star", across=60, points=5, dogbone="dogbone")
+check(r["ok"] and "5 dogbones" in " ".join(r["notes"]), f"profile cut outside: a dogbone in each of a star's 5 inside corners ({r.get('notes')})")
+r0 = pcut("circle", diameter=50)
+r1 = pcut("circle", diameter=50, finish=0.5)
+arcs = [l for l in r1["gcode"].splitlines() if l.startswith(("G2 ", "G3 "))]
+grown = all(abs(r1["cut_bounds"][k][i] - r0["cut_bounds"][k][i] - d * 0.5) < 1e-3 for k, d in (("min", -1), ("max", 1)) for i in (0, 1))
+check(r1["ok"] and grown and len(arcs) == 2,
+      f"profile cut: a finish allowance roughs off the line, then one pass on it with lead-in and lead-out arcs ({len(arcs)} arcs)")
+r2 = pcut("circle", diameter=50, finish=0.5, lead=False)
+check(r2["ok"] and not [l for l in r2["gcode"].splitlines() if l.startswith(("G2 ", "G3 "))], "profile cut: lead arcs can be turned off")
+r3 = api.run_job(dict(job("profile.cut", {"shape": "circle", "cx": 100, "cy": 100, "diameter": 50, "tabs": 4, "through": True, "finish": 0.5}), stock_t=12))
+check(r3["ok"] and abs(r3["cut_bounds"]["min"][2] + 12.5) < 1e-6, "profile cut: finish pass through the stock with tabs")
+fz = [m[3] for m in motions(r3["gcode"])[-60:] if m[0] == 1 and m[3] is not None]
+check(any(abs(z - (-12.5 + 2)) < 1e-6 for z in fz), "profile cut: the finish pass steps over the holding tabs")
+def edge(params, tool=6.35, kind="flat", angle=0):
+    j = job("edge.profile", dict({"cx": 100, "cy": 100, "size_x": 80, "size_y": 50}, **params), tool)
+    j["tools"]["1"].update(type=kind, angle=angle)
+    return api.run_job(j)
+r = edge({"size": 3}, 12.7, "vbit", 90)
+check(box_is(r, 60, 75, 140, 125) and abs(r["cut_bounds"]["min"][2] + 3) < 1e-6, f"edge: a 90 deg V-bit chamfers 3 wide on the line, 3 deep ({r.get('cut_bounds')})")
+r = edge({"size": 3}, 12.7, "vbit", 60)
+check(r["ok"] and abs(r["cut_bounds"]["min"][2] + 3 / math.tan(math.radians(30))) < 1e-3, "edge: a 60 deg V-bit goes deeper for the same width")
+r = edge({"size": 8}, 12.7, "vbit", 90)
+check(not r["ok"] and r.get("fix") == {"set": {"size": 6.35}}, f"edge: wider than the V-bit can cut: {r.get('error')}")
+r = edge({"edge": "round-over", "size": 6}, 6.35, "ball")
+check(r["ok"] and abs(r["cut_bounds"]["min"][2] + 6 + R) < 1e-3 and abs(r["cut_bounds"]["min"][0] - (60 - R)) < 0.01,
+      f"edge: a 6 round-over with a 1/4in ball ends a ball radius past the edge, 6 + radius down ({r.get('cut_bounds')})")
+r = edge({"edge": "round-over", "size": 6, "side": "inside"}, 6.35, "ball")
+deep = [m for m in motions(r["gcode"]) if m[0] == 1 and m[3] is not None and abs(m[3] + 6 + R) < 1e-3]
+check(r["ok"] and deep and abs(min(m[1] for m in deep) - (60 + R)) < 0.01,
+      f"edge: inside = the edge of a hole, the last pass a ball radius into the hole ({deep and min(m[1] for m in deep)})")
+def joint(params, **extra):
+    j = job("joint.cut", params)
+    j.update(extra)
+    return api.run_job(j)
+ra, rb = joint({}), joint({"joint": "finger joint: board B"})
+check(ra["ok"] and rb["ok"] and "9 fingers 11.11 wide" in " ".join(ra["notes"]) and abs(ra["cut_bounds"]["min"][2] + 12.5) < 1e-6,
+      f"joints: board A, 9 fingers through the 12 board ({ra.get('notes')})")
+check(rb["cut_bounds"]["min"][0] < 20 < ra["cut_bounds"]["min"][0], "joints: board B starts with a notch, A with a finger")
+check("8 dogbones" in " ".join(ra["notes"]), "joints: dogbones only in the notches' inside corners (2 each)")
+r = joint({}, stock_t=19)
+check(r["ok"] and abs(r["cut_bounds"]["min"][2] + 19.5) < 1e-6, "joints: the Stock thickness is the board's")
+r = joint({"joint": "half lap"})
+check(r["ok"] and abs(r["cut_bounds"]["min"][2] + 6) < 1e-6, "joints: half lap = half the thickness")
+r = joint({"joint": "tenon"})
+check(r["ok"] and abs(r["cut_bounds"]["min"][2] + 12.5) < 1e-6 and "other cheek" in " ".join(r["notes"]), "joints: tenon cheek, sides through")
+r = joint({"joint": "tenon", "tenon_t": 14})
+check(not r["ok"] and r.get("fix"), "joints: a tenon thicker than the board is refused with a fix")
+r = joint({"joint": "mortise", "cx": 100, "cy": 100})
+check(r["ok"] and abs(r["cut_bounds"]["min"][0] - (100 - 30.075 + R / math.sqrt(2))) < 0.02, f"joints: mortise = tenon + fit, dogboned ({r.get('cut_bounds')})")
+rp, rk = joint({"joint": "bow-tie pocket"}), joint({"joint": "bow-tie key"})
+check(rp["ok"] and rk["ok"], f"joints: bow-tie pocket and key ({rp.get('error', '')} {rk.get('error', '')})")
+r = joint({"joint": "finger joint: board A", "finger": 3})
+check(not r["ok"] and r.get("fix"), f"joints: fingers narrower than the bit: {r.get('error')}")
+r = api.run_job(job("hang.keyhole", {"x": 50, "y": 50, "length": 10, "angle": 90, "depth": 9, "count": 2, "spacing": 200}))
+mv = motions(r["gcode"])
+check(r["ok"] and r["cut_bounds"]["max"][0] == 250 and r["cut_bounds"]["max"][1] == 60 and abs(r["cut_bounds"]["min"][2] + 9) < 1e-6,
+      "keyhole: two slots 200 apart, 10 long towards +Y, 9 deep")
+outs = [b for a, b in zip(mv, mv[1:]) if b[0] == 1 and a[3] is not None and b[3] is not None and b[3] > a[3] and (a[1], a[2]) == (50, 50)]
+check(outs, "keyhole: lifts out where it went in")
+r = api.run_job(job("thread.mill", {"cx": 50, "cy": 50, "diameter": 10, "depth": 6}))
+check(r["ok"] and abs(r["cut_bounds"]["max"][0] - 51.825) < 1e-3 and "G3" in r["gcode"], "helical bore: a 10 hole with a 1/4in bit, anticlockwise (climb)")
+r = api.run_job(job("thread.mill", {"diameter": 5}))
+check(not r["ok"] and r.get("fix") == {"bit_under": 5.0}, "helical bore: a hole no bigger than the bit is refused")
+r = api.run_job(job("thread.mill", {"mode": "internal thread", "cx": 50, "cy": 50, "diameter": 20, "pitch": 2, "depth": 10}, 8))
+g3 = [l for l in r["gcode"].splitlines() if l.startswith("G3")]
+check(r["ok"] and g3 and abs(r["cut_bounds"]["max"][0] - 56) < 1e-3, "internal thread: right hand = anticlockwise climbing, to the major diameter")
+r = api.run_job(job("thread.mill", {"mode": "external thread", "hand": "left", "diameter": 20}))
+check(r["ok"] and "G3" in r["gcode"] and "G2 " not in r["gcode"], "external thread: left hand = anticlockwise going down")
+r = api.run_job(job("project.tray", {}))
+check(r["ok"] and abs(r["cut_bounds"]["min"][2] + 19.5) < 1e-6 and "2 x 3 compartments" in " ".join(r["notes"]), "tray: compartments, then cut out")
+r = api.run_job(job("project.tray", {"kind": "sign blank", "cut_out": False}))
+check(r["ok"] and abs(r["cut_bounds"]["min"][2] + 3) < 1e-6, "sign blank: a 3 deep field, not cut out")
+# copies and fill
+r1 = api.run_job(job("pocket.circle", {"cx": 20, "cy": 20, "diameter": 20}))
+r4 = api.run_job(job("pocket.circle", {"cx": 20, "cy": 20, "diameter": 20, "copies_x": 2, "copies_y": 2, "copy_gap": 5}))
+check(r4["ok"] and abs(r4["cut_bounds"]["max"][0] - (r1["cut_bounds"]["max"][0] + 25)) < 1e-6 and abs(r4["time_s"] - 4 * r1["time_s"]) < 0.3 * r1["time_s"],
+      "copies: 2 x 2, each 20 + 5 gap apart")
+rf = api.run_job(dict(job("pocket.circle", {"cx": 15, "cy": 15, "diameter": 20, "fill": True, "copy_gap": 5}), stock_w=100, stock_d=60))
+check(rf["ok"] and "8 copies (4 x 2)" in " ".join(rf["notes"]), f"copies: fill the 100 x 60 stock ({rf.get('notes')})")
+rf = api.run_job(job("pocket.circle", {"fill": True}))
+check(not rf["ok"] and rf.get("fix") == {"goto": "stock"}, "copies: fill without a stock size points to the Stock step")
+# probing and tool changes
+pj = dict(job("pocket.rect", {}), probe_start="XYZ corner", tool_change="probe Z", stock_w=200, stock_d=100, zero="centre",
+          tc_at=True, tc_x=0, tc_y=-80)
+pj["tools"]["2"] = {"name": "t2", "diameter": 3.175, "rpm": 18000}
+pj["steps"].append({"op": "pocket.rect", "tool": 2, "params": {"x": 70}})
+r = api.run_job(pj)
+g = r["gcode"]
+check(r["ok"] and g.count("G38.2 Z") == 4 and g.count("G38.2 X") == 2 and "G10 L20 P0 X-113.175" in g and "G10 L20 P0 Y-63.175" in g,
+      "probing: XYZ corner at the start (centre zero: the corner is at -100, -50), Z after the tool change")
+check("G0 X0 Y-80" in g, "tool changes at the set X / Y")
+for post in ("linuxcnc", "fluidnc_m6"):
+    rr = api.run_job(pj, post)
+    check(rr["ok"] and rr["gcode"].count("G38.2 Z") == 4, f"probing works with {post}")
+r = api.run_job(job("pocket.rect", {}))
+check("G38" not in r["gcode"] and "G10" not in r["gcode"], "no probing unless asked")
+s = api.split_job(pj)
+check(s["ok"] and [f["tool"] for f in s["files"]] == [1, 2] and all("M30" in f["gcode"] or "M2" in f["gcode"] for f in s["files"]),
+      "one file per bit: T1's steps, then T2's, each a whole program")
+check(len(r.get("step_times") or []) == 1 and r["step_times"][0]["time_s"] > 0, "each step's time is reported (setup sheet)")
+
 print("\n" + (f"{fails} FAILED" if fails else "all passed"))
 sys.exit(1 if fails else 0)

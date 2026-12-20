@@ -11,7 +11,7 @@ from . import _common as c
 from . import _engine as E
 from . import _through
 from . import _lettering as LT
-from ._contour import Loop, cut_loop
+from ._contour import Loop, cut_loop, finish_lap
 
 META = {"id": "profile.shape", "name": "Shape cutout (old)", "category": "Profiles",
         "blurb": "Cut out SVG / DXF shapes; use Profile cut", "hidden": True,
@@ -48,6 +48,13 @@ PARAMS = {
     "tab_height": {"type": "length", "label": "Tab height", "default": 2, "min": 0.1},
     "tab_holes": {"type": "bool", "label": "Tabs on holes", "default": True,
                   "help": "off = holes are cut free (small slugs can be thrown)"},
+    "dogbone": {"type": "choice", "label": "Corners", "default": "round", "options": ["round", "dogbone", "T-bone"],
+                "help": "round = the bit's radius stays in inside corners; dogbone / T-bone = the bit runs into each "
+                        "inside corner so a square part fits (T-bone: along the longer side)"},
+    "finish": {"type": "length", "label": "Finish allowance", "default": 0, "min": 0, "adv": True,
+               "help": "0 = off. Roughs this far off the line, then one full-depth pass on it"},
+    "lead": {"type": "bool", "label": "Lead in/out arcs", "default": True, "adv": True,
+             "help": "the finish pass comes onto the line and leaves it on a curve: no mark where it starts"},
 }
 
 
@@ -82,12 +89,23 @@ def generate(p, ctx):
     if p["source"] == "lettering":
         q.update(LT.engine_params(p), file="", fitWidth=0, fitHeight=0)
     q["toolDia"] = ctx.tool.diameter
+    q["dogbone"] = "none" if p["dogbone"] == "round" else p["dogbone"]
     r = E.call("profilecut", q)
     for w in r.get("warnings", []):
         ctx.warn(w)
     if r.get("notes"):
         ctx.note(r["notes"])
     shapes = json.loads(E.pick(r, "shapes.json")["text"])
+    fa = p["finish"]
+    rough = None
+    if fa > 0:   # the roughing paths: the same shapes, the allowance further off the line
+        rr = json.loads(E.pick(E.call("profilecut", dict(q, toolDia=ctx.tool.diameter + 2 * fa, dogbone="none")), "shapes.json")["text"])
+        if [(s["side"], len(s["loops"])) for s in rr] == [(s["side"], len(s["loops"])) for s in shapes]:
+            rough = [[[tuple(v) for v in lp] for lp in s["loops"]] for s in rr]
+        else:
+            ctx.warn("the finish allowance changes which shapes the tool fits in; finish pass left out")
+        if any(s["side"] == "on" for s in shapes):
+            ctx.note("shapes cut on the line get no finish pass")
 
     depth, rad = p["depth"], ctx.tool.radius
     tabs_on = p["tabs"] > 0 or p["tab_spacing"] > 0
@@ -98,7 +116,9 @@ def generate(p, ctx):
 
     # inner shapes first (deepest nesting first), so a part is cut free last; within a level,
     # the next loop is the one starting nearest the tool
-    todo = [(s["depth"], s["side"], [tuple(v) for v in lp]) for s in shapes for lp in s["loops"] if len(lp) >= 3]
+    todo = [(s["depth"], s["side"], [tuple(v) for v in lp],
+             rough[si][li] if rough and s["side"] != "on" else None)
+            for si, s in enumerate(shapes) for li, lp in enumerate(s["loops"]) if len(lp) >= 3]
     todo.sort(key=lambda t: -t[0])
     tp = Toolpath()
     x = y = None
@@ -111,20 +131,25 @@ def generate(p, ctx):
             return 0 if x is None else min((v[0] - x) ** 2 + (v[1] - y) ** 2 for v in t[2])
         nxt = min(level, key=dist)
         todo.remove(nxt)
-        _, side, pts = nxt
+        _, side, pts, rpts = nxt
         # climb (M3 spindle): outside and on-the-line clockwise, inside anticlockwise
-        pts = _start_near(_orient(list(pts), (side == "inside") == climb), x, y)
+        ccw = (side == "inside") == climb
+        pts = _start_near(_orient(list(pts), ccw), x, y)
+        cut_pts = _start_near(_orient(list(rpts), ccw), x, y) if rpts else pts
         n = 0
         if tabs_on and (side != "inside" or p["tab_holes"]):
-            L = Loop(pts).L
+            L = Loop(cut_pts).L
             n = max(1, round(L / p["tab_spacing"])) if p["tab_spacing"] > 0 else p["tabs"]
             fit = int(0.5 * L // (p["tab_width"] + 2 * rad))   # tabs take at most half the outline
             if fit < n:
                 no_room += 1
                 n = fit
-        cut_loop(tp, ctx, pts, depth, p["stepdown"], p["feed"], p["plunge"], p["ramp_angle"],
-                 n, p["tab_width"], p["tab_height"])
-        x, y = pts[0]
+        tab_pts = cut_loop(tp, ctx, cut_pts, depth, p["stepdown"], p["feed"], p["plunge"], p["ramp_angle"],
+                           n, p["tab_width"], p["tab_height"])
+        if rpts:
+            finish_lap(tp, ctx, pts, cut_pts, depth, p["feed"], p["plunge"], fa, p["lead"], tab_pts or (),
+                       p["tab_width"], p["tab_height"] if tabs_on else 0)
+        x, y = cut_pts[0]
     if no_room:
         ctx.note(f"{no_room} {'outline is' if no_room == 1 else 'outlines are'} too short for the tabs asked for; "
                  "fewer tabs there (narrower tabs fit more)")

@@ -40,14 +40,57 @@ def stock_warnings(job, cb):
     return out
 
 
+def corner(job):
+    """Where the stock's front-left corner is in work coordinates (the work zero may be elsewhere)."""
+    sw, sd = float(job.get("stock_w") or 0), float(job.get("stock_d") or 0)
+    zero = job.get("zero", "front-left")
+    zx = sw / 2 if zero == "centre" else sw if zero.endswith("right") else 0.0
+    zy = sd / 2 if zero == "centre" else sd if zero.startswith("back") else 0.0
+    return -zx, -zy
+
+
+def post_for(job, post_name):
+    P = posts.get(post_name)(units=job.get("units", "mm"), safe_z=float(job.get("safe_z", 5)))
+    return P.configure(job, corner(job))
+
+
+def step_times(tp, rapid_rate):
+    """Minutes of each step ({step, time_s}), from the moves between its span marks."""
+    out, x, y, z = [], None, None, None
+    spans = getattr(tp, "spans", None) or []
+    marks = {i0: (key[1], i1) for key, i0, i1 in spans}
+    cur, end, t = None, -1, 0.0
+    for i, m in enumerate(tp.moves):
+        if i in marks:
+            cur, end = marks[i]
+            t = 0.0
+        k = m.kind
+        if k in ("rapid", "feed", "arc"):
+            nx = x if m.x is None else m.x
+            ny = y if m.y is None else m.y
+            nz = z if m.z is None else m.z
+            if None not in (x, y, z, nx, ny, nz):
+                d = ((nx - x) ** 2 + (ny - y) ** 2 + (nz - z) ** 2) ** 0.5
+                if k == "arc":
+                    d = max(d, (m.i ** 2 + m.j ** 2) ** 0.5 * 1.5)
+                t += d / (rapid_rate if k == "rapid" else m.f)
+            x, y, z = nx, ny, nz
+        elif k == "dwell":
+            t += m.seconds / 60
+        if cur is not None and i == end - 1:
+            out.append({"step": cur, "time_s": round(t * 60, 1)})
+            cur = None
+    return out
+
+
 _POST, _ANALYSIS, _LAST = {}, {}, {}   # per-step G-code and preview parts; the last full answer
 
 
 def run_job(job: dict, post_name: str = "grbl"):
     try:
         tp, warnings = build(job)
-        P = posts.get(post_name)(units=job.get("units", "mm"), safe_z=float(job.get("safe_z", 5)))
-        gcode = P.emit(tp, title=job.get("name") or "cheeseshop job", cache=_POST)
+        P = post_for(job, post_name)
+        gcode = P.emit(tp, title=job.get("name") or "cheeseshop job", cache=_POST)   # tool changes and probing sit between the cached steps
         a = analyze(tp, rapid_rate=float(job.get("rapid_rate", 3000)), cache=_ANALYSIS)
         mx = job.get("machine")
         if mx and a["bounds"]:
@@ -59,10 +102,36 @@ def run_job(job: dict, post_name: str = "grbl"):
         warnings += stock_warnings(job, a.get("cut_bounds"))
         return {"ok": True, "gcode": gcode, "lines": gcode.count("\n"),
                 "warnings": warnings, "notes": getattr(tp, "notes", []),
-                "step_errors": getattr(tp, "step_errors", []), "step_boxes": getattr(tp, "step_boxes", []), **a}
+                "step_errors": getattr(tp, "step_errors", []), "step_boxes": getattr(tp, "step_boxes", []),
+                "step_times": step_times(tp, float(job.get("rapid_rate", 3000))), **a}
     except (JobError, KeyError, ValueError) as e:
         return {"ok": False, "error": str(e.args[0] if e.args else e),
                 "fix": getattr(e, "fix", None), "step": getattr(e, "step", None)}
+
+
+def split_job(job: dict, post_name: str = "grbl"):
+    """One file per bit: each run of steps on the same tool as its own job (in order)."""
+    steps = [s for s in job.get("steps", []) if s.get("enabled", True)]
+    runs = []
+    for s in steps:
+        if runs and int(runs[-1][-1].get("tool", 1)) == int(s.get("tool", 1)):
+            runs[-1].append(s)
+        else:
+            runs.append([s])
+    files = []
+    for k, run in enumerate(runs, 1):
+        tn = int(run[0].get("tool", 1))
+        sub = dict(job, steps=run, name=f"{job.get('name') or 'cheeseshop job'} - part {k} of {len(runs)}, T{tn}")
+        r = run_job(sub, post_name)
+        if not r.get("ok"):
+            return {"ok": False, "error": f"part {k} (T{tn}): {r.get('error')}"}
+        t = (job.get("tools") or {}).get(str(tn), {})
+        files.append({"part": k, "tool": tn, "tool_name": t.get("name", f"T{tn}"), "gcode": r["gcode"], "time_s": r["time_s"]})
+    return {"ok": True, "files": files}
+
+
+def split_job_json(job_json: str, post_name: str):
+    return json.dumps(split_job(json.loads(job_json), post_name))
 
 
 # string wrappers for Pyodide

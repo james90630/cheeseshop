@@ -351,6 +351,13 @@ details.more .subh{font:600 11px var(--label);letter-spacing:.08em;text-transfor
 .msgs .fixit:hover{background:var(--gold);border-color:var(--gold);color:var(--accent-ink)}
 .step.flash{box-shadow:0 0 0 2px var(--gold-hi);transition:box-shadow .3s}
 .toolbtns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+
+.tpl{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:14px;padding-top:10px;border-top:1px dashed var(--line, #444)}
+.tpl .l{font:600 11px var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.tpl select{flex:1;min-width:200px}
+.tplrow{display:flex;gap:6px;flex:1;min-width:240px}
+.tplrow input{flex:1;min-width:120px}
+#pane-job > .subh{font:600 11px var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:14px 0 4px}
 </style>
 </head>
 <body>
@@ -397,6 +404,9 @@ details.more .subh{font:600 11px var(--label);letter-spacing:.08em;text-transfor
       <div class="tb">
         <span class="title">G-code</span>
         <span class="spacer"></span>
+        <button class="ib" id="sheet" title="Setup sheet: stock, zero, bits in order, times and cost, to print" aria-label="Setup sheet"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 7h3"/></svg>Sheet</button>
+        <button class="ib" id="perbit" title="One file per bit (a .zip): each run of steps on one bit as its own G-code" aria-label="One file per bit"><svg viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5z"/><path d="M10 3v3h2v2h-2v2h2v2h-2"/></svg>Per bit</button>
+        <button class="ib" id="send" title="Send the G-code to FluidNC's SD card over WiFi (address in Machine)" aria-label="Send to FluidNC"><svg viewBox="0 0 24 24"><path d="M3 11l18-8-8 18-2-8z"/></svg>Send</button>
         <button class="ib" id="copy" title="Copy G-code" aria-label="Copy"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/></svg></button>
         <button class="ib solid" id="dl" title="Save the G-code (.nc), named for the job with the date and time"><svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 15V4M7 10l5 5 5-5"/></svg>.nc</button>
       </div>
@@ -415,7 +425,7 @@ details.more .subh{font:600 11px var(--label);letter-spacing:.08em;text-transfor
 
 params -> Operation -> Toolpath IR -> Post-processor -> G-code
 """
-__version__ = "0.12.1"
+__version__ = "0.13.0"
 </script>
 <script type="text/x-python" data-path="cheeseshop/__main__.py">
 import sys
@@ -465,14 +475,57 @@ def stock_warnings(job, cb):
     return out
 
 
+def corner(job):
+    """Where the stock's front-left corner is in work coordinates (the work zero may be elsewhere)."""
+    sw, sd = float(job.get("stock_w") or 0), float(job.get("stock_d") or 0)
+    zero = job.get("zero", "front-left")
+    zx = sw / 2 if zero == "centre" else sw if zero.endswith("right") else 0.0
+    zy = sd / 2 if zero == "centre" else sd if zero.startswith("back") else 0.0
+    return -zx, -zy
+
+
+def post_for(job, post_name):
+    P = posts.get(post_name)(units=job.get("units", "mm"), safe_z=float(job.get("safe_z", 5)))
+    return P.configure(job, corner(job))
+
+
+def step_times(tp, rapid_rate):
+    """Minutes of each step ({step, time_s}), from the moves between its span marks."""
+    out, x, y, z = [], None, None, None
+    spans = getattr(tp, "spans", None) or []
+    marks = {i0: (key[1], i1) for key, i0, i1 in spans}
+    cur, end, t = None, -1, 0.0
+    for i, m in enumerate(tp.moves):
+        if i in marks:
+            cur, end = marks[i]
+            t = 0.0
+        k = m.kind
+        if k in ("rapid", "feed", "arc"):
+            nx = x if m.x is None else m.x
+            ny = y if m.y is None else m.y
+            nz = z if m.z is None else m.z
+            if None not in (x, y, z, nx, ny, nz):
+                d = ((nx - x) ** 2 + (ny - y) ** 2 + (nz - z) ** 2) ** 0.5
+                if k == "arc":
+                    d = max(d, (m.i ** 2 + m.j ** 2) ** 0.5 * 1.5)
+                t += d / (rapid_rate if k == "rapid" else m.f)
+            x, y, z = nx, ny, nz
+        elif k == "dwell":
+            t += m.seconds / 60
+        if cur is not None and i == end - 1:
+            out.append({"step": cur, "time_s": round(t * 60, 1)})
+            cur = None
+    return out
+
+
 _POST, _ANALYSIS, _LAST = {}, {}, {}   # per-step G-code and preview parts; the last full answer
 
 
 def run_job(job: dict, post_name: str = "grbl"):
     try:
         tp, warnings = build(job)
-        P = posts.get(post_name)(units=job.get("units", "mm"), safe_z=float(job.get("safe_z", 5)))
-        gcode = P.emit(tp, title=job.get("name") or "cheeseshop job", cache=_POST)
+        P = post_for(job, post_name)
+        gcode = P.emit(tp, title=job.get("name") or "cheeseshop job", cache=_POST)   # tool changes and probing sit between the cached steps
         a = analyze(tp, rapid_rate=float(job.get("rapid_rate", 3000)), cache=_ANALYSIS)
         mx = job.get("machine")
         if mx and a["bounds"]:
@@ -484,10 +537,36 @@ def run_job(job: dict, post_name: str = "grbl"):
         warnings += stock_warnings(job, a.get("cut_bounds"))
         return {"ok": True, "gcode": gcode, "lines": gcode.count("\n"),
                 "warnings": warnings, "notes": getattr(tp, "notes", []),
-                "step_errors": getattr(tp, "step_errors", []), "step_boxes": getattr(tp, "step_boxes", []), **a}
+                "step_errors": getattr(tp, "step_errors", []), "step_boxes": getattr(tp, "step_boxes", []),
+                "step_times": step_times(tp, float(job.get("rapid_rate", 3000))), **a}
     except (JobError, KeyError, ValueError) as e:
         return {"ok": False, "error": str(e.args[0] if e.args else e),
                 "fix": getattr(e, "fix", None), "step": getattr(e, "step", None)}
+
+
+def split_job(job: dict, post_name: str = "grbl"):
+    """One file per bit: each run of steps on the same tool as its own job (in order)."""
+    steps = [s for s in job.get("steps", []) if s.get("enabled", True)]
+    runs = []
+    for s in steps:
+        if runs and int(runs[-1][-1].get("tool", 1)) == int(s.get("tool", 1)):
+            runs[-1].append(s)
+        else:
+            runs.append([s])
+    files = []
+    for k, run in enumerate(runs, 1):
+        tn = int(run[0].get("tool", 1))
+        sub = dict(job, steps=run, name=f"{job.get('name') or 'cheeseshop job'} - part {k} of {len(runs)}, T{tn}")
+        r = run_job(sub, post_name)
+        if not r.get("ok"):
+            return {"ok": False, "error": f"part {k} (T{tn}): {r.get('error')}"}
+        t = (job.get("tools") or {}).get(str(tn), {})
+        files.append({"part": k, "tool": tn, "tool_name": t.get("name", f"T{tn}"), "gcode": r["gcode"], "time_s": r["time_s"]})
+    return {"ok": True, "files": files}
+
+
+def split_job_json(job_json: str, post_name: str):
+    return json.dumps(split_job(json.loads(job_json), post_name))
 
 
 # string wrappers for Pyodide
@@ -792,7 +871,8 @@ BITS = {"vcarve.design": {"vbit"}, "vcarve.inlay": {"vbit", "flat"}, "frame.scro
         "path.arc": {"flat", "ball", "vbit"}, "slot.line": {"flat", "ball", "vbit"},
         "drill.points": {"flat", "drill"}, "drill.grid": {"flat", "drill"}, "drill.boltcircle": {"flat", "drill"},
         "drill.grill": {"flat", "drill"}, "guitar.electric": {"flat", "ball"},
-        "text.lettering": {"vbit", "ball", "flat"}}
+        "text.lettering": {"vbit", "ball", "flat"}, "edge.profile": {"vbit", "ball", "flat"},
+        "thread.mill": {"flat", "ball"}}
 BIT_NAME = {"flat": "flat end mill", "ball": "ball nose", "vbit": "V-bit", "drill": "drill"}
 
 
@@ -835,6 +915,21 @@ def shift(tp, dx, dy):
     if tp.x is not None:
         tp.x += dx
         tp.y += dy
+
+
+def replicate(sub, nx, ny, px, py, safe_z):
+    """The step's moves nx x ny times, px / py apart, row by row back and forth."""
+    out = Toolpath()
+    for j in range(ny):
+        for i in (range(nx) if j % 2 == 0 else range(nx - 1, -1, -1)):
+            c = Toolpath()
+            c.moves = list(sub.moves)
+            c.x, c.y, c.z = sub.x, sub.y, sub.z
+            shift(c, i * px, j * py)
+            if out.moves:
+                out.rapid(z=safe_z)
+            out.extend(c)
+    return out
 
 
 CELL = 2.0   # mm, grid for the overlap check
@@ -902,6 +997,7 @@ def build(job: dict):
     occupied = []
     spans = []
     stock_t = float(job.get("stock_t") or 0)
+    stock_wd = (float(job.get("stock_w") or 0), float(job.get("stock_d") or 0))
     steps = [s for s in job.get("steps", []) if s.get("enabled", True)]
     if not steps:
         raise JobError("add an operation to generate G-code")
@@ -918,7 +1014,7 @@ def build(job: dict):
         label = f"step {idx} ({mod.META['name']})"
         try:
             cut = _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direction, spinup,
-                        stock_t, areas, warnings, notes, occupied, spans)
+                        stock_t, areas, warnings, notes, occupied, spans, stock_wd)
         except (ValueError, KeyError, TypeError) as e:   # ParamError is a ValueError
             msg = e.args[0] if e.args else e
             step_errors.append({"step": idx, "error": f"{label}: {msg}", "fix": getattr(e, "fix", None)})
@@ -934,7 +1030,7 @@ def build(job: dict):
 
 
 def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direction, spinup,
-          stock_t, areas, warnings, notes, occupied, spans):
+          stock_t, areas, warnings, notes, occupied, spans, stock_wd=(0.0, 0.0)):
     """Adds one step's moves to tp; returns the tool now in the spindle. Raises ParamError (and
     adds nothing to tp) when the step can't be cut."""
     tn = int(step.get("tool", 1))
@@ -957,7 +1053,8 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
     # an unchanged step (same op, settings, tool, heights - and the steps above, for an op that
     # fits itself round them) is not generated again: editing one step reruns only that step
     key = hash(json.dumps([mod.META["id"], params, vars(tool), safe_z, clearance, direction,
-                           areas if getattr(mod, "USES_PREV", False) else None], sort_keys=True, default=str))
+                           areas if getattr(mod, "USES_PREV", False) else None,
+                           stock_wd if params.get("fill") else None], sort_keys=True, default=str))
     hit = _STEPS.get(key)
     if hit is None:
         sub = mod.generate(params, ctx)   # before anything goes into tp, so a failing step leaves no trace
@@ -966,6 +1063,22 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
             if box:
                 ax, ay = anchor(box, params["place"])
                 shift(sub, params["place_x"] - ax, params["place_y"] - ay)
+        nx, ny = params.get("copies_x", 1), params.get("copies_y", 1)
+        if params.get("fill") or nx * ny > 1:
+            box = cut_box(sub, tool.radius)
+            if box:
+                gap = params.get("copy_gap", 0)
+                bw, bh = box[2] - box[0] + gap, box[3] - box[1] + gap
+                if params.get("fill"):
+                    sw, sd = stock_wd
+                    if not (sw > 0 and sd > 0):
+                        raise ParamError("Fill the stock needs the stock width and depth: set them in the Stock step",
+                                         fix={"goto": "stock"})
+                    nx = max(1, int((sw - box[0] + gap + 1e-6) // bw))
+                    ny = max(1, int((sd - box[1] + gap + 1e-6) // bh))
+                if nx * ny > 1:
+                    sub = replicate(sub, nx, ny, bw, bh, safe_z)
+                    ctx.note(f"{nx * ny} copies ({nx} x {ny}), {bw:g} x {bh:g} apart")
         hit = (list(sub.moves), (sub.x, sub.y, sub.z), list(ctx.warnings), list(ctx.notes),
                cut_cells(sub, ctx.top), cut_box(sub, tool.radius))
         if len(_STEPS) >= 48:
@@ -1299,7 +1412,17 @@ ADVANCED = {"feed", "plunge", "direction", "stepdown", "stepover", "entry", "ram
             "tabW", "tabH", "tabWidth", "tabHeight", "kerning", "ligatures", "contextual", "swash", "salt", "ss",
             "features", "tracking", "lineSpacing", "guideOffset", "flip", "mirror", "slotStep", "allow", "band",
             "gap", "partGap", "rotateOn", "finish_stepover", "allowance", "toolSmooth", "denoise", "gamma"}
-PLACE_KEYS = set(PLACE)
+# ... and copies: the step repeated in a grid (or as many as fit on the stock), the job does it too
+COPIES = {
+    "copies_x": {"type": "int", "label": "Copies across (X)", "default": 1, "min": 1, "max": 100,
+                 "help": "the step repeated side by side"},
+    "copies_y": {"type": "int", "label": "Copies up (Y)", "default": 1, "min": 1, "max": 100},
+    "copy_gap": {"type": "length", "label": "Gap between copies", "default": 5, "min": 0,
+                 "help": "between the cuts of neighbouring copies (bit width included)"},
+    "fill": {"type": "bool", "label": "Fill the stock", "default": False,
+             "help": "as many copies as fit on the stock (Stock step) from where this one is; put it in a corner with Origin"},
+}
+PLACE_KEYS = set(PLACE) | set(COPIES)
 
 
 def advanced(key, spec):
@@ -1320,7 +1443,8 @@ def _discover():
             oid = mod.META["id"]
             if oid in _REGISTRY:
                 raise RuntimeError(f"duplicate op id {oid}")
-            mod.PARAMS = {k: advanced(k, v) for k, v in {**PLACE, **{k: tool_feed(k, v) for k, v in mod.PARAMS.items()}}.items()}
+            mod.PARAMS = {k: advanced(k, v) for k, v in {**PLACE, **{k: tool_feed(k, v) for k, v in mod.PARAMS.items()},
+                                                          **COPIES}.items()}
             _REGISTRY[oid] = mod
 
 
@@ -1530,6 +1654,84 @@ def cut_loop(tp, ctx, pts, depth, stepdown, feed, plunge, ramp=4.0, tabs=0, tab_
         z_prev = z
     for v, (x, y) in loop.walk(0, rl):            # clean the last ramp's wedge
         tp.feed(x, y, f=feed)
+    tp.rapid(z=ctx.safe_z)
+    return [loop.at((a + b) / 2) for a, b in spans]
+
+
+def _nearest_s(loop, x, y):
+    """Arc length of the point of the loop nearest (x, y)."""
+    best, bs = float("inf"), 0.0
+    n = len(loop.p)
+    for i in range(n):
+        ax, ay = loop.p[i]
+        bx, by = loop.p[(i + 1) % n]
+        dx, dy = bx - ax, by - ay
+        L2 = dx * dx + dy * dy
+        t = 0.0 if L2 < 1e-18 else max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / L2))
+        d = (ax + dx * t - x) ** 2 + (ay + dy * t - y) ** 2
+        if d < best:
+            best, bs = d, loop.s[i] + math.sqrt(L2) * t
+    return bs
+
+
+def finish_lap(tp, ctx, pts, rough, depth, feed, plunge, allowance, lead=True, tab_pts=(), tab_w=6.0, tab_h=1.5):
+    """One full-depth pass on the true line after roughing `allowance` away from it (rough = the
+    roughing path). With lead, it comes onto the line along a quarter circle from the roughed slot
+    and leaves along another, so no mark is left where it starts and stops. Holding tabs (their
+    middles in tab_pts) are stepped over at their height."""
+    pts = list(pts)
+    k = min(range(len(pts)), key=lambda i: (pts[i][0] - rough[0][0]) ** 2 + (pts[i][1] - rough[0][1]) ** 2)
+    pts = pts[k:] + pts[:k]                      # start beside the roughing's start (no tab there)
+    loop = Loop(pts)
+    if loop.L < 1e-6:
+        return
+    zb = ctx.top - depth
+    tab_z = zb + tab_h
+    half = (tab_w + 2 * ctx.tool.radius) / 2
+    spans = []
+    for tx, ty in tab_pts:
+        s = _nearest_s(loop, tx, ty)
+        spans.append((max(1e-6, s - half), min(loop.L - 1e-6, s + half)))
+    sx, sy = pts[0]
+    j = 1
+    while j < len(pts) and math.dist(pts[j], pts[0]) < 1e-9:
+        j += 1
+    tx, ty = pts[j % len(pts)][0] - sx, pts[j % len(pts)][1] - sy
+    tl = math.hypot(tx, ty) or 1.0
+    tx, ty = tx / tl, ty / tl
+    nlx, nly = -ty, tx                            # left of travel
+    rx, ry = min(rough, key=lambda q: (q[0] - sx) ** 2 + (q[1] - sy) ** 2)
+    side = 1.0 if (rx - sx) * nlx + (ry - sy) * nly > 0 else -1.0
+    nwx, nwy = nlx * side, nly * side             # towards the roughed slot
+    rho = allowance if lead else 0.0
+    ccw = side > 0
+    tp.rapid(z=ctx.safe_z)
+    if rho > 1e-6:
+        cx, cy = sx + nwx * rho, sy + nwy * rho
+        px, py = cx - tx * rho, cy - ty * rho
+        tp.rapid(px, py)
+        tp.rapid(z=ctx.top + ctx.clearance)
+        tp.feed(z=zb, f=plunge)                   # down the roughed slot: nothing to cut
+        tp.arc(sx, sy, cx - px, cy - py, not ccw, feed)
+    else:
+        tp.rapid(sx, sy)
+        tp.rapid(z=ctx.top + ctx.clearance)
+        tp.feed(z=zb, f=plunge)
+    cuts = [v for ab in spans for v in ab]
+    cur, prev = zb, 0.0
+    for v, (x, y) in loop.walk(0, loop.L, cuts):
+        mid = (prev + v) / 2
+        want = tab_z if any(a < mid < b for a, b in spans) else zb
+        if abs(want - cur) > 1e-9:
+            tp.feed(z=want, f=plunge)
+            cur = want
+        tp.feed(x, y, f=feed)
+        prev = v
+    if abs(cur - zb) > 1e-9:
+        tp.feed(z=zb, f=plunge)
+    if rho > 1e-6:
+        cx, cy = sx + nwx * rho, sy + nwy * rho
+        tp.arc(cx + tx * rho, cy + ty * rho, cx - sx, cy - sy, not ccw, feed)
     tp.rapid(z=ctx.safe_z)
 
 
@@ -3351,6 +3553,228 @@ def outline(G, corner, r):
             pts.append((cx + (R + r) * math.cos(a), cy + (R + r) * math.sin(a)))
     return pts
 </script>
+<script type="text/x-python" data-path="cheeseshop/ops/_pocket.py">
+"""Clear any region: the rings the 'pocket' engine (adapters/pocket.js) works out, cut level by
+level. Shared by Pocket: any shape, the joints and the tray / sign blank.
+
+Each level: the rings from the middle out. A ring one stepover out from the last is fed straight
+on to; any other ring is entered afresh: up, across, down to the floor the last level left, and a
+ramp down along the ring (over more than one lap on a small ring). Adaptive (light, deep): the
+rings with nothing inside them (the middle of each area) are cut first at the usual stepdown, then
+every other ring at the deep stepdown, each taking only a stepover of new wood, entered from the
+cleared middle. A finish allowance leaves the walls for one light pass at each level."""
+import json
+import math
+from ..core.paths import z_levels
+from ..core.schema import ParamError
+from . import _common as c
+from . import _engine as E
+from ._contour import Loop
+
+ADAPTIVE = "adaptive (light, deep)"
+PATTERN = {"pattern": {"type": "choice", "label": "Pattern", "default": "offset", "options": ["offset", ADAPTIVE],
+                       "help": "offset = rings at the stepover, the usual stepdown; adaptive = a narrow middle first, then thin "
+                               "rings at a deep stepdown (less load on the bit, faster on a router)"},
+           "adaptive_stepover": {"type": "percent", "label": "Adaptive stepover", "default": 15, "min": 3, "max": 40,
+                                 "when": {"pattern": [ADAPTIVE]}, "adv": True, "help": "% of the tool diameter per ring"},
+           "adaptive_stepdown": {"type": "length", "label": "Adaptive stepdown", "default": 12, "min": 0.1,
+                                 "when": {"pattern": [ADAPTIVE]}, "adv": True,
+                                 "help": "how deep each thin ring goes at once; keep it under the bit's cutting length"}}
+DOGBONE = {"dogbone": {"type": "choice", "label": "Corners", "default": "round", "options": ["round", "dogbone", "T-bone"],
+                       "help": "round = the bit's radius stays in inside corners; dogbone / T-bone = the bit runs into "
+                               "each corner so a square part fits (T-bone: along the longer side, less visible)"}}
+REST = {"rest": {"type": "length", "label": "Rest: bigger bit Ø", "default": 0, "min": 0,
+                 "help": "0 = clear it all; else only what a bit this size (an earlier step) couldn't reach"}}
+
+
+def call(q, ctx, p, finish=0.0, dogbone="round", rest=0.0, adaptive=False, dogbone_in=None):
+    climb = c.climb(p, ctx)
+    so = (p.get("adaptive_stepover", 15) if adaptive else p["stepover"]) / 100 * ctx.tool.diameter
+    q = dict(q, toolDia=ctx.tool.diameter, stepover=so, finish=finish, restDia=rest,
+             dogbone="none" if dogbone == "round" else dogbone, climb=climb, adaptive=adaptive)
+    if dogbone_in:
+        q["dogboneIn"] = list(dogbone_in)
+    r = E.call("pocket", q)
+    for w in r.get("warnings", []):
+        ctx.warn(w)
+    if r.get("notes"):
+        ctx.note(r["notes"])
+    return json.loads(E.pick(r, "pocket.json")["text"])
+
+
+def _pts(st):
+    return [tuple(v) for v in st["pts"]]
+
+
+def _nearest(pts, x, y):
+    k = min(range(len(pts)), key=lambda i: (pts[i][0] - x) ** 2 + (pts[i][1] - y) ** 2)
+    return pts[k:] + pts[:k]
+
+
+def _over(tp, ctx, x, y, floor, plunge, quick=True):
+    """Get to (x, y) at `floor` from wherever the tool is: up clear of the stock, across, down
+    (quickly to just above the floor already cut, then at the plunge feed)."""
+    if tp.x is not None and abs(tp.x - x) < 1e-9 and abs(tp.y - y) < 1e-9 and tp.z is not None and abs(tp.z - floor) < 1e-9:
+        return
+    lift = ctx.top + ctx.clearance
+    if tp.z is None or tp.z < lift:
+        tp.rapid(z=lift)
+    tp.rapid(x, y)
+    if quick and floor < ctx.top - 1e-9:
+        tp.rapid(z=min(lift, floor + 0.5))
+    tp.feed(z=floor, f=plunge)
+
+
+def _lap(tp, loop, s0, s1, f, z=None, z0=None):
+    """Feed along the loop from arc length s0 to s1 (s1 may pass L: it wraps); with z0 and z the
+    tool descends evenly from z0 to z over the stretch."""
+    span = s1 - s0
+    done = 0.0
+    while done < span - 1e-9:
+        a = (s0 + done) % loop.L
+        b = min(loop.L, a + (span - done))
+        for v, (x, y) in loop.walk(a, b):
+            if z0 is None:
+                tp.feed(x, y, f=f)
+            else:
+                tp.feed(x, y, z0 + (z - z0) * (done + v - a) / span, f=f)
+        done += b - a
+
+
+def ring(tp, ctx, pts, z_from, z, feed, plunge, ramp):
+    """Tool at pts[0], at z_from (above or at z): ramp down along the ring to z, run a lap at z,
+    then clean the ramp's stretch. Ends on the ring at z."""
+    loop = Loop(pts)
+    if loop.L < 1e-6:
+        tp.feed(z=z, f=plunge)
+        return
+    drop = z_from - z
+    if drop <= 1e-9:
+        _lap(tp, loop, 0, loop.L, feed)
+        return
+    need = drop / math.tan(math.radians(max(ramp, 0.5)))
+    if need <= loop.L:
+        _lap(tp, loop, 0, need, feed, z=z, z0=z_from)
+        _lap(tp, loop, need, loop.L + need, feed)
+    else:   # a small ring: down over more than one lap (a helix), then a flat one
+        laps = math.ceil(need / loop.L - 1e-9)
+        _lap(tp, loop, 0, laps * loop.L, feed, z=z, z0=z_from)
+        _lap(tp, loop, 0, loop.L, feed)
+
+
+def cut(tp, ctx, data, p, depth, stepdown, feed, plunge, ramp, adaptive=False, adaptive_down=0.0):
+    """Cut the rings of every area in `data` (from call) down to `depth`."""
+    levels = z_levels(ctx.top, depth, stepdown)
+    for comp in data["comps"]:
+        if adaptive and comp.get("pilot"):
+            _seq(tp, ctx, comp["pilot"], levels, feed, plunge, ramp)
+            pilots = [v for st in comp["pilot"] for v in _pts(st)]
+            _seq(tp, ctx, comp["seq"], z_levels(ctx.top, depth, adaptive_down or depth), feed, plunge, ramp, pilots, ctx.top - depth)
+        else:
+            _seq(tp, ctx, comp["seq"], levels, feed, plunge, ramp)
+        for w in comp.get("wall") or []:
+            pts = _nearest([tuple(v) for v in w], tp.x, tp.y) if tp.x is not None else [tuple(v) for v in w]
+            loop = Loop(pts)
+            _over(tp, ctx, pts[0][0], pts[0][1], ctx.top, plunge)
+            for z in levels:
+                tp.feed(z=z, f=plunge)
+                _lap(tp, loop, 0, loop.L, feed)
+    tp.rapid(z=ctx.safe_z)
+
+
+def _seq(tp, ctx, seq, levels, feed, plunge, ramp, pilots=None, pilot_floor=None):
+    z_prev = ctx.top
+    for z in levels:
+        for i, st in enumerate(seq):
+            pts = _pts(st)
+            if not pts:
+                continue
+            if st["link"] and i > 0 and tp.z is not None and abs(tp.z - z) < 1e-9:
+                pts = _nearest(pts, tp.x, tp.y)
+                tp.feed(pts[0][0], pts[0][1], f=feed)
+                ring(tp, ctx, pts, z, z, feed, plunge, ramp)
+            elif pilots:
+                # adaptive: down in the cleared middle, then out a stepover onto the ring
+                x0, y0 = pts[0]
+                px, py = min(pilots, key=lambda v: (v[0] - x0) ** 2 + (v[1] - y0) ** 2)
+                _over(tp, ctx, px, py, max(z, pilot_floor), plunge)
+                pts = _nearest(pts, px, py)
+                tp.feed(pts[0][0], pts[0][1], f=feed)
+                ring(tp, ctx, pts, z, z, feed, plunge, ramp)
+            else:
+                if tp.x is not None:
+                    pts = _nearest(pts, tp.x, tp.y)
+                _over(tp, ctx, pts[0][0], pts[0][1], z_prev, plunge)
+                ring(tp, ctx, pts, z_prev, z, feed, plunge, ramp)
+        z_prev = z
+
+
+def run(tp, ctx, q, p, depth, *, finish=0.0, dogbone="round", rest=0.0, dogbone_in=None):
+    """Pocket the shapes in engine query q down to depth, with the step's feeds, stepover,
+    stepdown, ramp and pattern (p)."""
+    adaptive = p.get("pattern") == ADAPTIVE
+    if rest and rest <= ctx.tool.diameter + 1e-9:
+        raise ParamError(f"the rest bit must be bigger than this {ctx.tool.diameter:g} bit (0 = clear it all)",
+                         fix={"set": {"rest": 0}})
+    data = call(q, ctx, p, finish, dogbone, rest, adaptive, dogbone_in)
+    if not data["comps"]:
+        raise ParamError("nothing to pocket")
+    cut(tp, ctx, data, p, depth, p["stepdown"], p["feed"], p["plunge"], p.get("ramp_angle", 3), adaptive,
+        p.get("adaptive_stepdown", 0))
+    return data
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/_shapes.py">
+"""The shape a step works on, as Profile cut picks it: a circle, oval, rectangle, rounded rectangle,
+slot, polygon or star of a set size, every closed outline in an SVG / DXF, or lettering.
+
+SHAPE_FIELDS go into an op's PARAMS; query(p) turns a step's settings into what the JavaScript
+shape engines (pocket, offsets, profilecut) take: the outline handed over as a drawing, or the
+file / lettering with its placement. paths_query(paths) hands over outlines an op drew itself."""
+import math
+from . import profile_cut as PC
+from . import _lettering as LT
+
+# Profile cut's fields that say how to cut, not what: left out here
+_CUT = {"side", "depth", "stepdown", "feed", "plunge", "direction", "ramp_angle", "tabs", "tab_spacing", "tab_width",
+        "tab_height", "tab_holes", "through", "breakthrough", "finish", "lead", "dogbone"}
+SHAPE_FIELDS = {k: dict(v) for k, v in PC.PARAMS.items() if k not in _CUT}
+DRAWING, LETTERING = PC.DRAWING, PC.LETTERING
+
+
+def size_text(p):
+    s = p["shape"]
+    if s in (DRAWING, LETTERING):
+        return s
+    size = {"circle": f"{p['diameter']:g}", "polygon": f"{p['poly_sides']}-sided {p['across']:g}",
+            "star": f"{p['points']}-point {p['across']:g}"}.get(s, f"{p['size_x']:g} x {p['size_y']:g}")
+    return f"the {size} {s}"
+
+
+def paths_query(paths, name="the shape"):
+    """Outlines (lists of (x, y), closed) handed to an engine where they are: the engine centres
+    the box of the shapes on cx, cy, so it gets that box's centre."""
+    xs = [x for pts in paths for x, _ in pts]
+    ys = [y for pts in paths for _, y in pts]
+    shapes = {"paths": [{"pts": [[round(x, 6), round(y, 6)] for x, y in pts], "closed": True} for pts in paths], "groove": False}
+    return {"source": "file", "file": {"name": name, "text": name, "shapes": shapes},
+            "cx": (min(xs) + max(xs)) / 2, "cy": (min(ys) + max(ys)) / 2,
+            "fitWidth": 0, "fitHeight": 0, "rotate": 0, "mirror": False}
+
+
+def query(p):
+    s = p["shape"]
+    if s == DRAWING:
+        return {k: p[k] for k in ("file", "cx", "cy", "fitWidth", "fitHeight", "rotate", "mirror")} | {"source": "file"}
+    if s == LETTERING:
+        q = {"source": "lettering", "file": "", "cx": p["cx"], "cy": p["cy"], "fitWidth": 0, "fitHeight": 0,
+             "rotate": p["rotate"], "mirror": p["mirror"]}
+        q.update(LT.engine_params(p))
+        return q
+    t = math.radians(p["rotate"])
+    ct, st = math.cos(t), math.sin(t)
+    pts = [(p["cx"] + x * ct - y * st, p["cy"] + x * st + y * ct) for x, y in PC.outline(p)]
+    return paths_query([pts], size_text(p))
+</script>
 <script type="text/x-python" data-path="cheeseshop/ops/_through.py">
 """Cut right through the stock: the depth comes from the Stock step's thickness (filled in by the job)."""
 
@@ -4006,6 +4430,118 @@ def generate(p, ctx):
         if p["route"] == "shortest path":
             pts = shortest(pts)
     return drill_at(p, ctx, pts)
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/edge_profile.py">
+"""Edge: chamfer or round-over along a shape's edge (a part's outline or a hole's).
+
+A V-bit chamfers in one path on the line, its tip at the depth that gives the width asked for.
+Any other bit (and every round-over) steps down the edge in passes, each a little further out and
+deeper, so the bit's corner (flat) or its ball (ball nose) follows the chamfer line or the quarter
+circle. The passes are offsets of the shape, from the 'offsets' engine."""
+import json
+import math
+from ..core.ir import Toolpath
+from ..core.paths import z_levels
+from ..core.schema import ParamError
+from . import _common as c
+from . import _engine as E
+from . import _shapes as SH
+from . import _pocket as PK
+
+META = {"id": "edge.profile", "name": "Edge: chamfer / round-over", "category": "Profiles",
+        "blurb": "Chamfer or round over the edge of a part or a hole",
+        "description": "Chamfers or rounds over the edge of a shape: a rectangle, circle, oval and the rest, a drawing "
+                       "or lettering. A V-bit chamfers in one path on the line. A ball nose or flat end mill steps down "
+                       "the edge in passes that follow the chamfer or the quarter circle (more steps = smoother). "
+                       "Outside = the edge of a part; inside = the edge of a hole."}
+
+PARAMS = {
+    **SH.SHAPE_FIELDS,
+    "edge": {"type": "choice", "label": "Edge", "default": "chamfer", "options": ["chamfer", "round-over"]},
+    "size": {"type": "length", "label": "Size", "default": 3, "min": 0.05,
+             "help": "chamfer: its width on the top face; round-over: its radius"},
+    "side": {"type": "choice", "label": "Edge of", "default": "outside", "options": ["outside", "inside"],
+             "help": "outside = the shape is the part (its outline); inside = the shape is a hole"},
+    "steps": {"type": "int", "label": "Steps", "default": 10, "min": 2, "max": 60,
+              "help": "passes down the edge with a ball nose or flat end mill (a V-bit chamfers in one path)"},
+    "stepdown": {"type": "length", "label": "Max stepdown", "default": 3, "min": 0.01,
+                 "help": "V-bit chamfer: passes no deeper than this"},
+    **c.feeds(1000, 300),
+    **c.DIRECTION,
+    **c.RAMP,
+}
+
+
+def passes(p, tool):
+    """[(offset toward the waste, tip depth below the top)] for the bit."""
+    w, r = p["size"], tool.radius
+    if p["edge"] == "chamfer" and tool.kind == "vbit":
+        half = math.radians(tool.angle / 2)
+        if w > tool.radius + 1e-9:
+            raise ParamError(f"a {w:g} chamfer is wider than the {tool.diameter:g} V-bit can cut (at most {tool.radius:g})",
+                             fix={"set": {"size": round(tool.radius, 3)}})
+        return [(0.0, w / math.tan(half))]
+    if tool.kind == "vbit":
+        raise ParamError("a round-over needs a ball nose or flat end mill", fix={"bit": "ball-1/4"})
+    n, out = p["steps"], []
+    rb = r if tool.kind == "ball" else 0.0
+    for k in range(1, n + 1):
+        t = k / n
+        if p["edge"] == "chamfer":       # a 45 degree line from w in on the top down to w down the side
+            xs, zs, nx, nz = -w + w * t, -w * t, math.sqrt(0.5), math.sqrt(0.5)
+        else:                            # the quarter circle about (-R, -R)
+            a = math.pi / 2 * t
+            xs, zs, nx, nz = -w + w * math.sin(a), -w + w * math.cos(a), math.sin(a), math.cos(a)
+        if rb > 0:
+            off, z = xs + rb * nx, zs + rb * nz - rb
+        else:
+            off, z = xs + r, zs
+        if z < -1e-6:
+            out.append((off, -z))
+    return out
+
+
+def generate(p, ctx):
+    tool = ctx.tool
+    if tool.kind == "vbit" and not 0 < tool.angle < 180:
+        raise ParamError("the V-bit needs its angle (Tools)")
+    ps = passes(p, tool)
+    sign = 1.0 if p["side"] == "outside" else -1.0
+    climb = c.climb(p, ctx)
+    q = dict(SH.query(p), offsets=[sign * o for o, _ in ps], climb=(p["side"] == "inside") == climb)
+    r = E.call("offsets", q)
+    for w in r.get("warnings", []):
+        ctx.warn(w)
+    if r.get("notes"):
+        ctx.note(r["notes"] + f"; {p['edge']} {p['size']:g}, {len(ps)} pass{'es' if len(ps) > 1 else ''}")
+    sets = json.loads(E.pick(r, "offsets.json")["text"])["sets"]
+    tp = Toolpath()
+    if tool.kind == "vbit" and p["edge"] == "chamfer":   # one path, in passes no deeper than the stepdown
+        rings = [[tuple(v) for v in q] for q in sets[0]]
+        for pts in rings:
+            if tp.x is not None:
+                pts = PK._nearest(pts, tp.x, tp.y)
+            z_prev = ctx.top
+            PK._over(tp, ctx, pts[0][0], pts[0][1], ctx.top, p["plunge"])
+            for z in z_levels(ctx.top, ps[0][1], p["stepdown"]):
+                PK.ring(tp, ctx, pts, z_prev, z, p["feed"], p["plunge"], p["ramp_angle"])
+                z_prev = z
+            tp.rapid(z=ctx.top + ctx.clearance)
+    else:
+        z_prev = ctx.top
+        for (off, d), rings in zip(ps, sets):
+            z = ctx.top - d
+            for q in rings:
+                pts = [tuple(v) for v in q]
+                if tp.x is not None:
+                    pts = PK._nearest(pts, tp.x, tp.y)
+                PK._over(tp, ctx, pts[0][0], pts[0][1], max(z, z_prev), p["plunge"], quick=False)
+                PK.ring(tp, ctx, pts, max(z, z_prev), z, p["feed"], p["plunge"], p["ramp_angle"])
+            z_prev = z
+    if not tp.moves:
+        raise ParamError("nothing to cut: the edge is too small for this bit")
+    tp.rapid(z=ctx.safe_z)
+    return tp
 </script>
 <script type="text/x-python" data-path="cheeseshop/ops/facing.py">
 import math
@@ -5325,6 +5861,237 @@ def generate(p, ctx):
         board(p, ctx, tp, sp, work, T)
     return tp
 </script>
+<script type="text/x-python" data-path="cheeseshop/ops/joinery.py">
+"""Joints cut with the board lying flat: finger (box) joints, half laps, tenons and mortises, and
+bow-tie (butterfly) keys with their pockets.
+
+The board's end is along X, from its corner (x, y) for the board width, and the board runs on
+towards +Y. Each joint is a set of regions pocketed with the any-shape pocket (dogbones in the
+inside corners where a square part has to fit), and the key is cut out round its outline."""
+import math
+from dataclasses import replace
+from ..core.ir import Toolpath
+from ..core.schema import ParamError, validate
+from . import _common as c
+from . import _pocket as PK
+from . import _shapes as SH
+from . import profile_shape as PS
+
+META = {"id": "joint.cut", "name": "Joints: finger, lap, tenon, bow-tie", "category": "Joinery",
+        "blurb": "Finger joints, half laps, tenons, mortises and bow-tie keys",
+        "description": "Joints cut with the board flat. Finger joint: notches through the board end, as deep as the "
+                       "other board is thick (board A starts with a finger, board B with a notch). Half lap: half the "
+                       "thickness off the end or across the board. Tenon: the top cheek (flip the board over its length "
+                       "and run it again for the other) and the sides. Mortise: the pocket a tenon fits. Bow-tie: the "
+                       "pocket and the key, with rounded corners that match. Fit = the clearance for glue."}
+
+FINGER_A, FINGER_B = "finger joint: board A", "finger joint: board B"
+JOINTS = [FINGER_A, FINGER_B, "half lap", "tenon", "mortise", "bow-tie pocket", "bow-tie key"]
+BOARD = {"joint": [FINGER_A, FINGER_B, "half lap", "tenon"]}
+TEN = {"joint": ["tenon", "mortise"]}
+BOW = {"joint": ["bow-tie pocket", "bow-tie key"]}
+CENTRED = {"joint": ["mortise", "bow-tie pocket", "bow-tie key"]}
+THICKNESS = "board_t"
+
+PARAMS = {
+    "joint": {"type": "choice", "label": "Joint", "default": FINGER_A, "options": JOINTS},
+    "x": {"type": "length", "label": "Board corner X", "default": 20, "when": BOARD,
+          "help": "the left end of the board's end edge; the board runs on towards +Y"},
+    "y": {"type": "length", "label": "Board corner Y", "default": 20, "when": BOARD},
+    "cx": {"type": "length", "label": "Centre X", "default": 60, "when": CENTRED},
+    "cy": {"type": "length", "label": "Centre Y", "default": 60, "when": CENTRED},
+    "board_w": {"type": "length", "label": "Board width", "default": 100, "min": 1, "when": BOARD},
+    "board_t": {"type": "length", "label": "Board thickness", "default": 12, "min": 0.5,
+                "help": "the stock thickness (Stock step) when it is set"},
+    "mate_t": {"type": "length", "label": "Other board's thickness", "default": 12, "min": 0.5,
+               "when": {"joint": [FINGER_A, FINGER_B]}, "help": "how deep the fingers go"},
+    "finger": {"type": "length", "label": "Finger width", "default": 12, "min": 1, "when": {"joint": [FINGER_A, FINGER_B]},
+               "help": "about this wide: an odd number of fingers fills the width exactly"},
+    "lap_len": {"type": "length", "label": "Lap length", "default": 40, "min": 0.5, "when": {"joint": ["half lap"]},
+                "help": "the other board's width"},
+    "lap_at": {"type": "length", "label": "Lap from the end", "default": 0, "min": 0, "when": {"joint": ["half lap"]},
+               "help": "0 = an end lap; more = a cross lap that far along the board"},
+    "tenon_len": {"type": "length", "label": "Tenon length", "default": 25, "min": 0.5, "when": TEN},
+    "tenon_t": {"type": "length", "label": "Tenon thickness", "default": 8, "min": 0.5, "when": TEN},
+    "tenon_w": {"type": "length", "label": "Tenon width", "default": 60, "min": 0.5, "when": TEN,
+                "help": "across the board; less than the board width cuts the sides away too"},
+    "bow_len": {"type": "length", "label": "Bow-tie length", "default": 60, "min": 2, "when": BOW},
+    "bow_end": {"type": "length", "label": "End width", "default": 30, "min": 1, "when": BOW},
+    "bow_waist": {"type": "length", "label": "Waist width", "default": 12, "min": 0.5, "when": BOW},
+    "bow_depth": {"type": "length", "label": "Pocket depth", "default": 6, "min": 0.1, "when": {"joint": ["bow-tie pocket"]}},
+    "fit": {"type": "length", "label": "Fit", "default": 0.15, "min": 0, "help": "clearance between the parts, for glue"},
+    "dogbone": {**PK.DOGBONE["dogbone"], "default": "dogbone", "when": {"joint": [FINGER_A, FINGER_B, "mortise"]}},
+    "breakthrough": {"type": "length", "label": "Breakthrough", "default": 0.5, "min": 0,
+                     "help": "how far past the board's bottom the through cuts go"},
+    "tabs": {"type": "int", "label": "Tabs", "default": 2, "min": 0, "max": 8, "when": {"joint": ["bow-tie key"]}},
+    "stepdown": c.depth(1.5)["stepdown"],
+    **c.stepover(45, 90),
+    **c.feeds(1000, 300),
+    **c.DIRECTION,
+    **c.RAMP,
+}
+
+
+def rect(x0, y0, x1, y1):
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+
+def fillet(poly, rad, tol=0.01):
+    """The polygon with every corner rounded to `rad` (inside and outside corners alike)."""
+    n, out = len(poly), []
+    for i in range(n):
+        a, p, b = poly[i - 1], poly[i], poly[(i + 1) % n]
+        ux, uy = a[0] - p[0], a[1] - p[1]
+        vx, vy = b[0] - p[0], b[1] - p[1]
+        lu, lv = math.hypot(ux, uy), math.hypot(vx, vy)
+        ux, uy, vx, vy = ux / lu, uy / lu, vx / lv, vy / lv
+        ang = math.acos(max(-1.0, min(1.0, ux * vx + uy * vy)))
+        if ang > math.pi - 1e-6 or rad <= 0:
+            out.append(p)
+            continue
+        d = min(rad / math.tan(ang / 2), lu / 2, lv / 2)
+        rr = d * math.tan(ang / 2)
+        bx, by = ux + vx, uy + vy
+        bl = math.hypot(bx, by)
+        cx, cy = p[0] + bx / bl * rr / math.sin(ang / 2), p[1] + by / bl * rr / math.sin(ang / 2)
+        s, e = (p[0] + ux * d, p[1] + uy * d), (p[0] + vx * d, p[1] + vy * d)
+        a0, a1 = math.atan2(s[1] - cy, s[0] - cx), math.atan2(e[1] - cy, e[0] - cx)
+        sw = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi
+        k = max(2, math.ceil(abs(sw) / (2 * math.acos(max(-1.0, 1 - tol / max(rr, tol))))))
+        out += [(cx + rr * math.cos(a0 + sw * j / k), cy + rr * math.sin(a0 + sw * j / k)) for j in range(k + 1)]
+    return out
+
+
+def bowtie(p, rad, grow=0.0):
+    a, e, w = p["bow_len"] / 2, p["bow_end"] / 2, p["bow_waist"] / 2
+    if w >= e:
+        raise ParamError("the waist must be narrower than the ends", fix={"set": {"bow_waist": round(p["bow_end"] / 3, 2)}})
+    pts = [(-a, -e), (0, -w), (a, -e), (a, e), (0, w), (-a, e)]
+    return [(p["cx"] + x, p["cy"] + y) for x, y in fillet(pts, rad + 0.05)]
+
+
+def generate(p, ctx):
+    j, r, fit = p["joint"], ctx.tool.radius, p["fit"]
+    tp = Toolpath()
+    T = p["board_t"]
+    through = T + p["breakthrough"]
+    pk = dict(p, pattern="offset")
+    if j in (FINGER_A, FINGER_B):
+        W, x, y = p["board_w"], p["x"], p["y"]
+        n = max(3, round(W / p["finger"]))
+        if n % 2 == 0:
+            n += 1
+        fw = W / n
+        if fw < 2 * r + fit:
+            raise ParamError(f"fingers {fw:.2f} wide are narrower than the {ctx.tool.diameter:g} bit",
+                             fix={"set": {"finger": round(2 * ctx.tool.diameter + fit, 2)}})
+        notches = []
+        for i in range(n):
+            if (i % 2 == 1) == (j == FINGER_A):
+                x0 = x - r - 1 if i == 0 else x + i * fw - fit / 2
+                x1 = x + W + r + 1 if i == n - 1 else x + (i + 1) * fw + fit / 2
+                notches.append(rect(x0, y - r - 1, x1, y + p["mate_t"]))
+        PK.run(tp, ctx, SH.paths_query(notches, "finger notches"), pk, through, dogbone=p["dogbone"],
+               dogbone_in=(x - 1e-3, y - 1e-3, x + W + 1e-3, y + p["mate_t"] + 1))
+        ctx.note(f"{n} fingers {fw:.2f} wide, {p['mate_t']:g} deep; board {'A starts with a finger' if j == FINGER_A else 'B starts with a notch'}")
+    elif j == "half lap":
+        W, x, y = p["board_w"], p["x"], p["y"]
+        y0 = y - r - 1 if p["lap_at"] <= 0 else y + p["lap_at"]
+        y1 = y + p["lap_len"] + fit if p["lap_at"] <= 0 else y + p["lap_at"] + p["lap_len"] + fit
+        PK.run(tp, ctx, SH.paths_query([rect(x - r - 1, y0, x + W + r + 1, y1)], "half lap"), pk, T / 2)
+        ctx.note(f"half lap {T / 2:g} deep (half the {T:g} board)")
+    elif j == "tenon":
+        W, x, y = p["board_w"], p["x"], p["y"]
+        tt, tw, L = p["tenon_t"], p["tenon_w"], p["tenon_len"]
+        if tt >= T:
+            raise ParamError(f"the tenon must be thinner than the {T:g} board", fix={"set": {"tenon_t": round(T / 3, 2)}})
+        if tw > W + 1e-9:
+            raise ParamError(f"the tenon is wider than the {W:g} board", fix={"set": {"tenon_w": W}})
+        cheek = (T - tt) / 2
+        PK.run(tp, ctx, SH.paths_query([rect(x - r - 1, y - r - 1, x + W + r + 1, y + L)], "tenon cheek"), pk, cheek)
+        side = (W - tw) / 2
+        if side > 1e-6:
+            sides = [rect(x - r - 1, y - r - 1, x + side, y + L), rect(x + W - side, y - r - 1, x + W + r + 1, y + L)]
+            PK.run(tp, ctx, SH.paths_query(sides, "tenon sides"), pk, through)
+        ctx.note(f"tenon {tw:g} x {tt:g}, {L:g} long: top cheek {cheek:g} deep; turn the board over its length "
+                 "and run this step again for the other cheek")
+    elif j == "mortise":
+        tw, tt = p["tenon_w"] + fit, p["tenon_t"] + fit
+        if tt < 2 * r:
+            raise ParamError(f"a {tt:g} wide mortise is narrower than the {ctx.tool.diameter:g} bit", fix={"bit_under": tt})
+        cx, cy = p["cx"], p["cy"]
+        PK.run(tp, ctx, SH.paths_query([rect(cx - tw / 2, cy - tt / 2, cx + tw / 2, cy + tt / 2)], "mortise"), pk,
+               p["tenon_len"] + 1, dogbone=p["dogbone"])
+        ctx.note(f"mortise {tw:g} x {tt:g}, {p['tenon_len'] + 1:g} deep")
+    elif j == "bow-tie pocket":
+        q = dict(SH.paths_query([bowtie(p, r)], "bow-tie"), grow=fit / 2)
+        PK.run(tp, ctx, q, pk, p["bow_depth"])
+        ctx.note(f"bow-tie pocket {p['bow_len']:g} long, {p['bow_depth']:g} deep; corners rounded to the bit to match the key")
+    else:   # the key: cut out round its outline, a little smaller
+        ctx2 = replace(ctx, tool=replace(ctx.tool, diameter=max(1e-3, ctx.tool.diameter - fit)))
+        ctx2.warnings, ctx2.notes = ctx.warnings, ctx.notes
+        pts = bowtie(p, r)
+        q = validate(PS.PARAMS, {}, ctx.units)
+        q.update(SH.paths_query([pts], "bow-tie key"), side="outside", depth=through, stepdown=p["stepdown"],
+                 feed=p["feed"], plunge=p["plunge"], direction=p["direction"], tabs=p["tabs"], ramp_angle=max(p["ramp_angle"], 2))
+        tp = PS.generate(q, ctx2)
+        ctx.note(f"bow-tie key {p['bow_len']:g} long, cut from {T:g} stock; sand it flush after gluing")
+    if not tp.moves:
+        raise ParamError("nothing to cut")
+    return tp
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/keyhole.py">
+"""Keyhole hanger: with a keyhole bit, plunge, run along the slot at depth, come back and lift out
+where it went in. The bit's diameter (Tools) is its head: the slot under the surface takes a screw
+head that size, the neck leaves a narrower slot on top."""
+import math
+from ..core.ir import Toolpath
+from ..core.schema import ParamError
+from . import _common as c
+
+META = {"id": "hang.keyhole", "name": "Keyhole hanger", "category": "Holes",
+        "blurb": "Keyhole slots for hanging on a screw (keyhole bit)",
+        "description": "Cuts a keyhole slot with a keyhole bit: plunges, runs along the slot at depth, comes back and "
+                       "lifts out where it went in. Set the tool's diameter to the bit's head. Two slots (Count 2) "
+                       "hang a sign or a shelf level."}
+
+PARAMS = {
+    "x": {"type": "length", "label": "Entry X", "default": 50, "help": "where the bit goes in (the round hole)"},
+    "y": {"type": "length", "label": "Entry Y", "default": 50},
+    "length": {"type": "length", "label": "Slot length", "default": 10, "min": 0.5, "help": "how far it runs from the entry"},
+    "angle": {"type": "angle", "label": "Slot direction", "default": 90,
+              "help": "90 = towards +Y: the piece hangs with +Y up, sliding down onto the screw"},
+    "depth": {"type": "length", "label": "Depth", "default": 9, "min": 0.5, "help": "to the bottom of the bit's head"},
+    "count": {"type": "int", "label": "Count", "default": 1, "min": 1, "max": 2},
+    "spacing": {"type": "length", "label": "Spacing", "default": 200, "min": 1, "when": {"count": [2]},
+                "help": "between the two entries, along X"},
+    **c.feeds(600, 150),
+}
+
+
+def generate(p, ctx):
+    if not ctx.tool.center_cut:
+        ctx.warn("the tool is marked not centre-cutting; a keyhole bit plunges")
+    tp = Toolpath()
+    a = math.radians(p["angle"])
+    dx, dy = math.cos(a) * p["length"], math.sin(a) * p["length"]
+    zb = ctx.top - p["depth"]
+    for k in range(p["count"]):
+        x, y = p["x"] + k * p["spacing"], p["y"]
+        tp.rapid(z=ctx.safe_z)
+        tp.rapid(x, y)
+        tp.rapid(z=ctx.top + ctx.clearance)
+        tp.feed(z=zb, f=p["plunge"])
+        tp.feed(x + dx, y + dy, f=p["feed"])
+        tp.feed(x, y, f=p["feed"])
+        tp.feed(z=ctx.top, f=p["plunge"])   # out through the entry hole the way it came in
+        tp.rapid(z=ctx.safe_z)
+    ctx.note(f"{p['count']} keyhole{'s' if p['count'] > 1 else ''}: {ctx.tool.diameter:g} head, {p['length']:g} slot, "
+             f"{p['depth']:g} deep")
+    if p["depth"] <= 0:
+        raise ParamError("depth must be more than 0")
+    return tp
+</script>
 <script type="text/x-python" data-path="cheeseshop/ops/lettering.py">
 """Lettering: text in any of about 2,000 open-licensed fonts (script, calligraphy, blackletter,
 serif, sans, display, handwriting, many writing systems), single-line engraving fonts, or your
@@ -5503,6 +6270,7 @@ from ..core.ir import Toolpath
 from ..core.paths import relocate, z_levels, approach, ramp_entry, rect_corners, helix_down
 from ..core.schema import ParamError
 from . import _common as c
+from ._pocket import DOGBONE
 
 META = {"id": "pocket.rect", "name": "Pocket: rectangle", "category": "Pockets",
         "blurb": "Clear a rectangular recess to a depth",
@@ -5524,7 +6292,30 @@ PARAMS = {
     **c.entry("plunge", "ramp", "helix"),
     **c.RAMP,
     **c.FINISH,
+    **DOGBONE,
 }
+
+
+def bones(pts, wall, pocket, style, r):
+    """The wall pass with a dogbone (or T-bone) at each corner: out to touch the corner and back."""
+    if style == "round":
+        return pts
+    (wx0, wy0, wx1, wy1), (px0, py0, px1, py1) = wall, pocket
+    across = (px1 - px0) >= (py1 - py0)   # T-bone: along the longer side
+    out = []
+    for x, y in pts:
+        out.append((x, y))
+        for (vx, vy), (cx, cy) in (((wx0, wy0), (px0, py0)), ((wx1, wy0), (px1, py0)), ((wx1, wy1), (px1, py1)), ((wx0, wy1), (px0, py1))):
+            if abs(x - vx) < 1e-9 and abs(y - vy) < 1e-9 and (x, y) not in out[:-1]:
+                if style == "dogbone":
+                    k = r / math.sqrt(2)
+                    to = (cx + math.copysign(k, vx - cx), cy + math.copysign(k, vy - cy))
+                elif across:
+                    to = (cx, vy)
+                else:
+                    to = (vx, cy)
+                out += [to, (x, y)]
+    return out
 
 
 def generate(p, ctx):
@@ -5538,6 +6329,7 @@ def generate(p, ctx):
     if wx0 > wx1 + 1e-9 or wy0 > wy1 + 1e-9:
         raise ParamError(f"pocket is smaller than the {ctx.tool.diameter:g} tool",
                          fix={"bit_under": min(p["width"], p["length"])})
+    box = (p["x"], p["y"], p["x"] + p["width"], p["y"] + p["length"])
     cx0, cy0, cx1, cy1 = wx0 + fa, wy0 + fa, wx1 - fa, wy1 - fa
     if cx0 > cx1 + 1e-9 or cy0 > cy1 + 1e-9:
         raise ParamError("finish allowance is too big for this pocket", fix={"set": {"finish": 0}})
@@ -5593,7 +6385,10 @@ def generate(p, ctx):
                 tp.feed(cx0 if fwd else cx1, y, f=p["feed"])
                 tp.feed(cx1 if fwd else cx0, y, f=p["feed"])
                 fwd = not fwd
-            for x, y in rect_corners(*loops[-1], ccw):  # wall pass in the chosen direction
+            wpts = rect_corners(*loops[-1], ccw)  # wall pass in the chosen direction
+            if fa <= 0:
+                wpts = bones(wpts, (wx0, wy0, wx1, wy1), box, p["dogbone"], r)
+            for x, y in wpts:
                 tp.feed(x, y, f=p["feed"])
         else:
             last = len(loops) - 1
@@ -5601,6 +6396,8 @@ def generate(p, ctx):
                 pts = rect_corners(*lp, ccw)
                 if p["pattern"] == "spiral" and i < last:
                     pts = pts[:-1]  # don't close the loop: run straight on to the next one out
+                if i == last and fa <= 0:
+                    pts = bones(pts, (wx0, wy0, wx1, wy1), box, p["dogbone"], r)
                 for x, y in pts:
                     tp.feed(x, y, f=p["feed"])
         z_prev = z
@@ -5610,8 +6407,50 @@ def generate(p, ctx):
         tp.rapid(wx0, wy0)
         for z in z_levels(ctx.top, p["depth"], p["stepdown"]):
             tp.feed(z=z, f=p["plunge"])
-            for x, y in rect_corners(wx0, wy0, wx1, wy1, ccw):
+            for x, y in bones(rect_corners(wx0, wy0, wx1, wy1, ccw), (wx0, wy0, wx1, wy1), box, p["dogbone"], r):
                 tp.feed(x, y, f=p["feed"])
+    return tp
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/pocket_shape.py">
+"""Pocket: any shape. Clears the inside of a circle, oval, rectangle, rounded rectangle, slot,
+polygon, star, every closed outline in an SVG / DXF, or lettering; shapes inside shapes are
+islands left standing. Offset rings or adaptive (light, deep) rings, dogbone / T-bone corners,
+a finish pass on the walls, and rest machining after a bigger bit."""
+from ..core.ir import Toolpath
+from . import _common as c
+from . import _pocket as PK
+from . import _shapes as SH
+from . import _through
+
+META = {"id": "pocket.shape", "name": "Pocket: any shape", "category": "Pockets",
+        "blurb": "Clear any shape, drawing or lettering, islands left standing",
+        "description": "Clears the inside of a shape: a rectangle, rounded rectangle, circle, oval, slot, polygon or star of "
+                       "the size you set, every closed outline in an SVG / DXF drawing, or lettering. Shapes inside shapes "
+                       "are islands and stay. Offset rings, or adaptive: a narrow middle first, then thin rings at a deep "
+                       "stepdown. Corners can get dogbones so square parts fit; Rest clears only what a bigger bit "
+                       "(an earlier step) couldn't reach."}
+
+PARAMS = {
+    **SH.SHAPE_FIELDS,
+    **_through.FIELDS,
+    "depth": _through.depth_hidden_when_through(c.depth(5)["depth"]),
+    "stepdown": c.depth(5)["stepdown"],
+    **PK.DOGBONE,
+    **PK.REST,
+    **PK.PATTERN,
+    **c.stepover(45, 90),
+    **c.feeds(1000, 300),
+    **c.DIRECTION,
+    **c.RAMP,
+    **c.FINISH,
+}
+PARAMS["shape"] = dict(PARAMS["shape"], help="a shape of the size below, every closed outline in a drawing, or lettering")
+
+
+def generate(p, ctx):
+    _through.note(p, ctx)
+    tp = Toolpath()
+    PK.run(tp, ctx, SH.query(p), p, p["depth"], finish=p["finish"], dogbone=p["dogbone"], rest=p["rest"])
     return tp
 </script>
 <script type="text/x-python" data-path="cheeseshop/ops/profile_cut.py">
@@ -5879,7 +6718,7 @@ from . import _common as c
 from . import _engine as E
 from . import _through
 from . import _lettering as LT
-from ._contour import Loop, cut_loop
+from ._contour import Loop, cut_loop, finish_lap
 
 META = {"id": "profile.shape", "name": "Shape cutout (old)", "category": "Profiles",
         "blurb": "Cut out SVG / DXF shapes; use Profile cut", "hidden": True,
@@ -5916,6 +6755,13 @@ PARAMS = {
     "tab_height": {"type": "length", "label": "Tab height", "default": 2, "min": 0.1},
     "tab_holes": {"type": "bool", "label": "Tabs on holes", "default": True,
                   "help": "off = holes are cut free (small slugs can be thrown)"},
+    "dogbone": {"type": "choice", "label": "Corners", "default": "round", "options": ["round", "dogbone", "T-bone"],
+                "help": "round = the bit's radius stays in inside corners; dogbone / T-bone = the bit runs into each "
+                        "inside corner so a square part fits (T-bone: along the longer side)"},
+    "finish": {"type": "length", "label": "Finish allowance", "default": 0, "min": 0, "adv": True,
+               "help": "0 = off. Roughs this far off the line, then one full-depth pass on it"},
+    "lead": {"type": "bool", "label": "Lead in/out arcs", "default": True, "adv": True,
+             "help": "the finish pass comes onto the line and leaves it on a curve: no mark where it starts"},
 }
 
 
@@ -5950,12 +6796,23 @@ def generate(p, ctx):
     if p["source"] == "lettering":
         q.update(LT.engine_params(p), file="", fitWidth=0, fitHeight=0)
     q["toolDia"] = ctx.tool.diameter
+    q["dogbone"] = "none" if p["dogbone"] == "round" else p["dogbone"]
     r = E.call("profilecut", q)
     for w in r.get("warnings", []):
         ctx.warn(w)
     if r.get("notes"):
         ctx.note(r["notes"])
     shapes = json.loads(E.pick(r, "shapes.json")["text"])
+    fa = p["finish"]
+    rough = None
+    if fa > 0:   # the roughing paths: the same shapes, the allowance further off the line
+        rr = json.loads(E.pick(E.call("profilecut", dict(q, toolDia=ctx.tool.diameter + 2 * fa, dogbone="none")), "shapes.json")["text"])
+        if [(s["side"], len(s["loops"])) for s in rr] == [(s["side"], len(s["loops"])) for s in shapes]:
+            rough = [[[tuple(v) for v in lp] for lp in s["loops"]] for s in rr]
+        else:
+            ctx.warn("the finish allowance changes which shapes the tool fits in; finish pass left out")
+        if any(s["side"] == "on" for s in shapes):
+            ctx.note("shapes cut on the line get no finish pass")
 
     depth, rad = p["depth"], ctx.tool.radius
     tabs_on = p["tabs"] > 0 or p["tab_spacing"] > 0
@@ -5966,7 +6823,9 @@ def generate(p, ctx):
 
     # inner shapes first (deepest nesting first), so a part is cut free last; within a level,
     # the next loop is the one starting nearest the tool
-    todo = [(s["depth"], s["side"], [tuple(v) for v in lp]) for s in shapes for lp in s["loops"] if len(lp) >= 3]
+    todo = [(s["depth"], s["side"], [tuple(v) for v in lp],
+             rough[si][li] if rough and s["side"] != "on" else None)
+            for si, s in enumerate(shapes) for li, lp in enumerate(s["loops"]) if len(lp) >= 3]
     todo.sort(key=lambda t: -t[0])
     tp = Toolpath()
     x = y = None
@@ -5979,20 +6838,25 @@ def generate(p, ctx):
             return 0 if x is None else min((v[0] - x) ** 2 + (v[1] - y) ** 2 for v in t[2])
         nxt = min(level, key=dist)
         todo.remove(nxt)
-        _, side, pts = nxt
+        _, side, pts, rpts = nxt
         # climb (M3 spindle): outside and on-the-line clockwise, inside anticlockwise
-        pts = _start_near(_orient(list(pts), (side == "inside") == climb), x, y)
+        ccw = (side == "inside") == climb
+        pts = _start_near(_orient(list(pts), ccw), x, y)
+        cut_pts = _start_near(_orient(list(rpts), ccw), x, y) if rpts else pts
         n = 0
         if tabs_on and (side != "inside" or p["tab_holes"]):
-            L = Loop(pts).L
+            L = Loop(cut_pts).L
             n = max(1, round(L / p["tab_spacing"])) if p["tab_spacing"] > 0 else p["tabs"]
             fit = int(0.5 * L // (p["tab_width"] + 2 * rad))   # tabs take at most half the outline
             if fit < n:
                 no_room += 1
                 n = fit
-        cut_loop(tp, ctx, pts, depth, p["stepdown"], p["feed"], p["plunge"], p["ramp_angle"],
-                 n, p["tab_width"], p["tab_height"])
-        x, y = pts[0]
+        tab_pts = cut_loop(tp, ctx, cut_pts, depth, p["stepdown"], p["feed"], p["plunge"], p["ramp_angle"],
+                           n, p["tab_width"], p["tab_height"])
+        if rpts:
+            finish_lap(tp, ctx, pts, cut_pts, depth, p["feed"], p["plunge"], fa, p["lead"], tab_pts or (),
+                       p["tab_width"], p["tab_height"] if tabs_on else 0)
+        x, y = cut_pts[0]
     if no_room:
         ctx.note(f"{no_room} {'outline is' if no_room == 1 else 'outlines are'} too short for the tabs asked for; "
                  "fewer tabs there (narrower tabs fit more)")
@@ -7296,6 +8160,204 @@ def generate(p, ctx):
     tp.rapid(z=ctx.safe_z)
     return tp
 </script>
+<script type="text/x-python" data-path="cheeseshop/ops/thread_mill.py">
+"""Helical bore and thread milling.
+
+Bore: the bit spirals down round the hole at the ramp angle, a flat turn at the bottom, back to
+the middle. Threads (with a thread mill whose diameter is set in Tools): inside a bored hole, from
+the bottom up; round a boss, from the top down; in radial passes to the full thread depth. Right
+hand inside = anticlockwise going up; outside = clockwise going down (climb with an M3 spindle)."""
+import math
+from ..core.ir import Toolpath
+from ..core.paths import arc_by_angle, z_levels
+from ..core.schema import ParamError
+from . import _common as c
+
+META = {"id": "thread.mill", "name": "Helical bore / thread mill", "category": "Holes",
+        "blurb": "Spiral a hole bigger than the bit, or mill a thread",
+        "description": "Helical bore: the bit spirals down round the hole, so a hole up to twice the bit's size needs "
+                       "no pocket. Internal thread: in a hole already bored to the minor diameter, a thread mill climbs "
+                       "from the bottom; external thread: round a boss, from the top down. Radial passes reach the "
+                       "full thread depth."}
+
+MODES = ["helical bore", "internal thread", "external thread"]
+THREAD = {"mode": ["internal thread", "external thread"]}
+
+PARAMS = {
+    "mode": {"type": "choice", "label": "Cut", "default": "helical bore", "options": MODES},
+    "cx": {"type": "length", "label": "Centre X", "default": 50},
+    "cy": {"type": "length", "label": "Centre Y", "default": 50},
+    "diameter": {"type": "length", "label": "Diameter", "default": 10, "min": 0.1,
+                 "help": "the hole (bore); the thread's major diameter (threads)"},
+    "depth": {"type": "length", "label": "Depth", "default": 6, "min": 0.01, "help": "hole depth, or thread length"},
+    "pitch": {"type": "length", "label": "Pitch", "default": 1.5, "min": 0.05, "when": THREAD},
+    "hand": {"type": "choice", "label": "Hand", "default": "right", "options": ["right", "left"], "when": THREAD},
+    "thread_h": {"type": "length", "label": "Thread depth", "default": 0, "min": 0, "when": THREAD,
+                 "help": "radial; 0 = 0.61 x the pitch (metric / UN)"},
+    "passes": {"type": "int", "label": "Radial passes", "default": 2, "min": 1, "max": 10, "when": THREAD},
+    **c.feeds(800, 300),
+    **c.RAMP,
+}
+
+
+def generate(p, ctx):
+    tp = Toolpath()
+    r = ctx.tool.radius
+    cx, cy, D = p["cx"], p["cy"], p["diameter"]
+    zb = ctx.top - p["depth"]
+    f = p["feed"]
+    mode = p["mode"]
+    if mode == "helical bore":
+        rh = D / 2 - r
+        if rh <= 1e-6:
+            raise ParamError(f"a {D:g} hole is not bigger than the {ctx.tool.diameter:g} bit", fix={"bit_under": D})
+        if D > 4 * r:
+            ctx.note(f"the {D:g} hole is more than twice the bit: a core is left in the middle (it drops out of a through hole)")
+        pitch = max(1e-3, 2 * math.pi * rh * math.tan(math.radians(max(p["ramp_angle"], 0.5))))
+        turns = max(1.0, p["depth"] / pitch)
+        tp.rapid(z=ctx.safe_z)
+        tp.rapid(cx + rh, cy)
+        tp.rapid(z=ctx.top + ctx.clearance)
+        tp.feed(z=ctx.top, f=p["plunge"])
+        arc_by_angle(tp, cx, cy, rh, 0, 360 * turns, f, z_end=zb)     # anticlockwise: climb inside a hole
+        a = 360 * turns % 360
+        arc_by_angle(tp, cx, cy, rh, a, 360, f)
+        tp.feed(cx, cy, f=f)
+        tp.rapid(z=ctx.safe_z)
+        ctx.note(f"helical bore {D:g}, {p['depth']:g} deep, {turns:.1f} turns")
+        return tp
+    P = p["pitch"]
+    h = p["thread_h"] or 0.6134 * P
+    n = p["passes"]
+    turns = p["depth"] / P
+    right = p["hand"] == "right"
+    if mode == "internal thread":
+        R = D / 2 - r
+        if R - h <= 1e-6:
+            raise ParamError(f"the {ctx.tool.diameter:g} thread mill doesn't fit a {D:g} thread", fix={"bit_under": D - 2 * h})
+        tp.rapid(z=ctx.safe_z)
+        tp.rapid(cx, cy)
+        tp.rapid(z=ctx.top + ctx.clearance)
+        for k in range(1, n + 1):
+            rk = R - h + h * k / n
+            tp.feed(z=zb, f=p["plunge"])                # down the middle of the bored hole
+            tp.feed(cx + rk, cy, f=f / 2)               # out to the wall
+            arc_by_angle(tp, cx, cy, rk, 0, (360 if right else -360) * turns, f, z_end=ctx.top)
+            a = math.radians((360 if right else -360) * turns)
+            tp.feed(cx, cy, f=f / 2)                    # back to the middle
+        tp.rapid(z=ctx.safe_z)
+        ctx.note(f"internal {'right' if right else 'left'}-hand thread {D:g} x {P:g}: bore the hole to {D - 2 * h:.2f} first")
+    else:
+        R = D / 2 + r
+        tp.rapid(z=ctx.safe_z)
+        for k in range(1, n + 1):
+            rk = R + h - h * k / n
+            tp.rapid(cx + rk, cy)
+            tp.rapid(z=ctx.top + ctx.clearance)
+            tp.feed(z=ctx.top, f=p["plunge"])
+            arc_by_angle(tp, cx, cy, rk, 0, (-360 if right else 360) * turns, f, z_end=zb)
+            a = (-360 if right else 360) * turns
+            ex, ey = cx + (rk + r) * math.cos(math.radians(a)), cy + (rk + r) * math.sin(math.radians(a))
+            tp.feed(ex, ey, f=f / 2)                    # off the boss
+            tp.rapid(z=ctx.safe_z)
+        ctx.note(f"external {'right' if right else 'left'}-hand thread {D:g} x {P:g}: clear round the boss to "
+                 f"{p['depth']:g} deep first")
+    return tp
+</script>
+<script type="text/x-python" data-path="cheeseshop/ops/tray_sign.py">
+"""Tray and sign blank: a rounded board, cut out with holding tabs, with either a grid of rounded
+compartments (tray) or a recessed field inside a raised border (sign: add Lettering in it)."""
+from ..core.ir import Toolpath
+from ..core.schema import ParamError, validate
+from . import _common as c
+from . import _pocket as PK
+from . import _shapes as SH
+from . import profile_cut as PC
+from . import profile_shape as PS
+
+META = {"id": "project.tray", "name": "Tray / sign blank", "category": "Projects",
+        "blurb": "A tray with compartments, or a sign with a recessed field",
+        "description": "A rounded board cut out of the sheet with holding tabs. Tray: rows x columns of rounded "
+                       "compartments between walls. Sign blank: the field inside a raised border recessed, ready for a "
+                       "Lettering step in it. Pockets first, then the outline."}
+
+THICKNESS = "thickness"
+TRAY = {"kind": ["tray"]}
+PARAMS = {
+    "kind": {"type": "choice", "label": "Make", "default": "tray", "options": ["tray", "sign blank"]},
+    "cx": {"type": "length", "label": "Centre X", "default": 120},
+    "cy": {"type": "length", "label": "Centre Y", "default": 80},
+    "width": {"type": "length", "label": "Width (X)", "default": 200, "min": 5},
+    "height": {"type": "length", "label": "Height (Y)", "default": 120, "min": 5},
+    "corner_r": {"type": "length", "label": "Corner radius", "default": 12, "min": 0},
+    "thickness": {"type": "length", "label": "Board thickness", "default": 19, "min": 1,
+                  "help": "the stock thickness (Stock step) when it is set"},
+    "rows": {"type": "int", "label": "Rows", "default": 2, "min": 1, "max": 20, "when": TRAY},
+    "cols": {"type": "int", "label": "Columns", "default": 3, "min": 1, "max": 20, "when": TRAY},
+    "wall": {"type": "length", "label": "Walls between", "default": 8, "min": 1, "when": TRAY},
+    "rim": {"type": "length", "label": "Border", "default": 12, "min": 1, "help": "the raised edge all round"},
+    "inner_r": {"type": "length", "label": "Pocket corner radius", "default": 8, "min": 0,
+                "help": "rounded inside corners (at least the bit's radius)"},
+    "depth": {"type": "length", "label": "Pocket depth", "default": 12, "min": 0.1, "when": TRAY},
+    "field_depth": {"type": "length", "label": "Field depth", "default": 3, "min": 0.1, "when": {"kind": ["sign blank"]},
+                    "help": "how far the field sits below the border"},
+    "cut_out": {"type": "bool", "label": "Cut it out", "default": True},
+    "tabs": {"type": "int", "label": "Tabs", "default": 4, "min": 0, "max": 20, "when": {"cut_out": [True]}},
+    "breakthrough": {"type": "length", "label": "Breakthrough", "default": 0.5, "min": 0, "when": {"cut_out": [True]}},
+    "stepdown": c.depth(5)["stepdown"],
+    **PK.PATTERN,
+    **c.stepover(45, 90),
+    **c.feeds(1000, 300),
+    **c.DIRECTION,
+    **c.RAMP,
+}
+
+
+def rrect(cx, cy, w, h, rc):
+    return PC.outline({"shape": "rounded rectangle" if rc > 1e-9 else "rectangle", "size_x": w, "size_y": h,
+                       "corner_r": min(rc, w / 2, h / 2)}), cx, cy
+
+
+def placed(cx, cy, w, h, rc):
+    pts, _, _ = rrect(cx, cy, w, h, rc)
+    return [(cx + x, cy + y) for x, y in pts]
+
+
+def generate(p, ctx):
+    if p["kind"] != "tray":
+        p = dict(p, depth=p["field_depth"])
+    if p["depth"] >= p["thickness"]:
+        raise ParamError(f"the pockets ({p['depth']:g}) must be shallower than the {p['thickness']:g} board",
+                         fix={"set": {"depth": round(p["thickness"] * 0.6, 2)}})
+    W, H, rim, rc = p["width"], p["height"], p["rim"], max(p["inner_r"], ctx.tool.radius + 0.05)
+    iw, ih = W - 2 * rim, H - 2 * rim
+    if iw <= 2 * ctx.tool.radius or ih <= 2 * ctx.tool.radius:
+        raise ParamError("the border leaves no room inside", fix={"set": {"rim": round(min(W, H) / 6, 2)}})
+    pockets = []
+    if p["kind"] == "tray":
+        cw = (iw - (p["cols"] - 1) * p["wall"]) / p["cols"]
+        ch = (ih - (p["rows"] - 1) * p["wall"]) / p["rows"]
+        if cw <= 2 * ctx.tool.radius or ch <= 2 * ctx.tool.radius:
+            raise ParamError("the compartments are narrower than the bit: fewer rows / columns or thinner walls")
+        x0, y0 = p["cx"] - iw / 2, p["cy"] - ih / 2
+        for j in range(p["rows"]):
+            for i in range(p["cols"]):
+                pockets.append(placed(x0 + i * (cw + p["wall"]) + cw / 2, y0 + j * (ch + p["wall"]) + ch / 2, cw, ch, rc))
+        ctx.note(f"tray {W:g} x {H:g}: {p['rows']} x {p['cols']} compartments {cw:.1f} x {ch:.1f}, {p['depth']:g} deep")
+    else:
+        pockets.append(placed(p["cx"], p["cy"], iw, ih, max(rc, p["corner_r"] - rim)))
+        ctx.note(f"sign blank {W:g} x {H:g}: field {iw:g} x {ih:g}, {p['depth']:g} deep (add a Lettering step centred on "
+                 f"{p['cx']:g}, {p['cy']:g})")
+    tp = Toolpath()
+    PK.run(tp, ctx, SH.paths_query(pockets, "the " + p["kind"]), p, p["depth"])
+    if p["cut_out"]:
+        q = validate(PS.PARAMS, {}, ctx.units)
+        q.update(SH.paths_query([placed(p["cx"], p["cy"], W, H, p["corner_r"])], "the outline"), side="outside",
+                 depth=p["thickness"] + p["breakthrough"], stepdown=p["stepdown"], feed=p["feed"], plunge=p["plunge"],
+                 direction=p["direction"], tabs=p["tabs"])
+        tp.extend(PS.generate(q, ctx))
+    return tp
+</script>
 <script type="text/x-python" data-path="cheeseshop/ops/vcarve_design.py">
 from ..core.schema import ParamError
 from . import _engine as E
@@ -7514,6 +8576,57 @@ class Post:
         self.safe_z = safe_z
         self.dec = 3 if units == "mm" else 4
         self._num = {}
+        self.configure({})
+
+    def configure(self, job, corner=(0.0, 0.0)):
+        """Touch-plate probing and the tool change position, from the job's Machine settings.
+        corner: where the stock's front-left corner is in work coordinates (the XYZ probe zeroes on it)."""
+        k = 1.0 if self.units == "mm" else 1 / 25.4
+        num = lambda key, d: float(job.get(key)) if job.get(key) not in (None, "") else d * k
+        self.probe_start = job.get("probe_start", "none")     # none | Z | XYZ corner
+        self.probe_change = job.get("tool_change", "pause") == "probe Z"
+        self.plate_t = num("plate_t", 15)
+        self.plate_lip = num("plate_lip", 10)
+        self.probe_f = num("probe_feed", 100)
+        self.probe_dist = 25 * k
+        self.back = 2 * k
+        tx, ty = job.get("tc_x"), job.get("tc_y")
+        self.tc_xy = (float(tx), float(ty)) if job.get("tc_at") and tx not in (None, "") and ty not in (None, "") else None
+        self.corner = corner
+        return self
+
+    # -- touch plate --
+    def _probe_z(self):
+        n, b = self.n, self.back
+        return ["G91", f"G38.2 Z-{n(self.probe_dist)} F{n(self.probe_f)}", f"G0 Z{n(b)}",
+                f"G38.2 Z-{n(2 * b)} F{n(self.probe_f / 4)}", "G90", f"G10 L20 P0 Z{n(self.plate_t)}",
+                f"G0 Z{n(max(self.safe_z, self.plate_t + 5 * self.back / 2))}"]
+
+    def probe_lines(self, m, start):
+        """Probing after a tool is loaded: Z on the plate (start or change), or the XYZ corner (start)."""
+        mode = self.probe_start if start else ("Z" if self.probe_change else "none")
+        if mode == "none":
+            return []
+        n, b, r = self.n, self.back, m.diameter / 2
+        if mode != "XYZ corner":
+            return [self.comment("Touch plate on the stock under the bit, clip on, then resume"), "M0", *self._probe_z(),
+                    self.comment("Take the touch plate and clip away, then resume"), "M0"]
+        up, drop, travel = 5 * b / 2, self.plate_t + b, self.probe_dist
+        cx, cy = self.corner
+        out = [self.comment("Corner touch plate on the front-left corner of the stock, the bit over the plate, clip on, then resume"),
+               "M0", *self._probe_z()[:-1], "G91", f"G0 Z{n(up)}"]
+        for ax, other, at in (("X", None, cx), ("Y", "X", cy)):
+            if other:   # back over the plate before going round it the other way
+                out += ["G90", f"G0 {other}{n(cx + 2 * self.plate_lip)}", "G91"]
+            out += [f"G0 {ax}-{n(travel)}", f"G0 Z-{n(up + drop)}", f"G38.2 {ax}{n(travel)} F{n(self.probe_f)}",
+                    f"G0 {ax}-{n(b)}", f"G38.2 {ax}{n(2 * b)} F{n(self.probe_f / 4)}", "G90",
+                    f"G10 L20 P0 {ax}{n(at - self.plate_lip - r)}", "G91", f"G0 {ax}-{n(b)}", f"G0 Z{n(up + drop)}"]
+        out += ["G90", f"G0 Z{n(max(self.safe_z, self.plate_t + up))}",
+                self.comment("Take the touch plate and clip away, then resume"), "M0"]
+        return out
+
+    def tool_lines(self, m):
+        return self.tool_change(m) + self.probe_lines(m, m.first)
 
     # -- formatting --
     def n(self, v):
@@ -7544,7 +8657,8 @@ class Post:
         desc = f"T{m.number} {m.name} D{self.n(m.diameter)}"
         if m.first:
             return [self.comment(f"Load tool {desc}")]
-        return ["M5", f"G0 Z{self.n(self.safe_z)}",
+        xy = [f"G0 X{self.n(self.tc_xy[0])} Y{self.n(self.tc_xy[1])}"] if self.tc_xy else []
+        return ["M5", f"G0 Z{self.n(self.safe_z)}", *xy,
                 self.comment(f"Change to {desc}, then resume"), "M0"]
 
     def spindle(self, m):
@@ -7607,7 +8721,7 @@ class Post:
             elif k == "dwell":
                 out += self.dwell(m)
             elif k == "tool":
-                out += self.tool_change(m)
+                out += self.tool_lines(m)
                 if not m.first:
                     pos[2] = None  # operator may have touched off; force Z on next move
             elif k == "spindle":
@@ -20050,7 +21164,7 @@ if (typeof module !== 'undefined') module.exports = VC;
         return n;
       });
 
-      var rad = Math.max(0, (I.toolDia || 0) / 2), shapes = [], tiny = [], lost = [], count = {outside: 0, inside: 0, on: 0};
+      var rad = Math.max(0, (I.toolDia || 0) / 2), bones = 0, shapes = [], tiny = [], lost = [], count = {outside: 0, inside: 0, on: 0};
       world.forEach(function(p, i){
         var side = I.side === 'auto' || !I.side ? (depth[i] % 2 ? 'inside' : 'outside') : I.side;
         var loops;
@@ -20065,13 +21179,18 @@ if (typeof module !== 'undefined') module.exports = VC;
           lost = lost.concat(lostSpots(G.difference([p], G.offset(loops, rad, ARC)), rad));
         }
         count[side]++;
+        if (I.dogbone && I.dogbone !== 'none' && side !== 'on' && rad > 0){
+          // dogbones: the region the bit works in is the hole (inside) or all round the shape (outside)
+          var cs = CSEngine.dogbones.corners([side === 'inside' ? p : p.slice().reverse()], rad, I.dogbone, null);
+          loops = loops.map(function(q){ var d = CSEngine.dogbones.apply(q, cs, 0.05 + rad * 0.02); bones += d.n; return d.pts; });
+        }
         shapes.push({side: side, depth: depth[i], loops: loops.map(function(q){
           return q.map(function(v){ return [r3(v[0]), r3(v[1])]; });
         })});
       });
       if (tiny.length) warnings.push(tiny.length + (tiny.length === 1 ? ' hole is' : ' holes are') + ' smaller than the ' +
                                      I.toolDia + ' mm tool and not cut (near ' + at(tiny[0]) + ')');
-      if (lost.length) warnings.push(lost.length + (lost.length === 1 ? ' spot is' : ' spots are') + ' narrower than the ' +
+      if (lost.length && !(I.dogbone && I.dogbone !== 'none')) warnings.push(lost.length + (lost.length === 1 ? ' spot is' : ' spots are') + ' narrower than the ' +
                                      I.toolDia + ' mm tool (slots or sharp inside corners) and left uncut (near ' + at(lost[0]) + ')');
       if (!shapes.length) throw new Error('every shape in ' + name + ' is smaller than the ' + I.toolDia + ' mm tool');
       var wb = G.bbox(world);
@@ -20079,7 +21198,238 @@ if (typeof module !== 'undefined') module.exports = VC;
               notes: name + ': ' + (wb.x1 - wb.x0).toFixed(1) + ' x ' + (wb.y1 - wb.y0).toFixed(1) + ' mm; ' +
                      [['outside', 'cut outside'], ['inside', 'cut inside'], ['on', 'cut on the line']]
                        .filter(function(s){ return count[s[0]]; })
-                       .map(function(s){ return count[s[0]] + (count[s[0]] === 1 ? ' shape ' : ' shapes ') + s[1]; }).join(', ')};
+                       .map(function(s){ return count[s[0]] + (count[s[0]] === 1 ? ' shape ' : ' shapes ') + s[1]; }).join(', ') +
+                     (bones ? ', ' + bones + (bones === 1 ? ' dogbone' : ' dogbones') : '')};
+    });
+  })();
+
+  // ================================================================ pocket (any shape), offsets
+  // Pocket: clear the inside of every closed shape (shapes inside shapes are islands, left
+  // standing), as rings of tool-centre paths. This side works out the rings with Clipper and
+  // puts them in cutting order; the Python op (_pocket.py) does the depths, ramps and links.
+  //   params: the shapes as for profilecut (file / lettering / shapes handed over, cx, cy,
+  //   fitWidth, fitHeight, rotate, mirror), toolDia, stepover (a length), finish (allowance),
+  //   restDia (0 = clear everything; else only what a bit this size couldn't reach), dogbone
+  //   ('none' | 'dogbone' | 'T-bone'), dogboneIn ([x0, y0, x1, y1]: only corners inside it),
+  //   climb (true: walls on the right of travel), adaptive (split the rings into pilot + light).
+  //   Returns pocket.json: {comps: [{seq: [{pts, link, k}], pilot: [...], wall: [[pts]...]}]}.
+  // Offsets: the shapes grown (+) or shrunk (-) by each of a list of distances, for edge passes.
+  (function(){
+    var ARC = 0.02;
+    function r4(v){ return Math.round(v * 10000) / 10000; }
+    function rp(q){ return q.map(function(v){ return [r4(v[0]), r4(v[1])]; }); }
+    function d2(a, b){ var dx = a[0] - b[0], dy = a[1] - b[1]; return dx * dx + dy * dy; }
+
+    // the step's closed shapes, placed (centred on cx, cy, fitted, mirrored, rotated)
+    function placedShapes(I, missing){
+      var r = sourceShapes(I, missing), name = r.name;
+      if (r.single) throw new Error(name + ' is a single-line font: its letters are lines, not outlines, so they ' +
+                                    'can be engraved (Lettering op) but not pocketed or cut out. Pick an outline font');
+      var closed = r.paths.filter(function(p){ return p.closed && p.pts.length >= 3 && Math.abs(G.area(p.pts)) > 1e-6; });
+      var open = r.paths.length - closed.length;
+      if (!closed.length)
+        throw new Error(open ? 'no closed shapes in ' + name + ': it has only open lines, and this needs closed outlines'
+                             : 'no usable shapes in ' + name);
+      var warnings = (r.warnings || []).slice();
+      if (open) warnings.push(open + (open === 1 ? ' open line' : ' open lines') + ' in ' + name +
+                              ' skipped: this needs closed outlines (join the ends in your drawing program)');
+      var b = G.bbox(closed), w = b.x1 - b.x0, h = b.y1 - b.y0, k = 1;
+      if (I.fitWidth > 0 && I.fitHeight > 0 && w > 0 && h > 0) k = Math.min(I.fitWidth / w, I.fitHeight / h);
+      else if (I.fitWidth > 0 && w > 0) k = I.fitWidth / w;
+      else if (I.fitHeight > 0 && h > 0) k = I.fitHeight / h;
+      var T = G.mat(-(b.x0 + b.x1) / 2, -(b.y0 + b.y1) / 2, 1, 1, 0);
+      T = G.matMul(G.mat(0, 0, I.mirror ? -k : k, k, 0), T);
+      T = G.matMul(G.mat(I.cx || 0, I.cy || 0, 1, 1, I.rotate || 0), T);
+      var world = G.applyPaths(r.placed ? IDENT : T, closed).map(function(p){ return p.pts; });
+      return {name: name, world: world, warnings: warnings, notes: r.notes || ''};
+    }
+
+    // polygons with holes: [{outer, holes: [...]}] from a flat list of rings (outer anticlockwise)
+    function nest(rings){
+      var outers = rings.filter(function(q){ return G.area(q) > 0; }), holes = rings.filter(function(q){ return G.area(q) < 0; });
+      var polys = outers.map(function(o){ return {outer: o, holes: [], a: G.area(o)}; });
+      polys.sort(function(a, b){ return a.a - b.a; });   // smallest first: a hole belongs to the smallest outer round it
+      holes.forEach(function(hl){
+        for (var i = 0; i < polys.length; i++) if (G.inside([polys[i].outer], hl[0][0], hl[0][1])) { polys[i].holes.push(hl); return; }
+      });
+      return polys;
+    }
+    function inPoly(P, x, y){
+      if (!G.inside([P.outer], x, y)) return false;
+      for (var i = 0; i < P.holes.length; i++) if (G.inside([P.holes[i]], x, y)) return false;
+      return true;
+    }
+    // the same ring starting at its point nearest q
+    function startNear(pts, q){
+      var best = 0, bd = Infinity;
+      for (var i = 0; i < pts.length; i++){ var d = d2(pts[i], q); if (d < bd){ bd = d; best = i; } }
+      return {pts: pts.slice(best).concat(pts.slice(0, best)), d: Math.sqrt(bd)};
+    }
+
+    // dogbones: at each corner of the region the round bit can't reach (an inside corner of the
+    // pocket), the wall pass runs out to touch the corner and back. T-bone: out along the longer side.
+    function corners(region, rad, style, box){
+      var out = [];
+      region.forEach(function(ring){
+        var n = ring.length;
+        for (var i = 0; i < n; i++){
+          var a = ring[(i + n - 1) % n], p = ring[i], c = ring[(i + 1) % n];
+          var ex = p[0] - a[0], ey = p[1] - a[1], fx = c[0] - p[0], fy = c[1] - p[1];
+          var le = Math.hypot(ex, ey), lf = Math.hypot(fx, fy);
+          if (le < 1e-6 || lf < 1e-6) continue;
+          ex /= le; ey /= le; fx /= lf; fy /= lf;
+          var cr = ex * fy - ey * fx, dot = ex * fx + ey * fy;
+          var turn = Math.atan2(cr, dot);              // > 0: a left turn = a corner the bit can't fill (region on the left)
+          if (turn < 0.17) continue;                   // straighter than ~170 deg, or the other way round
+          if (box && !(p[0] > box[0] + 1e-6 && p[0] < box[2] - 1e-6 && p[1] > box[1] + 1e-6 && p[1] < box[3] - 1e-6)) continue;
+          var bx = fx - ex, by = fy - ey, bl = Math.hypot(bx, by);
+          bx /= bl; by /= bl;                          // into the region, halving the corner
+          var half = (Math.PI - turn) / 2;             // half the inside angle
+          var v = [p[0] + bx * rad / Math.sin(half), p[1] + by * rad / Math.sin(half)];   // where the wall pass turns
+          var to = [p[0] + bx * rad, p[1] + by * rad];                                      // touches the corner
+          if (style === 'T-bone' && half >= Math.PI / 4 - 1e-3){
+            // along the longer side: keep the bit tangent to it and run on until it touches the corner
+            var nx, ny;
+            if (le >= lf){ nx = -ey; ny = ex; } else { nx = -fy; ny = fx; }   // left normal = into the region
+            to = [p[0] + nx * rad, p[1] + ny * rad];
+          }
+          out.push({v: v, to: to});
+        }
+      });
+      return out;
+    }
+    function withDogbones(ring, cs, tol){
+      if (!cs.length) return {pts: ring, n: 0};
+      var out = [], n = 0;
+      ring.forEach(function(q){
+        out.push(q);
+        for (var i = 0; i < cs.length; i++){
+          if (!cs[i].used && d2(q, cs[i].v) < tol * tol){ out.push(cs[i].to, q); cs[i].used = true; n++; break; }
+        }
+      });
+      return {pts: out, n: n};
+    }
+
+    function lostSpots(lost, rad){
+      lost = G.offset(G.offset(lost, -0.05, ARC), 0.05, ARC);
+      return lost.filter(function(p){
+        if (Math.abs(G.area(p)) < 1e-4) return false;
+        var b = G.bbox([p]);
+        return Math.hypot(b.x1 - b.x0, b.y1 - b.y0) > 1.6 * rad || G.offset([p.slice()], -0.35 * rad, ARC).length > 0;
+      });
+    }
+
+    CSEngine.dogbones = {corners: corners, apply: withDogbones};   // Profile cut uses them too
+
+    CSEngine.add('pocket', function(I){
+      var sh = placedShapes(I, 'load an SVG or DXF file with the shapes to pocket');
+      var warnings = sh.warnings.slice();
+      var rad = Math.max(1e-4, (I.toolDia || 0) / 2), s = Math.max(0.01, I.stepover || rad), fa = Math.max(0, I.finish || 0);
+      var region = G.union(sh.world, 'evenodd');
+      if (I.grow) region = G.offset(region, I.grow, ARC);   // a fit allowance all round
+      if (!region.length) throw new Error('the shapes in ' + sh.name + ' enclose no area');
+      var wall = G.offset(region, -rad, ARC);
+      if (!wall.length) throw new Error('every shape in ' + sh.name + ' is narrower than the ' + I.toolDia + ' tool');
+      var dom = fa > 0 ? G.offset(region, -(rad + fa), ARC) : wall;
+      if (!dom.length) throw new Error('the finish allowance leaves no room for the ' + I.toolDia + ' tool in ' + sh.name);
+      var rest = I.restDia > I.toolDia;
+      if (rest){
+        var R = I.restDia / 2, reached = G.offset(G.offset(region, -R, ARC), R, ARC);
+        var left = lostSpots(G.difference(region, reached), rad);
+        if (!left.length) throw new Error('a ' + I.restDia + ' bit already reaches all of ' + sh.name + ': nothing left for the smaller bit');
+        dom = G.intersect(dom, G.offset(left, rad + 0.1, ARC));
+        if (!dom.length) throw new Error('what the ' + I.restDia + ' bit left is narrower than the ' + I.toolDia + ' tool');
+      }
+      var lost = lostSpots(G.difference(region, G.offset(wall, rad, ARC)), rad);
+      if (I.dogbone && I.dogbone !== 'none') lost = [];
+      if (lost.length){
+        var lb = G.bbox([lost[0]]);
+        warnings.push(lost.length + (lost.length === 1 ? ' spot is' : ' spots are') + ' narrower than the ' + I.toolDia +
+                      ' tool (corners or slots) and left uncut (near X' + ((lb.x0 + lb.x1) / 2).toFixed(1) + ' Y' + ((lb.y0 + lb.y1) / 2).toFixed(1) + ')');
+      }
+
+      // rings: the domain shrunk by the stepover, again and again
+      var levels = [], cur = dom, k = 0;
+      while (cur.length && k < 4000){ levels.push(cur); k++; cur = G.offset(dom, -k * s, ARC); }
+      var flip = function(q){ return I.climb === false ? q.slice().reverse() : q; };   // Clipper: outer anticlockwise, holes clockwise = climb
+      var comps = nest(dom).map(function(P){ return {P: P, rings: []}; });
+      var polysAt = levels.map(nest);
+      levels.forEach(function(rings, lk){
+        rings.forEach(function(q){
+          var c = comps.filter(function(C){ return inPoly(C.P, q[0][0], q[0][1]) || G.inside([C.P.outer], q[0][0], q[0][1]); })[0] || comps[0];
+          // a pilot ring (adaptive): its polygon has nothing deeper inside it
+          var mine = polysAt[lk].filter(function(P){ return P.outer === q || P.holes.indexOf(q) >= 0; })[0];
+          var leaf = !mine || !(levels[lk + 1] || []).some(function(d){ return inPoly(mine, d[0][0], d[0][1]); });
+          c.rings.push({k: lk, pts: flip(q), leaf: leaf, L: G.pathLength(q, true)});
+        });
+      });
+
+      // cutting order in each component: deepest rings first, nearest next; a ring one step out
+      // and within reach is linked (fed straight on to), others are entered afresh
+      function order(rings, from){
+        var todo = rings.slice(), seq = [], p = from, pk = null;
+        todo.sort(function(a, b){ return b.k - a.k; });
+        while (todo.length){
+          var kk = todo[0].k, best = -1, bd = Infinity, bs = null;
+          for (var i = 0; i < todo.length && todo[i].k === kk; i++){
+            var st = p ? startNear(todo[i].pts, p) : {pts: todo[i].pts, d: 0};
+            if (st.d < bd){ bd = st.d; best = i; bs = st; }
+          }
+          var rg = todo.splice(best, 1)[0];
+          var link = p !== null && pk !== null && pk - rg.k <= 1 && bd <= 1.6 * s + 1e-3;
+          seq.push({pts: rp(bs.pts), link: link, k: rg.k});
+          p = bs.pts[0]; pk = rg.k;
+        }
+        return seq;
+      }
+      var cs = I.dogbone && I.dogbone !== 'none' ? corners(region, rad, I.dogbone, I.dogboneIn) : [];
+      var nbones = 0, out = [], from = null, wallPolys = fa > 0 ? nest(wall) : [];
+      comps.sort(function(a, b){ var A = G.bbox([a.P.outer]), B = G.bbox([b.P.outer]); return (A.y0 - B.y0) || (A.x0 - B.x0); });
+      comps.forEach(function(C){
+        if (!C.rings.length) return;
+        var res = {};
+        if (I.adaptive){
+          res.pilot = order(C.rings.filter(function(r){ return r.leaf; }), from);
+          res.seq = order(C.rings.filter(function(r){ return !r.leaf; }), res.pilot.length ? res.pilot[0].pts[0] : from);
+        } else res.seq = order(C.rings, from);
+        // the wall pass (finish allowance or dogbones): the walls of this component
+        if (fa > 0 || cs.length){
+          if (fa > 0){   // the wall polygon this area lies in (each wall is cut once, with the first area in it)
+            var W = wallPolys.filter(function(P){ return !P.done && inPoly(P, C.P.outer[0][0], C.P.outer[0][1]); })[0];
+            var walls = W ? [W.outer].concat(W.holes) : [];
+            if (W) W.done = true;
+            res.wall = walls.map(function(q){ var d = withDogbones(flip(q), cs, 0.05 + rad * 0.02); nbones += d.n; return rp(d.pts); });
+          } else {   // no allowance: the outermost rings are the walls
+            res.seq = res.seq.map(function(st){
+              if (st.k !== 0) return st;
+              var d = withDogbones(st.pts, cs, 0.05 + rad * 0.02); nbones += d.n;
+              return {pts: rp(d.pts), link: st.link, k: st.k};
+            });
+          }
+        }
+        out.push(res);
+        var last = (res.seq.length ? res.seq : res.pilot)[(res.seq.length ? res.seq : res.pilot).length - 1];
+        if (last) from = last.pts[0];
+      });
+      if (!out.length) throw new Error('nothing to pocket in ' + sh.name);
+      var wb = G.bbox(region), notes = sh.name + ': ' + (wb.x1 - wb.x0).toFixed(1) + ' x ' + (wb.y1 - wb.y0).toFixed(1) +
+          (out.length > 1 ? ', ' + out.length + ' separate areas' : '') + (rest ? ', only what the ' + I.restDia + ' bit left' : '') +
+          (cs.length ? ', ' + nbones + (nbones === 1 ? ' dogbone' : ' dogbones') : '');
+      if (sh.notes) notes = sh.notes + '; ' + notes;
+      return {files: [{name: 'pocket.json', text: JSON.stringify({comps: out})}], warnings: warnings, notes: notes};
+    });
+
+    CSEngine.add('offsets', function(I){
+      var sh = placedShapes(I, 'load an SVG or DXF file with the shapes');
+      var region = G.union(sh.world, 'evenodd');
+      if (!region.length) throw new Error('the shapes in ' + sh.name + ' enclose no area');
+      var sets = (I.offsets || []).map(function(d){
+        var rings = Math.abs(d) < 1e-9 ? region : G.offset(region, d, ARC);
+        return rings.map(function(q){ return rp(I.climb === false ? q.slice().reverse() : q); });
+      });
+      var wb = G.bbox(region);
+      return {files: [{name: 'offsets.json', text: JSON.stringify({sets: sets})}], warnings: sh.warnings,
+              notes: (sh.notes ? sh.notes + '; ' : '') + sh.name + ': ' + (wb.x1 - wb.x0).toFixed(1) + ' x ' + (wb.y1 - wb.y0).toFixed(1)};
     });
   })();
 
@@ -22029,6 +23379,11 @@ function cheeseHost(post) {
         return { k: sg.k, t: sg.t, p: a };
       });
       post({ type: "result", id: m.id, ms: performance.now() - t0, result: r }, transfer);
+    } else if (m.type === "split") {   // one file per bit
+      let r;
+      try { r = JSON.parse(api.split_job_json(m.job, m.post)); }
+      catch (err) { r = { ok: false, error: String(err && err.message || err) }; }
+      post({ type: "split", result: r });
     }
   };
 }
@@ -22042,6 +23397,7 @@ function bootFailed(msg) {
 }
 function onHost(m) {
   if (m.type === "alive") { alive = true; return; }
+  if (m.type === "split") return splitDone(m.result);
   if (m.type === "ready") {
     const meta = JSON.parse(m.meta);
     OPS = meta.ops; POSTS = meta.posts;
@@ -22502,7 +23858,7 @@ function convertParams(op, params, f, dp) {        // a step's (or remembered) s
 function convertUnits(to) {
   const f = to === "in" ? 1 / 25.4 : 25.4, dp = to === "in" ? 4 : 3;
   const cv = v => v === "" || v == null || isNaN(+v) ? v : +(+v * f).toFixed(dp);
-  for (const k of ["stock_w", "stock_d", "stock_t", "safe_z", "clearance", "rapid_rate", "max_feed"]) if (job[k] != null) job[k] = cv(job[k]);
+  for (const k of ["stock_w", "stock_d", "stock_t", "safe_z", "clearance", "rapid_rate", "max_feed", "plate_t", "plate_lip", "probe_feed", "tc_x", "tc_y"]) if (job[k] != null) job[k] = cv(job[k]);
   for (const t of Object.values(job.tools)) for (const k of ["diameter", "feed", "plunge"]) if (t[k] != null) t[k] = cv(t[k]);
   for (const st of job.steps) convertParams(OPMAP[st.op], st.params, f, dp);
   for (const [id, m] of Object.entries(opMem)) convertParams(OPMAP[id], m.params, f, dp);
@@ -22614,7 +23970,8 @@ const BIT_FOR = {
   "surface.dome": [["ball", "flat"], "ball-1/4"], "relief.image": [["ball", "flat", "vbit"], "ball-1/8"],
   "drill.points": [["drill", "flat"], null], "drill.grid": [["drill", "flat"], null], "drill.boltcircle": [["drill", "flat"], null],
   "drill.grill": [["drill", "flat"], null], "path.arc": [["flat", "ball", "vbit"], null], "slot.line": [["flat", "ball", "vbit"], null],
-  "test.grid": [ALLB, null], "stand.landscape": [["flat", "ball"], null], "guitar.electric": [["flat", "ball"], null]};
+  "test.grid": [ALLB, null], "stand.landscape": [["flat", "ball"], null], "guitar.electric": [["flat", "ball"], null],
+  "edge.profile": [["vbit", "ball", "flat"], "v90"], "thread.mill": [["flat", "ball"], null]};
 const FALLBACK_BIT = { flat: "flat-1/4", ball: "ball-1/4", vbit: "v60", drill: "drill-1/8" };
 // A new step is placed on the middle of the stock (when its size is set). Projects lay out their own sheet.
 function centreOnStock(opId, p) {
@@ -22748,6 +24105,12 @@ const OPICON = {
   "text.lettering": '<path d="M3 17c2.5 0 3.5-3 4.5-6.5S9.8 4 11.5 4c1.4 0 1.9 1.4 1.2 3.2C11.8 9.6 9 11.3 6.2 11.6"/><path d="M12 17c1.2-2.6 2.6-4.7 4-4.7 1 0 1.2 1 .7 2.3-.5 1.4-.3 2.4.9 2.4 1.4 0 2.6-1.3 3.4-2.7"/><path d="M3 20.5h18" opacity=".5"/>',
   "vcarve.inlay": '<path d="M2 14h5l2.5 5h5L17 14h5"/><path d="M9.5 10L7 5h10l-2.5 5z"/><path d="M12 10v2" opacity=".5"/>',
   "box.speaker": '<rect x="5" y="2.5" width="14" height="19" rx="1.5"/><circle cx="12" cy="9" r="3.5"/><circle cx="12" cy="9" r="1"/><circle cx="12" cy="17" r="1.8"/>',
+  "pocket.shape": '<path d="M12 2.5l2.8 5.8 6.3.8-4.6 4.4 1.2 6.3L12 16.7l-5.7 3.1 1.2-6.3-4.6-4.4 6.3-.8z"/><path d="M12 8l1.2 2.5 2.7.4-2 1.9.5 2.7L12 14.2l-2.4 1.3.5-2.7-2-1.9 2.7-.4z" opacity=".55"/>',
+  "edge.profile": '<path d="M3 20V9a6 6 0 0 1 6-6h12"/><path d="M7 20v-9a4 4 0 0 1 4-4h10" opacity=".5"/>',
+  "joint.cut": '<path d="M2 4h6v4h4V4h4v4h4v12H2z"/><path d="M2 14h20" opacity=".5"/>',
+  "hang.keyhole": '<circle cx="12" cy="16" r="3.5"/><path d="M10.4 13V6a1.6 1.6 0 0 1 3.2 0v7"/>',
+  "thread.mill": '<circle cx="12" cy="12" r="8.5"/><path d="M5 9l14-3M5 13l14-3M5 17l14-3" opacity=".6"/>',
+  "project.tray": '<rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><rect x="5.5" y="7.5" width="5.5" height="4" rx="1"/><rect x="13" y="7.5" width="5.5" height="4" rx="1"/><rect x="5.5" y="13" width="13" height="3.5" rx="1"/>',
   "frame.scroll": '<rect x="2.5" y="4.5" width="19" height="15" rx="1"/><rect x="6.5" y="8.5" width="11" height="7"/><circle cx="4.5" cy="6.5" r="1"/><circle cx="19.5" cy="6.5" r="1"/><circle cx="4.5" cy="17.5" r="1"/><circle cx="19.5" cy="17.5" r="1"/>',
 };
 const opIcon = id => SVG(OPICON[id] || '<path d="M12 5v14M5 12h14"/>');
@@ -22942,13 +24305,15 @@ function renderJob() {
         : field(spec, k, s.params[k], `steps.${i}.params.${k}`);
     // the fields that shape the cut first; machining details and the Origin move under More settings
     const vis = Object.entries(op.params).filter(([, spec]) => shown(spec, s.params, op.params));
-    const POS = new Set(["place", "place_x", "place_y"]);
-    const basic = vis.filter(([k, sp]) => !sp.adv && !POS.has(k)), adv = vis.filter(([k, sp]) => sp.adv && !POS.has(k)), pos = vis.filter(([k]) => POS.has(k));
-    const changed = [...adv, ...pos].filter(([k, sp]) => s.params[k] !== undefined && s.params[k] !== "" && String(s.params[k]) !== String(dflt(sp))).length;
+    const POS = new Set(["place", "place_x", "place_y"]), COPY = new Set(["copies_x", "copies_y", "copy_gap", "fill"]);
+    const basic = vis.filter(([k, sp]) => !sp.adv && !POS.has(k) && !COPY.has(k)), adv = vis.filter(([k, sp]) => sp.adv && !POS.has(k) && !COPY.has(k));
+    const pos = vis.filter(([k]) => POS.has(k)), cps = vis.filter(([k]) => COPY.has(k));
+    const changed = [...adv, ...pos, ...cps].filter(([k, sp]) => s.params[k] !== undefined && s.params[k] !== "" && String(s.params[k]) !== String(dflt(sp))).length;
     const fields = basic.map(one).join("") + `</div><details class="more" data-id="${s.id}"${moreOpen.has(s.id) ? " open" : ""}>
-      <summary>More settings <span class="cnt">${adv.length + pos.length} · ${changed ? changed + " changed" : "defaults"}</span></summary>
+      <summary>More settings <span class="cnt">${adv.length + pos.length + cps.length} · ${changed ? changed + " changed" : "defaults"}</span></summary>
       <div class="grid">${adv.map(one).join("")}</div>
-      ${pos.length ? `<div class="subh">Place by a point of the cut</div><div class="grid">${pos.map(one).join("")}</div>` : ""}</details><div>`;
+      ${pos.length ? `<div class="subh">Place by a point of the cut</div><div class="grid">${pos.map(one).join("")}</div>` : ""}
+      ${cps.length ? `<div class="subh">Copies</div><div class="grid">${cps.map(one).join("")}</div>` : ""}</details><div>`;
     const fl = stepFlag(i);
     return `<div class="step ${isOpen ? "open" : ""} ${s.enabled ? "" : "off"}" data-id="${s.id}">
       <div class="step-h" data-act="toggle" data-i="${i}" title="${esc(op.name)}${op.blurb ? ": " + esc(op.blurb) : ""}${fl.tip ? " | " + esc(fl.tip) : ""}">
@@ -22999,6 +24364,7 @@ function renderJob() {
       </div>
       <div class="f wide" title="Where the machine's X0 Y0 is on the stock. Anything but front-left needs the width and depth."><span class="l">Work zero</span>${seg("zero", "text", [["front-left", "Front-left"], ["centre", "Centre"], ["back-left", "Back-left"], ["front-right", "Front-right"], ["back-right", "Back-right"]], job.zero || "front-left")}</div>
       <div class="help">Z0 = the top of the stock.</div>
+      <div class="grid">${field({ type: "number", label: "Stock cost", help: "for the setup sheet's cost; 0 = leave out" }, "", job.stock_cost ?? 0, "stock_cost")}</div>
       <div class="f wide" title="Sets the feeds and rpm suggested for every bit"><span class="l">Material</span>${seg("material", "text", Object.entries(MATERIALS).map(([k, m]) => [k, m[0]]), job.material || "softwood")}<span class="fh">feeds and rpm of every bit follow it</span></div>
       ${next("tools", "Next: tools")}`,
     setup: `
@@ -23012,7 +24378,21 @@ function renderJob() {
         ${field({ type: "feed", label: "Fastest feed", help: "the suggested feeds stay under it" }, "", job.max_feed ?? fromMm(3000, 1), "max_feed")}
         ${field({ type: "rpm", label: "Spindle min", help: "slowest rpm the spindle runs" }, "", job.rpm_min ?? 8000, "rpm_min")}
         ${field({ type: "rpm", label: "Spindle max", help: "fastest rpm" }, "", job.rpm_max ?? 24000, "rpm_max")}
-      </div>`,
+      </div>
+      <div class="subh">Tool changes and zeroing</div>
+      <div class="f wide" title="Pause: the machine stops (M0) for you to change the bit and set Z. Probe Z: after the change it touches the bit off on a touch plate and sets Z itself."><span class="l">Tool change</span>${seg("tool_change", "text", [["pause", "Pause (M0)"], ["probe Z", "Pause, then probe Z on the plate"]], job.tool_change || "pause")}</div>
+      <div class="f wide" title="Probe the first bit before cutting: Z on the touch plate, or X, Y and Z with a corner plate on the stock's front-left corner"><span class="l">Zero at start</span>${seg("probe_start", "text", [["none", "No probing"], ["Z", "Probe Z"], ["XYZ corner", "Probe X, Y, Z (corner plate)"]], job.probe_start || "none")}</div>
+      ${job.tool_change === "probe Z" || (job.probe_start || "none") !== "none" ? `<div class="grid">
+        ${field({ type: "length", label: "Plate thickness", help: "the touch plate's top above the stock" }, "", job.plate_t ?? fromMm(15), "plate_t")}
+        ${job.probe_start === "XYZ corner" ? field({ type: "length", label: "Plate lip", help: "the corner plate's side walls: lip face to the stock edge" }, "", job.plate_lip ?? fromMm(10), "plate_lip") : ""}
+        ${field({ type: "feed", label: "Probe feed", help: "the slow second touch goes at a quarter of it" }, "", job.probe_feed ?? fromMm(100, 1), "probe_feed")}
+      </div>` : ""}
+      <div class="f wide" title="Where the machine goes for a bit change (work coordinates)"><span class="l">Change bits at</span>${seg("tc_at", "bool", [[false, "Where it stops"], [true, "X / Y below"]], !!job.tc_at)}</div>
+      ${job.tc_at ? `<div class="grid">${field({ type: "length", label: "Change X" }, "", job.tc_x ?? 0, "tc_x")}${field({ type: "length", label: "Change Y" }, "", job.tc_y ?? 0, "tc_y")}</div>` : ""}
+      <div class="subh">Send to the machine</div>
+      <label class="f wide" title="FluidNC's address on your network: Send puts the G-code on its SD card"><span class="l">FluidNC address</span><input data-path="fluid_host" data-type="text" value="${esc(job.fluid_host || "")}" placeholder="e.g. 192.168.1.50 or fluidnc.local"><span class="fh">Send (G-code pane) uploads to its SD card; run it from the machine</span></label>
+      <div class="subh">Costs</div>
+      <div class="grid">${field({ type: "number", label: "Shop rate", help: "per hour of machine time, for the setup sheet; 0 = leave out" }, "", job.shop_rate ?? 0, "shop_rate")}</div>`,
     tools: `
       <div class="tool-head"><span></span><span>Name</span><span>Ø ${UNIT("length")}</span><span>rpm</span><span title="Center-cutting (can plunge)">Plunge</span><span></span></div>
       <div class="tools">${tools}</div>
@@ -23022,7 +24402,8 @@ function renderJob() {
     ops: `
       ${stockSet ? "" : `<div class="help hint">No stock size yet: set it to see the block in the preview and catch cuts that run off it. <button class="ib" data-act="sec" data-v="stock">Stock</button></div>`}
       ${steps ? `<div class="steps">${steps}</div>` : ""}
-      ${steps && !pickerOpen ? `<div class="addop"><button class="ib solid" data-act="addop">${SVG(IC.plus)}Add operation</button></div>` : opPicker(!steps)}`,
+      ${steps && !pickerOpen ? `<div class="addop"><button class="ib solid" data-act="addop">${SVG(IC.plus)}Add operation</button></div>` : opPicker(!steps)}
+      ${tplBox()}`,
   };
   renderDro();
   $("#pane-job").innerHTML = `
@@ -23033,15 +24414,16 @@ function renderJob() {
 /* ---------- Operation picker ---------- */
 // The ops in a few plain groups (from each op's category), most used first within a group.
 // Ops marked hidden (replaced by another, kept so old jobs still open) are left out.
-const GROUPS = [["cut", "Cut out", ["Profiles", "Slots"]], ["holes", "Pockets & holes", ["Pockets", "Holes"]],
+const GROUPS = [["cut", "Cut out", ["Profiles", "Slots"]], ["holes", "Pockets & holes", ["Pockets", "Holes"]], ["joinery", "Joinery", ["Joinery"]],
                 ["carve", "Carve & engrave", ["Engraving"]], ["surface", "Surface", ["Facing", "Surfacing"]],
                 ["projects", "Projects", ["Projects"]], ["test", "Test", ["Testing"]]];
-const OP_ORDER = ["profile.cut", "slot.line", "path.arc", "pocket.rect", "pocket.circle", "drill.points", "drill.grid",
-  "drill.boltcircle", "drill.grill", "pocket.counterbore", "text.lettering", "vcarve.design", "vcarve.inlay", "frame.scroll",
+const OP_ORDER = ["profile.cut", "edge.profile", "slot.line", "path.arc", "pocket.shape", "pocket.rect", "pocket.circle", "drill.points", "drill.grid",
+  "drill.boltcircle", "drill.grill", "pocket.counterbore", "thread.mill", "hang.keyhole", "joint.cut", "text.lettering", "vcarve.design", "vcarve.inlay", "frame.scroll",
   "engrave.ruler", "engrave.bezel", "facing.zigzag", "surface.dome", "relief.image"];
 const GROUP_KEY = "cheeseshop.groups.v1";
 let groupOpen = (() => { try { return JSON.parse(localStorage.getItem(GROUP_KEY) || "null"); } catch (e) { return null; } })()
-  || { cut: true, holes: true, carve: true, surface: true, projects: false, test: false };
+  || { cut: true, holes: true, joinery: true, carve: true, surface: true, projects: false, test: false };
+if (groupOpen.joinery === undefined) groupOpen.joinery = true;
 let pickerOpen = false, opQuery = "";
 const moreOpen = new Set();   // steps whose More settings are open
 function opGroups() {
@@ -23129,7 +24511,8 @@ const WORD = { "path.arc": "arc", "engrave.bezel": "dial", "drill.boltcircle": "
   "drill.grill": "vent", "guitar.electric": "guitar", "text.lettering": "letters", "pocket.circle": "pocket", "pocket.rect": "pocket",
   "profile.rect": "rect", "profile.shape": "cutout", "relief.image": "relief", "marine.rudder_sensor": "rudder", "engrave.ruler": "ruler",
   "frame.scroll": "frame", "slot.line": "slot", "box.speaker": "speaker", "stand.landscape": "stand", "stand.phone": "stand",
-  "test.grid": "test", "vcarve.design": "vcarve", "vcarve.inlay": "inlay" };
+  "test.grid": "test", "vcarve.design": "vcarve", "vcarve.inlay": "inlay", "pocket.shape": "pocket", "edge.profile": "edge",
+  "joint.cut": "joint", "hang.keyhole": "keyhole", "thread.mill": "thread", "project.tray": "tray" };
 function stepWord(s) {
   if (s.op === "profile.cut") {
     const sh = String(s.params?.shape ?? OPMAP[s.op]?.params?.shape?.default ?? "cutout");
@@ -23176,6 +24559,8 @@ function setPath(path, raw, type, el) {
 $("#pane-job").addEventListener("input", e => {
   const el = e.target;
   if (el.matches(".opq")) return filterOps(el.value);
+  if (el.matches(".tplpick")) { const k = el.value; el.value = ""; return k && tplAdd(k); }
+  if (el.matches(".tplname")) return;
   if (el.matches(".bitpick")) return applyBit(el.value, el.dataset.tool, el.dataset.step === undefined ? undefined : +el.dataset.step);
   if (!el.dataset.path) return;
   if (el.type === "number" && el.value !== "") {   // out of range: marked, and the last good value kept until you leave
@@ -23285,6 +24670,8 @@ function onAct(e) {
       said += `; ${stepList(used)} now use${used.length > 1 ? "" : "s"} T${to}`;
     }
   }
+  if (a === "tplsave") return tplSave();
+  if (a === "tpldel") return tplDelete();
   if (a === "export") return exportJob();
   if (a === "import") return $("#importer").click();
   if (a === "new") {
@@ -23509,6 +24896,9 @@ function showCode(lines) {
   if (b < lines.length) out.push(`<span class="c">(… ${lines.length - b} more lines in the download)</span>`);
   g.innerHTML = out.join("\n");
 }
+$("#send").addEventListener("click", () => sendFluid());
+$("#perbit").addEventListener("click", () => perBit());
+$("#sheet").addEventListener("click", () => setupSheet());
 $("#dl").addEventListener("click", () => result?.ok && (scanOn ? scanSave() : download(fileName("nc"), result.gcode, "text/plain")));
 $("#copy").addEventListener("click", async () => {
   if (!result?.ok) return;
@@ -23786,6 +25176,191 @@ $(".nav").addEventListener("click", e => {
 function showTab(tab) {   // narrow layouts: bring a pane to the front (wide ones show them all)
   const b = document.querySelector(`.nav button[data-tab="${tab}"]`);
   if (b && b.getAttribute("aria-selected") !== "true") b.click();
+}
+
+
+
+/* ---------- One file per bit (zip) ---------- */
+// The job split where the bit changes: each run of steps on one bit is its own file, so a machine
+// without tool changes (or a job you'd rather run in parts) gets one file to load per bit.
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function zipFiles(files) {   // stored (no compression): [{name, data: Uint8Array}] -> Blob
+  const enc = new TextEncoder(), parts = [], dir = [];
+  let off = 0;
+  const d = new Date(), time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1),
+    date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  for (const f of files) {
+    const nm = enc.encode(f.name), crc = crc32(f.data), n = f.data.length;
+    const h = new DataView(new ArrayBuffer(30));
+    [[0, 0x04034b50, 4], [4, 20, 2], [6, 0, 2], [8, 0, 2], [10, time, 2], [12, date, 2], [14, crc, 4], [18, n, 4], [22, n, 4], [26, nm.length, 2], [28, 0, 2]]
+      .forEach(([o, v, z]) => z === 4 ? h.setUint32(o, v, true) : h.setUint16(o, v, true));
+    parts.push(h.buffer, nm, f.data);
+    const c = new DataView(new ArrayBuffer(46));
+    [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0, 2], [10, 0, 2], [12, time, 2], [14, date, 2], [16, crc, 4], [20, n, 4], [24, n, 4], [28, nm.length, 2],
+     [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2], [38, 0, 4], [42, off, 4]].forEach(([o, v, z]) => z === 4 ? c.setUint32(o, v, true) : c.setUint16(o, v, true));
+    dir.push(c.buffer, nm);
+    off += 30 + nm.length + n;
+  }
+  const size = dir.reduce((a, b) => a + b.byteLength, 0), e = new DataView(new ArrayBuffer(22));
+  [[0, 0x06054b50, 4], [4, 0, 2], [6, 0, 2], [8, files.length, 2], [10, files.length, 2], [12, size, 4], [16, off, 4], [20, 0, 2]]
+    .forEach(([o, v, z]) => z === 4 ? e.setUint32(o, v, true) : e.setUint16(o, v, true));
+  return new Blob([...parts, ...dir, e.buffer], { type: "application/zip" });
+}
+function perBit() {
+  if (!api || !result?.ok || scanOn) return;
+  worker.postMessage({ type: "split", job: JSON.stringify(job), post: job.post || "grbl" });
+}
+function splitDone(r) {
+  if (!r.ok) return OutputFolder.toast("Couldn't make the files: " + r.error);
+  if (r.files.length < 2) return OutputFolder.toast("This job uses one bit: the .nc button saves it");
+  const base = fileName("zip").replace(/\.zip$/, ""), enc = new TextEncoder();
+  const files = r.files.map(f => ({ name: `${base}_${f.part}-T${f.tool}-${slugify(f.tool_name, 14) || "bit"}.nc`, data: enc.encode(f.gcode) }));
+  download(base + ".zip", zipFiles(files), "application/zip");
+}
+
+/* ---------- Send to FluidNC ---------- */
+// FluidNC takes files on its SD card at /upload (its web page does the same). The answer can't be
+// read from another site's page, so the SD card's list is asked for afterwards to check.
+async function sendFluid() {
+  if (!result?.ok) return;
+  const host = String(job.fluid_host || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+  if (!host) {
+    if (scanOn) setScan(false);
+    section = "setup"; renderJob(); showTab("job"); $('[data-path="fluid_host"]')?.focus();
+    return OutputFolder.toast("Type the machine's address in Machine (FluidNC address), then Send");
+  }
+  const name = scanOn ? scanName() : fileName("nc"), text = result.gcode;
+  if (location.protocol === "https:") {   // an https page may not call a plain-http address on your network
+    await download(name, text, "text/plain");
+    window.open("http://" + host + "/", "_blank");
+    return OutputFolder.toast(`This copy of the page is online (https), which can't reach the machine: ${name} is saved and FluidNC's page is open to upload it. Opened from the PC's file, Send goes straight to the machine.`);
+  }
+  const blob = new Blob([text], { type: "text/plain" }), fd = new FormData();
+  fd.append("path", "/");
+  fd.append(`/${name}S`, String(blob.size));
+  fd.append("myfile[]", blob, `/${name}`);
+  OutputFolder.toast(`Sending ${name} to ${host}…`);
+  try {
+    await fetch(`http://${host}/upload`, { method: "POST", body: fd, mode: "no-cors" });
+  } catch (e) { return OutputFolder.toast(`Couldn't reach ${host} (${e.message}): is the machine on, and this computer on its network?`); }
+  let seen = null;
+  try {
+    const l = await fetch(`http://${host}/upload?path=/`, { cache: "no-store" });
+    seen = ((await l.json()).files || []).some(f => f.name === name);
+  } catch (e) { /* the list can't be read from here: not confirmed */ }
+  OutputFolder.toast(seen === false ? `Sent ${name}, but ${host}'s SD card doesn't list it: check the card is in`
+    : `Sent ${name} to ${host}'s SD card${seen ? "" : " (the machine didn't confirm it; it should be in its file list)"}. Start it from the machine.`);
+}
+
+/* ---------- Setup sheet ---------- */
+// A page to print or keep by the machine: stock, zero, bits in order with their time, each step,
+// the warnings, the cost, and the preview as it is now.
+function setupSheet() {
+  if (!result?.ok || scanOn) return;
+  const u = UNIT("length"), times = result.step_times || [], tm = i => times.find(x => x.step === i)?.time_s || 0;
+  const steps = job.steps.map((s, i) => ({ s, i: i + 1, op: OPMAP[s.op] })).filter(x => x.s.enabled && x.op);
+  const order = [];
+  steps.forEach(x => { const last = order[order.length - 1]; if (!last || last.tool !== +x.s.tool) order.push({ tool: +x.s.tool, steps: [x.i], t: tm(x.i) }); else { last.steps.push(x.i); last.t += tm(x.i); } });
+  const total = result.time_s, rate = +job.shop_rate || 0, sc = +job.stock_cost || 0, cost = rate * total / 3600 + sc;
+  const W = +job.stock_w, D = +job.stock_d, zero = job.zero || "front-left";
+  const zx = zero === "centre" ? .5 : zero.endsWith("right") ? 1 : 0, zy = zero === "centre" ? .5 : zero.startsWith("back") ? 1 : 0;
+  const k = W > 0 && D > 0 ? 160 / Math.max(W, D) : 0;
+  const zsvg = k ? `<svg width="${W * k + 20}" height="${D * k + 20}" viewBox="-10 -10 ${W * k + 20} ${D * k + 20}"><rect width="${W * k}" height="${D * k}" fill="#f4e7c5" stroke="#555"/><circle cx="${zx * W * k}" cy="${(1 - zy) * D * k}" r="5" fill="#c00"/></svg>` : "";
+  let img = ""; try { img = cv.toDataURL("image/png"); } catch (e) {}
+  const nm = esc(job.name || stepWord(job.steps.find(s => s.enabled) || {}) || "job"), now = new Date().toLocaleString();
+  const t = job.tools, row = n => t[n] ? `T${n} · ${esc(t[n].name)} · Ø${+(+t[n].diameter).toFixed(3)} ${u}${t[n].type === "vbit" ? " " + t[n].angle + "°" : ""} · ${t[n].rpm} rpm · F${t[n].feed}` : `T${n}`;
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Setup sheet: ${nm}</title><style>
+body{font:14px system-ui,sans-serif;margin:24px;color:#111}h1{font-size:22px;margin:0 0 2px}h2{font-size:15px;margin:18px 0 6px;border-bottom:1px solid #999}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:4px 6px;text-align:left;vertical-align:top}.r{text-align:right}
+.muted{color:#666}.two{display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap}img{max-width:420px;border:1px solid #bbb;background:#1a1a1a}
+.warn{color:#8a5a00}@media print{button{display:none}}<\/style></head><body>
+<button onclick="print()" style="float:right">Print</button><h1>${nm}</h1><div class="muted">Cheese Shop setup sheet · ${esc(now)} · ${esc(POSTSHORT[job.post] || job.post)} · ${u}</div>
+<div class="two"><div><h2>Stock</h2><table>
+<tr><th>Size</th><td>${W > 0 && D > 0 ? `${W} × ${D}${+job.stock_t > 0 ? " × " + job.stock_t : ""} ${u}` : "not set"}</td></tr>
+<tr><th>Material</th><td>${esc(MATERIALS[job.material || "softwood"][0])}</td></tr>
+<tr><th>Work zero</th><td>X0 Y0 at the ${esc(zero)} of the stock; Z0 on its top${job.probe_start && job.probe_start !== "none" ? ` (probed: ${esc(job.probe_start)})` : ""}</td></tr>
+<tr><th>Tool changes</th><td>${job.tool_change === "probe Z" ? "pause, then probe Z on the touch plate" : "pause (M0): change the bit and set Z"}</td></tr>
+</table>${zsvg ? `<div style="margin-top:8px">${zsvg}<div class="muted">red = work zero (front is at the bottom)</div></div>` : ""}</div>
+${img ? `<div><h2>Preview</h2><img src="${img}" alt="toolpath preview"></div>` : ""}</div>
+<h2>Bits, in the order they're used</h2><table><tr><th>#</th><th>Bit</th><th>Steps</th><th class="r">Time</th></tr>
+${order.map((o, j) => `<tr><td>${j + 1}</td><td>${row(o.tool)}</td><td>${o.steps.join(", ")}</td><td class="r">${fmtTime(o.t)}</td></tr>`).join("")}</table>
+<h2>Steps</h2><table><tr><th>#</th><th>Operation</th><th>Bit</th><th>Depth</th><th class="r">Time</th></tr>
+${steps.map(x => `<tr><td>${x.i}</td><td>${esc(x.op.name)}</td><td>T${x.s.tool}</td><td>${esc(stepSummary(x.s, x.op))}</td><td class="r">${fmtTime(tm(x.i))}</td></tr>`).join("")}
+<tr><th colspan="4">Total (with moves between steps)</th><th class="r">${fmtTime(total)}</th></tr></table>
+${rate || sc ? `<h2>Cost</h2><table>${rate ? `<tr><th>Machine</th><td class="r">${(rate * total / 3600).toFixed(2)}</td><td class="muted">${fmtTime(total)} at ${rate}/hour</td></tr>` : ""}
+${sc ? `<tr><th>Stock</th><td class="r">${sc.toFixed(2)}</td><td></td></tr>` : ""}<tr><th>Total</th><td class="r"><b>${cost.toFixed(2)}</b></td><td></td></tr></table>` : ""}
+${(result.warnings || []).length || (result.step_errors || []).length ? `<h2>Check before cutting</h2><ul>${(result.step_errors || []).map(e => `<li class="warn">${esc(e.error)} (left out)</li>`).join("")}${result.warnings.map(w => `<li class="warn">${esc(w)}</li>`).join("")}</ul>` : ""}
+${(result.notes || []).length ? `<h2>Notes</h2><ul>${result.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
+<p class="muted">Air-cut a new job first. Lines: ${result.lines}.</p></body></html>`;
+  const w = window.open("", "_blank");
+  if (w) { w.document.write(html); w.document.close(); }
+  else download(fileName("html").replace(".html", "-sheet.html"), html, "text/html");
+}
+
+/* ---------- Templates ---------- */
+// A list of steps to add in one go: a few built in, and your own (Save steps as template). Each
+// step keeps the bit it was made with; adding it uses a tool of the job that matches, or adds one.
+const TPL_KEY = "cheeseshop.templates.v1";
+let myTpl = (() => { try { return JSON.parse(localStorage.getItem(TPL_KEY) || "{}") || {}; } catch (e) { return {}; } })();
+const BUILT_TPL = {   // mm; bits from BITS
+  "Cutting board (rounded, round-over edge)": [
+    { op: "edge.profile", bit: "ball-1/4", params: { shape: "rounded rectangle", size_x: 300, size_y: 200, corner_r: 20, cx: 170, cy: 120, edge: "round-over", size: 6 } },
+    { op: "profile.cut", bit: "flat-1/4", params: { shape: "rounded rectangle", size_x: 300, size_y: 200, corner_r: 20, cx: 170, cy: 120, through: true, tabs: 4 } }],
+  "Coasters, 2 x 2 (recessed)": [
+    { op: "pocket.shape", bit: "flat-1/4", params: { shape: "circle", diameter: 86, cx: 60, cy: 60, depth: 3, copies_x: 2, copies_y: 2, copy_gap: 30 } },
+    { op: "profile.cut", bit: "flat-1/4", params: { shape: "circle", diameter: 100, cx: 60, cy: 60, through: true, tabs: 3, copies_x: 2, copies_y: 2, copy_gap: 16 } }],
+  "Sign (recessed field, lettering, cut out)": [
+    { op: "project.tray", bit: "flat-1/4", params: { kind: "sign blank", cx: 120, cy: 80, width: 220, height: 120, field_depth: 3, rim: 14 } },
+    { op: "text.lettering", bit: "v60", params: { cx: 120, cy: 80 } }],
+  "Box joint corner (board A + board B side by side)": [
+    { op: "joint.cut", bit: "flat-1/4", params: { joint: "finger joint: board A", x: 20, y: 20, board_w: 100 } },
+    { op: "joint.cut", bit: "flat-1/4", params: { joint: "finger joint: board B", x: 140, y: 20, board_w: 100 } }]};
+function tplBox() {
+  const mine = Object.keys(myTpl);
+  return `<div class="tpl"><span class="l">Templates</span>
+    <select class="tplpick" aria-label="Add a template's steps"><option value="">Add steps from a template…</option>
+      <optgroup label="Built in">${Object.keys(BUILT_TPL).map(k => `<option value="b:${esc(k)}">${esc(k)}</option>`).join("")}</optgroup>
+      ${mine.length ? `<optgroup label="Yours">${mine.map(k => `<option value="m:${esc(k)}">${esc(k)}</option>`).join("")}</optgroup>` : ""}</select>
+    ${job.steps.length ? `<span class="tplrow"><input class="tplname" placeholder="name for these steps" aria-label="Template name"><button class="ib" data-act="tplsave" title="Keep this job's steps (and their bits) as a template">Save steps</button>
+    ${mine.length ? `<button class="ib del" data-act="tpldel" title="Delete the template named in the box">Delete</button>` : ""}</span>` : ""}</div>`;
+}
+function tplTool(spec) {   // a tool of the job like this one, or a new one
+  const close = (a, b) => Math.abs(a - b) < 1e-3 * Math.max(1, a);
+  const have = toolNums().find(n => { const t = job.tools[n]; return (t.type || "flat") === (spec.type || "flat") && close(+t.diameter, +spec.diameter) && (spec.type !== "vbit" || +t.angle === +spec.angle); });
+  if (have) return have;
+  const n = nextTool();
+  job.tools[n] = suggestFeeds({ ...newTool(n), ...spec });
+  return n;
+}
+function tplAdd(key) {
+  const before = snap(), built = key.startsWith("b:"), name = key.slice(2), list = built ? BUILT_TPL[name] : myTpl[name];
+  if (!list) return;
+  const k = IN() ? 1 / 25.4 : 1;
+  for (const st of list) {
+    if (!OPMAP[st.op]) continue;
+    let spec = st.tool;
+    if (st.bit) { const b = BITS.find(x => x[0] === st.bit); spec = { name: b[1], diameter: +(b[2] * k).toFixed(4), type: b[3], angle: b[4] || 0, center_cut: b[5] !== false }; }
+    const params = structuredClone(st.params || {});
+    if (built && IN()) convertParams(OPMAP[st.op], params, 1 / 25.4, 4);
+    job.steps.push({ id: uid(), op: st.op, tool: tplTool(spec), enabled: true, params });
+  }
+  section = "ops"; pickerOpen = false; renderJob(); schedule();
+  undoBar(`Added ${list.length} step${list.length > 1 ? "s" : ""} from "${name}"`, before);
+}
+function tplSave() {
+  const name = ($(".tplname")?.value || "").trim() || `My steps ${Object.keys(myTpl).length + 1}`;
+  myTpl[name] = job.steps.filter(s => OPMAP[s.op]).map(s => ({ op: s.op, params: structuredClone(s.params), tool: { ...(job.tools[s.tool] || {}) } }));
+  try { localStorage.setItem(TPL_KEY, JSON.stringify(myTpl)); } catch (e) { return OutputFolder.toast("The browser wouldn't keep the template (storage full?)"); }
+  renderJob(); OutputFolder.toast(`Saved "${name}": ${myTpl[name].length} steps (Templates list)`);
+}
+function tplDelete() {
+  const name = ($(".tplname")?.value || "").trim();
+  if (!myTpl[name]) return OutputFolder.toast(name ? `No template of yours is called "${name}"` : "Type the name of the template to delete in the box");
+  const keep = myTpl[name]; delete myTpl[name];
+  try { localStorage.setItem(TPL_KEY, JSON.stringify(myTpl)); } catch (e) {}
+  renderJob(); undoBar(`Deleted the template "${name}"`, null);
+  void keep;
 }
 
 boot();

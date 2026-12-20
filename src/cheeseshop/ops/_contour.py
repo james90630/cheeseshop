@@ -134,6 +134,84 @@ def cut_loop(tp, ctx, pts, depth, stepdown, feed, plunge, ramp=4.0, tabs=0, tab_
     for v, (x, y) in loop.walk(0, rl):            # clean the last ramp's wedge
         tp.feed(x, y, f=feed)
     tp.rapid(z=ctx.safe_z)
+    return [loop.at((a + b) / 2) for a, b in spans]
+
+
+def _nearest_s(loop, x, y):
+    """Arc length of the point of the loop nearest (x, y)."""
+    best, bs = float("inf"), 0.0
+    n = len(loop.p)
+    for i in range(n):
+        ax, ay = loop.p[i]
+        bx, by = loop.p[(i + 1) % n]
+        dx, dy = bx - ax, by - ay
+        L2 = dx * dx + dy * dy
+        t = 0.0 if L2 < 1e-18 else max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / L2))
+        d = (ax + dx * t - x) ** 2 + (ay + dy * t - y) ** 2
+        if d < best:
+            best, bs = d, loop.s[i] + math.sqrt(L2) * t
+    return bs
+
+
+def finish_lap(tp, ctx, pts, rough, depth, feed, plunge, allowance, lead=True, tab_pts=(), tab_w=6.0, tab_h=1.5):
+    """One full-depth pass on the true line after roughing `allowance` away from it (rough = the
+    roughing path). With lead, it comes onto the line along a quarter circle from the roughed slot
+    and leaves along another, so no mark is left where it starts and stops. Holding tabs (their
+    middles in tab_pts) are stepped over at their height."""
+    pts = list(pts)
+    k = min(range(len(pts)), key=lambda i: (pts[i][0] - rough[0][0]) ** 2 + (pts[i][1] - rough[0][1]) ** 2)
+    pts = pts[k:] + pts[:k]                      # start beside the roughing's start (no tab there)
+    loop = Loop(pts)
+    if loop.L < 1e-6:
+        return
+    zb = ctx.top - depth
+    tab_z = zb + tab_h
+    half = (tab_w + 2 * ctx.tool.radius) / 2
+    spans = []
+    for tx, ty in tab_pts:
+        s = _nearest_s(loop, tx, ty)
+        spans.append((max(1e-6, s - half), min(loop.L - 1e-6, s + half)))
+    sx, sy = pts[0]
+    j = 1
+    while j < len(pts) and math.dist(pts[j], pts[0]) < 1e-9:
+        j += 1
+    tx, ty = pts[j % len(pts)][0] - sx, pts[j % len(pts)][1] - sy
+    tl = math.hypot(tx, ty) or 1.0
+    tx, ty = tx / tl, ty / tl
+    nlx, nly = -ty, tx                            # left of travel
+    rx, ry = min(rough, key=lambda q: (q[0] - sx) ** 2 + (q[1] - sy) ** 2)
+    side = 1.0 if (rx - sx) * nlx + (ry - sy) * nly > 0 else -1.0
+    nwx, nwy = nlx * side, nly * side             # towards the roughed slot
+    rho = allowance if lead else 0.0
+    ccw = side > 0
+    tp.rapid(z=ctx.safe_z)
+    if rho > 1e-6:
+        cx, cy = sx + nwx * rho, sy + nwy * rho
+        px, py = cx - tx * rho, cy - ty * rho
+        tp.rapid(px, py)
+        tp.rapid(z=ctx.top + ctx.clearance)
+        tp.feed(z=zb, f=plunge)                   # down the roughed slot: nothing to cut
+        tp.arc(sx, sy, cx - px, cy - py, not ccw, feed)
+    else:
+        tp.rapid(sx, sy)
+        tp.rapid(z=ctx.top + ctx.clearance)
+        tp.feed(z=zb, f=plunge)
+    cuts = [v for ab in spans for v in ab]
+    cur, prev = zb, 0.0
+    for v, (x, y) in loop.walk(0, loop.L, cuts):
+        mid = (prev + v) / 2
+        want = tab_z if any(a < mid < b for a, b in spans) else zb
+        if abs(want - cur) > 1e-9:
+            tp.feed(z=want, f=plunge)
+            cur = want
+        tp.feed(x, y, f=feed)
+        prev = v
+    if abs(cur - zb) > 1e-9:
+        tp.feed(z=zb, f=plunge)
+    if rho > 1e-6:
+        cx, cy = sx + nwx * rho, sy + nwy * rho
+        tp.arc(cx + tx * rho, cy + ty * rho, cx - sx, cy - sy, not ccw, feed)
+    tp.rapid(z=ctx.safe_z)
 
 
 def ring_pocket(tp, ctx, path_at, r_in, r_out, depth, stepdown, step, feed, plunge):

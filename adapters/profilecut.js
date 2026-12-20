@@ -57,7 +57,7 @@
         return n;
       });
 
-      var rad = Math.max(0, (I.toolDia || 0) / 2), shapes = [], tiny = [], lost = [], count = {outside: 0, inside: 0, on: 0};
+      var rad = Math.max(0, (I.toolDia || 0) / 2), bones = 0, shapes = [], tiny = [], lost = [], count = {outside: 0, inside: 0, on: 0};
       world.forEach(function(p, i){
         var side = I.side === 'auto' || !I.side ? (depth[i] % 2 ? 'inside' : 'outside') : I.side;
         var loops;
@@ -72,13 +72,18 @@
           lost = lost.concat(lostSpots(G.difference([p], G.offset(loops, rad, ARC)), rad));
         }
         count[side]++;
+        if (I.dogbone && I.dogbone !== 'none' && side !== 'on' && rad > 0){
+          // dogbones: the region the bit works in is the hole (inside) or all round the shape (outside)
+          var cs = CSEngine.dogbones.corners([side === 'inside' ? p : p.slice().reverse()], rad, I.dogbone, null);
+          loops = loops.map(function(q){ var d = CSEngine.dogbones.apply(q, cs, 0.05 + rad * 0.02); bones += d.n; return d.pts; });
+        }
         shapes.push({side: side, depth: depth[i], loops: loops.map(function(q){
           return q.map(function(v){ return [r3(v[0]), r3(v[1])]; });
         })});
       });
       if (tiny.length) warnings.push(tiny.length + (tiny.length === 1 ? ' hole is' : ' holes are') + ' smaller than the ' +
                                      I.toolDia + ' mm tool and not cut (near ' + at(tiny[0]) + ')');
-      if (lost.length) warnings.push(lost.length + (lost.length === 1 ? ' spot is' : ' spots are') + ' narrower than the ' +
+      if (lost.length && !(I.dogbone && I.dogbone !== 'none')) warnings.push(lost.length + (lost.length === 1 ? ' spot is' : ' spots are') + ' narrower than the ' +
                                      I.toolDia + ' mm tool (slots or sharp inside corners) and left uncut (near ' + at(lost[0]) + ')');
       if (!shapes.length) throw new Error('every shape in ' + name + ' is smaller than the ' + I.toolDia + ' mm tool');
       var wb = G.bbox(world);
@@ -86,6 +91,7 @@
               notes: name + ': ' + (wb.x1 - wb.x0).toFixed(1) + ' x ' + (wb.y1 - wb.y0).toFixed(1) + ' mm; ' +
                      [['outside', 'cut outside'], ['inside', 'cut inside'], ['on', 'cut on the line']]
                        .filter(function(s){ return count[s[0]]; })
-                       .map(function(s){ return count[s[0]] + (count[s[0]] === 1 ? ' shape ' : ' shapes ') + s[1]; }).join(', ')};
+                       .map(function(s){ return count[s[0]] + (count[s[0]] === 1 ? ' shape ' : ' shapes ') + s[1]; }).join(', ') +
+                     (bones ? ', ' + bones + (bones === 1 ? ' dogbone' : ' dogbones') : '')};
     });
   })();

@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.13.0 (2026-12-19)
+
+New operations and shop features.
+
+- **Pocket: any shape.** Clears any outline (the Profile cut shapes, a drawing, lettering) with
+  islands left standing: a circle inside a plate stays. Rings from the middle out, each level
+  ramped in along a ring (no straight plunges), separate areas cut one after another.
+  - **Adaptive (light, deep)**: a narrow middle at the usual stepdown, then thin rings (15% of the
+    bit) at a deep stepdown, each taking only a stepover of new wood.
+  - **Finish allowance**: the walls are left for one light pass at each level.
+  - **Rest**: give the bigger bit an earlier step used and only the corners and gaps it couldn't
+    reach are cut.
+- **Dogbone / T-bone corners** on Pocket: any shape, Pocket: rectangle and Profile cut (inside
+  cuts and the inside corners of outside cuts), so square parts fit.
+- **Profile cut finish pass**: a finish allowance roughs off the line, then one full-depth pass on
+  it with quarter-circle lead-in and lead-out arcs (can be turned off), stepping over the tabs.
+- **Edge: chamfer / round-over**: a V-bit chamfer in one pass, or a round-over / chamfer in
+  stepped passes with a ball or flat bit, outside a part or inside a hole.
+- **Joinery** (new group): finger joints (boards A and B), half laps (end or cross), mortise and
+  tenon, bow-tie (butterfly) key and its pocket, with a fit allowance.
+- **Keyhole hanger** (one or two, spaced), **Thread mill / helical bore** (internal or external
+  thread, right or left hand; a helical bore for holes the bit is too small to drill).
+- **Parts tray / sign blank**: pockets laid out in a tray, or a raised field sign, then the outline
+  cut out with tabs.
+- **Copies / fill the stock** on every step (under More settings → Copies): a grid of copies a gap
+  apart, or as many as fit the stock.
+- **Probing**: Z probe at each tool change and an optional Z or XYZ corner probe at the start
+  (touch plate thickness and lip in Machine); an optional tool-change spot.
+- **One file per bit**: downloads a zip with one .nc file per tool run.
+- **Send to FluidNC** over WiFi (Machine → FluidNC address): uploads the G-code to the
+  controller's SD card. Works when the page is opened from a file; from the https site it
+  downloads the file and opens the controller's WebUI instead.
+- **Setup sheet**: a printable page with the stock, where zero is, the bits in order, each step,
+  times and the job cost (stock cost on the Stock step, shop rate in Machine).
+- **Templates**: add a set of steps in one go: four built in (cutting board with a round-over,
+  coasters 2 x 2, sign, box joint corner) plus your own (save the job's steps as a template); each
+  step brings its bit.
+
 ## 0.12.1 (2026-12-19)
 
 - **Shorter file names.** G-code saves as one word plus month-day and time, e.g.

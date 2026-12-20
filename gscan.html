@@ -351,6 +351,13 @@ details.more .subh{font:600 11px var(--label);letter-spacing:.08em;text-transfor
 .msgs .fixit:hover{background:var(--gold);border-color:var(--gold);color:var(--accent-ink)}
 .step.flash{box-shadow:0 0 0 2px var(--gold-hi);transition:box-shadow .3s}
 .toolbtns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+
+.tpl{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:14px;padding-top:10px;border-top:1px dashed var(--line, #444)}
+.tpl .l{font:600 11px var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.tpl select{flex:1;min-width:200px}
+.tplrow{display:flex;gap:6px;flex:1;min-width:240px}
+.tplrow input{flex:1;min-width:120px}
+#pane-job > .subh{font:600 11px var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:14px 0 4px}
 </style>
 </head>
 <body>
@@ -393,6 +400,9 @@ details.more .subh{font:600 11px var(--label);letter-spacing:.08em;text-transfor
       <div class="tb">
         <span class="title">G-code</span>
         <span class="spacer"></span>
+        <button class="ib" id="sheet" title="Setup sheet: stock, zero, bits in order, times and cost, to print" aria-label="Setup sheet"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 7h3"/></svg>Sheet</button>
+        <button class="ib" id="perbit" title="One file per bit (a .zip): each run of steps on one bit as its own G-code" aria-label="One file per bit"><svg viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5z"/><path d="M10 3v3h2v2h-2v2h2v2h-2"/></svg>Per bit</button>
+        <button class="ib" id="send" title="Send the G-code to FluidNC's SD card over WiFi (address in Machine)" aria-label="Send to FluidNC"><svg viewBox="0 0 24 24"><path d="M3 11l18-8-8 18-2-8z"/></svg>Send</button>
         <button class="ib" id="copy" title="Copy G-code" aria-label="Copy"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/></svg></button>
         <button class="ib solid" id="dl" title="Save the G-code (.nc), named for the job with the date and time"><svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 15V4M7 10l5 5 5-5"/></svg>.nc</button>
       </div>
@@ -1765,6 +1775,11 @@ function cheeseHost(post) {
         return { k: sg.k, t: sg.t, p: a };
       });
       post({ type: "result", id: m.id, ms: performance.now() - t0, result: r }, transfer);
+    } else if (m.type === "split") {   // one file per bit
+      let r;
+      try { r = JSON.parse(api.split_job_json(m.job, m.post)); }
+      catch (err) { r = { ok: false, error: String(err && err.message || err) }; }
+      post({ type: "split", result: r });
     }
   };
 }
@@ -1778,6 +1793,7 @@ function bootFailed(msg) {
 }
 function onHost(m) {
   if (m.type === "alive") { alive = true; return; }
+  if (m.type === "split") return splitDone(m.result);
   if (m.type === "ready") {
     const meta = JSON.parse(m.meta);
     OPS = meta.ops; POSTS = meta.posts;
@@ -2238,7 +2254,7 @@ function convertParams(op, params, f, dp) {        // a step's (or remembered) s
 function convertUnits(to) {
   const f = to === "in" ? 1 / 25.4 : 25.4, dp = to === "in" ? 4 : 3;
   const cv = v => v === "" || v == null || isNaN(+v) ? v : +(+v * f).toFixed(dp);
-  for (const k of ["stock_w", "stock_d", "stock_t", "safe_z", "clearance", "rapid_rate", "max_feed"]) if (job[k] != null) job[k] = cv(job[k]);
+  for (const k of ["stock_w", "stock_d", "stock_t", "safe_z", "clearance", "rapid_rate", "max_feed", "plate_t", "plate_lip", "probe_feed", "tc_x", "tc_y"]) if (job[k] != null) job[k] = cv(job[k]);
   for (const t of Object.values(job.tools)) for (const k of ["diameter", "feed", "plunge"]) if (t[k] != null) t[k] = cv(t[k]);
   for (const st of job.steps) convertParams(OPMAP[st.op], st.params, f, dp);
   for (const [id, m] of Object.entries(opMem)) convertParams(OPMAP[id], m.params, f, dp);
@@ -2350,7 +2366,8 @@ const BIT_FOR = {
   "surface.dome": [["ball", "flat"], "ball-1/4"], "relief.image": [["ball", "flat", "vbit"], "ball-1/8"],
   "drill.points": [["drill", "flat"], null], "drill.grid": [["drill", "flat"], null], "drill.boltcircle": [["drill", "flat"], null],
   "drill.grill": [["drill", "flat"], null], "path.arc": [["flat", "ball", "vbit"], null], "slot.line": [["flat", "ball", "vbit"], null],
-  "test.grid": [ALLB, null], "stand.landscape": [["flat", "ball"], null], "guitar.electric": [["flat", "ball"], null]};
+  "test.grid": [ALLB, null], "stand.landscape": [["flat", "ball"], null], "guitar.electric": [["flat", "ball"], null],
+  "edge.profile": [["vbit", "ball", "flat"], "v90"], "thread.mill": [["flat", "ball"], null]};
 const FALLBACK_BIT = { flat: "flat-1/4", ball: "ball-1/4", vbit: "v60", drill: "drill-1/8" };
 // A new step is placed on the middle of the stock (when its size is set). Projects lay out their own sheet.
 function centreOnStock(opId, p) {
@@ -2484,6 +2501,12 @@ const OPICON = {
   "text.lettering": '<path d="M3 17c2.5 0 3.5-3 4.5-6.5S9.8 4 11.5 4c1.4 0 1.9 1.4 1.2 3.2C11.8 9.6 9 11.3 6.2 11.6"/><path d="M12 17c1.2-2.6 2.6-4.7 4-4.7 1 0 1.2 1 .7 2.3-.5 1.4-.3 2.4.9 2.4 1.4 0 2.6-1.3 3.4-2.7"/><path d="M3 20.5h18" opacity=".5"/>',
   "vcarve.inlay": '<path d="M2 14h5l2.5 5h5L17 14h5"/><path d="M9.5 10L7 5h10l-2.5 5z"/><path d="M12 10v2" opacity=".5"/>',
   "box.speaker": '<rect x="5" y="2.5" width="14" height="19" rx="1.5"/><circle cx="12" cy="9" r="3.5"/><circle cx="12" cy="9" r="1"/><circle cx="12" cy="17" r="1.8"/>',
+  "pocket.shape": '<path d="M12 2.5l2.8 5.8 6.3.8-4.6 4.4 1.2 6.3L12 16.7l-5.7 3.1 1.2-6.3-4.6-4.4 6.3-.8z"/><path d="M12 8l1.2 2.5 2.7.4-2 1.9.5 2.7L12 14.2l-2.4 1.3.5-2.7-2-1.9 2.7-.4z" opacity=".55"/>',
+  "edge.profile": '<path d="M3 20V9a6 6 0 0 1 6-6h12"/><path d="M7 20v-9a4 4 0 0 1 4-4h10" opacity=".5"/>',
+  "joint.cut": '<path d="M2 4h6v4h4V4h4v4h4v12H2z"/><path d="M2 14h20" opacity=".5"/>',
+  "hang.keyhole": '<circle cx="12" cy="16" r="3.5"/><path d="M10.4 13V6a1.6 1.6 0 0 1 3.2 0v7"/>',
+  "thread.mill": '<circle cx="12" cy="12" r="8.5"/><path d="M5 9l14-3M5 13l14-3M5 17l14-3" opacity=".6"/>',
+  "project.tray": '<rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><rect x="5.5" y="7.5" width="5.5" height="4" rx="1"/><rect x="13" y="7.5" width="5.5" height="4" rx="1"/><rect x="5.5" y="13" width="13" height="3.5" rx="1"/>',
   "frame.scroll": '<rect x="2.5" y="4.5" width="19" height="15" rx="1"/><rect x="6.5" y="8.5" width="11" height="7"/><circle cx="4.5" cy="6.5" r="1"/><circle cx="19.5" cy="6.5" r="1"/><circle cx="4.5" cy="17.5" r="1"/><circle cx="19.5" cy="17.5" r="1"/>',
 };
 const opIcon = id => SVG(OPICON[id] || '<path d="M12 5v14M5 12h14"/>');
@@ -2678,13 +2701,15 @@ function renderJob() {
         : field(spec, k, s.params[k], `steps.${i}.params.${k}`);
     // the fields that shape the cut first; machining details and the Origin move under More settings
     const vis = Object.entries(op.params).filter(([, spec]) => shown(spec, s.params, op.params));
-    const POS = new Set(["place", "place_x", "place_y"]);
-    const basic = vis.filter(([k, sp]) => !sp.adv && !POS.has(k)), adv = vis.filter(([k, sp]) => sp.adv && !POS.has(k)), pos = vis.filter(([k]) => POS.has(k));
-    const changed = [...adv, ...pos].filter(([k, sp]) => s.params[k] !== undefined && s.params[k] !== "" && String(s.params[k]) !== String(dflt(sp))).length;
+    const POS = new Set(["place", "place_x", "place_y"]), COPY = new Set(["copies_x", "copies_y", "copy_gap", "fill"]);
+    const basic = vis.filter(([k, sp]) => !sp.adv && !POS.has(k) && !COPY.has(k)), adv = vis.filter(([k, sp]) => sp.adv && !POS.has(k) && !COPY.has(k));
+    const pos = vis.filter(([k]) => POS.has(k)), cps = vis.filter(([k]) => COPY.has(k));
+    const changed = [...adv, ...pos, ...cps].filter(([k, sp]) => s.params[k] !== undefined && s.params[k] !== "" && String(s.params[k]) !== String(dflt(sp))).length;
     const fields = basic.map(one).join("") + `</div><details class="more" data-id="${s.id}"${moreOpen.has(s.id) ? " open" : ""}>
-      <summary>More settings <span class="cnt">${adv.length + pos.length} · ${changed ? changed + " changed" : "defaults"}</span></summary>
+      <summary>More settings <span class="cnt">${adv.length + pos.length + cps.length} · ${changed ? changed + " changed" : "defaults"}</span></summary>
       <div class="grid">${adv.map(one).join("")}</div>
-      ${pos.length ? `<div class="subh">Place by a point of the cut</div><div class="grid">${pos.map(one).join("")}</div>` : ""}</details><div>`;
+      ${pos.length ? `<div class="subh">Place by a point of the cut</div><div class="grid">${pos.map(one).join("")}</div>` : ""}
+      ${cps.length ? `<div class="subh">Copies</div><div class="grid">${cps.map(one).join("")}</div>` : ""}</details><div>`;
     const fl = stepFlag(i);
     return `<div class="step ${isOpen ? "open" : ""} ${s.enabled ? "" : "off"}" data-id="${s.id}">
       <div class="step-h" data-act="toggle" data-i="${i}" title="${esc(op.name)}${op.blurb ? ": " + esc(op.blurb) : ""}${fl.tip ? " | " + esc(fl.tip) : ""}">
@@ -2735,6 +2760,7 @@ function renderJob() {
       </div>
       <div class="f wide" title="Where the machine's X0 Y0 is on the stock. Anything but front-left needs the width and depth."><span class="l">Work zero</span>${seg("zero", "text", [["front-left", "Front-left"], ["centre", "Centre"], ["back-left", "Back-left"], ["front-right", "Front-right"], ["back-right", "Back-right"]], job.zero || "front-left")}</div>
       <div class="help">Z0 = the top of the stock.</div>
+      <div class="grid">${field({ type: "number", label: "Stock cost", help: "for the setup sheet's cost; 0 = leave out" }, "", job.stock_cost ?? 0, "stock_cost")}</div>
       <div class="f wide" title="Sets the feeds and rpm suggested for every bit"><span class="l">Material</span>${seg("material", "text", Object.entries(MATERIALS).map(([k, m]) => [k, m[0]]), job.material || "softwood")}<span class="fh">feeds and rpm of every bit follow it</span></div>
       ${next("tools", "Next: tools")}`,
     setup: `
@@ -2748,7 +2774,21 @@ function renderJob() {
         ${field({ type: "feed", label: "Fastest feed", help: "the suggested feeds stay under it" }, "", job.max_feed ?? fromMm(3000, 1), "max_feed")}
         ${field({ type: "rpm", label: "Spindle min", help: "slowest rpm the spindle runs" }, "", job.rpm_min ?? 8000, "rpm_min")}
         ${field({ type: "rpm", label: "Spindle max", help: "fastest rpm" }, "", job.rpm_max ?? 24000, "rpm_max")}
-      </div>`,
+      </div>
+      <div class="subh">Tool changes and zeroing</div>
+      <div class="f wide" title="Pause: the machine stops (M0) for you to change the bit and set Z. Probe Z: after the change it touches the bit off on a touch plate and sets Z itself."><span class="l">Tool change</span>${seg("tool_change", "text", [["pause", "Pause (M0)"], ["probe Z", "Pause, then probe Z on the plate"]], job.tool_change || "pause")}</div>
+      <div class="f wide" title="Probe the first bit before cutting: Z on the touch plate, or X, Y and Z with a corner plate on the stock's front-left corner"><span class="l">Zero at start</span>${seg("probe_start", "text", [["none", "No probing"], ["Z", "Probe Z"], ["XYZ corner", "Probe X, Y, Z (corner plate)"]], job.probe_start || "none")}</div>
+      ${job.tool_change === "probe Z" || (job.probe_start || "none") !== "none" ? `<div class="grid">
+        ${field({ type: "length", label: "Plate thickness", help: "the touch plate's top above the stock" }, "", job.plate_t ?? fromMm(15), "plate_t")}
+        ${job.probe_start === "XYZ corner" ? field({ type: "length", label: "Plate lip", help: "the corner plate's side walls: lip face to the stock edge" }, "", job.plate_lip ?? fromMm(10), "plate_lip") : ""}
+        ${field({ type: "feed", label: "Probe feed", help: "the slow second touch goes at a quarter of it" }, "", job.probe_feed ?? fromMm(100, 1), "probe_feed")}
+      </div>` : ""}
+      <div class="f wide" title="Where the machine goes for a bit change (work coordinates)"><span class="l">Change bits at</span>${seg("tc_at", "bool", [[false, "Where it stops"], [true, "X / Y below"]], !!job.tc_at)}</div>
+      ${job.tc_at ? `<div class="grid">${field({ type: "length", label: "Change X" }, "", job.tc_x ?? 0, "tc_x")}${field({ type: "length", label: "Change Y" }, "", job.tc_y ?? 0, "tc_y")}</div>` : ""}
+      <div class="subh">Send to the machine</div>
+      <label class="f wide" title="FluidNC's address on your network: Send puts the G-code on its SD card"><span class="l">FluidNC address</span><input data-path="fluid_host" data-type="text" value="${esc(job.fluid_host || "")}" placeholder="e.g. 192.168.1.50 or fluidnc.local"><span class="fh">Send (G-code pane) uploads to its SD card; run it from the machine</span></label>
+      <div class="subh">Costs</div>
+      <div class="grid">${field({ type: "number", label: "Shop rate", help: "per hour of machine time, for the setup sheet; 0 = leave out" }, "", job.shop_rate ?? 0, "shop_rate")}</div>`,
     tools: `
       <div class="tool-head"><span></span><span>Name</span><span>Ø ${UNIT("length")}</span><span>rpm</span><span title="Center-cutting (can plunge)">Plunge</span><span></span></div>
       <div class="tools">${tools}</div>
@@ -2758,7 +2798,8 @@ function renderJob() {
     ops: `
       ${stockSet ? "" : `<div class="help hint">No stock size yet: set it to see the block in the preview and catch cuts that run off it. <button class="ib" data-act="sec" data-v="stock">Stock</button></div>`}
       ${steps ? `<div class="steps">${steps}</div>` : ""}
-      ${steps && !pickerOpen ? `<div class="addop"><button class="ib solid" data-act="addop">${SVG(IC.plus)}Add operation</button></div>` : opPicker(!steps)}`,
+      ${steps && !pickerOpen ? `<div class="addop"><button class="ib solid" data-act="addop">${SVG(IC.plus)}Add operation</button></div>` : opPicker(!steps)}
+      ${tplBox()}`,
   };
   renderDro();
   $("#pane-job").innerHTML = `
@@ -2769,15 +2810,16 @@ function renderJob() {
 /* ---------- Operation picker ---------- */
 // The ops in a few plain groups (from each op's category), most used first within a group.
 // Ops marked hidden (replaced by another, kept so old jobs still open) are left out.
-const GROUPS = [["cut", "Cut out", ["Profiles", "Slots"]], ["holes", "Pockets & holes", ["Pockets", "Holes"]],
+const GROUPS = [["cut", "Cut out", ["Profiles", "Slots"]], ["holes", "Pockets & holes", ["Pockets", "Holes"]], ["joinery", "Joinery", ["Joinery"]],
                 ["carve", "Carve & engrave", ["Engraving"]], ["surface", "Surface", ["Facing", "Surfacing"]],
                 ["projects", "Projects", ["Projects"]], ["test", "Test", ["Testing"]]];
-const OP_ORDER = ["profile.cut", "slot.line", "path.arc", "pocket.rect", "pocket.circle", "drill.points", "drill.grid",
-  "drill.boltcircle", "drill.grill", "pocket.counterbore", "text.lettering", "vcarve.design", "vcarve.inlay", "frame.scroll",
+const OP_ORDER = ["profile.cut", "edge.profile", "slot.line", "path.arc", "pocket.shape", "pocket.rect", "pocket.circle", "drill.points", "drill.grid",
+  "drill.boltcircle", "drill.grill", "pocket.counterbore", "thread.mill", "hang.keyhole", "joint.cut", "text.lettering", "vcarve.design", "vcarve.inlay", "frame.scroll",
   "engrave.ruler", "engrave.bezel", "facing.zigzag", "surface.dome", "relief.image"];
 const GROUP_KEY = "cheeseshop.groups.v1";
 let groupOpen = (() => { try { return JSON.parse(localStorage.getItem(GROUP_KEY) || "null"); } catch (e) { return null; } })()
-  || { cut: true, holes: true, carve: true, surface: true, projects: false, test: false };
+  || { cut: true, holes: true, joinery: true, carve: true, surface: true, projects: false, test: false };
+if (groupOpen.joinery === undefined) groupOpen.joinery = true;
 let pickerOpen = false, opQuery = "";
 const moreOpen = new Set();   // steps whose More settings are open
 function opGroups() {
@@ -2865,7 +2907,8 @@ const WORD = { "path.arc": "arc", "engrave.bezel": "dial", "drill.boltcircle": "
   "drill.grill": "vent", "guitar.electric": "guitar", "text.lettering": "letters", "pocket.circle": "pocket", "pocket.rect": "pocket",
   "profile.rect": "rect", "profile.shape": "cutout", "relief.image": "relief", "marine.rudder_sensor": "rudder", "engrave.ruler": "ruler",
   "frame.scroll": "frame", "slot.line": "slot", "box.speaker": "speaker", "stand.landscape": "stand", "stand.phone": "stand",
-  "test.grid": "test", "vcarve.design": "vcarve", "vcarve.inlay": "inlay" };
+  "test.grid": "test", "vcarve.design": "vcarve", "vcarve.inlay": "inlay", "pocket.shape": "pocket", "edge.profile": "edge",
+  "joint.cut": "joint", "hang.keyhole": "keyhole", "thread.mill": "thread", "project.tray": "tray" };
 function stepWord(s) {
   if (s.op === "profile.cut") {
     const sh = String(s.params?.shape ?? OPMAP[s.op]?.params?.shape?.default ?? "cutout");
@@ -2912,6 +2955,8 @@ function setPath(path, raw, type, el) {
 $("#pane-job").addEventListener("input", e => {
   const el = e.target;
   if (el.matches(".opq")) return filterOps(el.value);
+  if (el.matches(".tplpick")) { const k = el.value; el.value = ""; return k && tplAdd(k); }
+  if (el.matches(".tplname")) return;
   if (el.matches(".bitpick")) return applyBit(el.value, el.dataset.tool, el.dataset.step === undefined ? undefined : +el.dataset.step);
   if (!el.dataset.path) return;
   if (el.type === "number" && el.value !== "") {   // out of range: marked, and the last good value kept until you leave
@@ -3021,6 +3066,8 @@ function onAct(e) {
       said += `; ${stepList(used)} now use${used.length > 1 ? "" : "s"} T${to}`;
     }
   }
+  if (a === "tplsave") return tplSave();
+  if (a === "tpldel") return tplDelete();
   if (a === "export") return exportJob();
   if (a === "import") return $("#importer").click();
   if (a === "new") {
@@ -3257,6 +3304,9 @@ function showCode(lines) {
   if (b < lines.length) out.push(`<span class="c">(… ${lines.length - b} more lines in the download)</span>`);
   g.innerHTML = out.join("\n");
 }
+$("#send").addEventListener("click", () => sendFluid());
+$("#perbit").addEventListener("click", () => perBit());
+$("#sheet").addEventListener("click", () => setupSheet());
 $("#dl").addEventListener("click", () => result?.ok && (scanOn ? scanSave() : download(fileName("nc"), result.gcode, "text/plain")));
 $("#copy").addEventListener("click", async () => {
   if (!result?.ok) return;
@@ -3534,6 +3584,191 @@ $(".nav").addEventListener("click", e => {
 function showTab(tab) {   // narrow layouts: bring a pane to the front (wide ones show them all)
   const b = document.querySelector(`.nav button[data-tab="${tab}"]`);
   if (b && b.getAttribute("aria-selected") !== "true") b.click();
+}
+
+
+
+/* ---------- One file per bit (zip) ---------- */
+// The job split where the bit changes: each run of steps on one bit is its own file, so a machine
+// without tool changes (or a job you'd rather run in parts) gets one file to load per bit.
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function zipFiles(files) {   // stored (no compression): [{name, data: Uint8Array}] -> Blob
+  const enc = new TextEncoder(), parts = [], dir = [];
+  let off = 0;
+  const d = new Date(), time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1),
+    date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  for (const f of files) {
+    const nm = enc.encode(f.name), crc = crc32(f.data), n = f.data.length;
+    const h = new DataView(new ArrayBuffer(30));
+    [[0, 0x04034b50, 4], [4, 20, 2], [6, 0, 2], [8, 0, 2], [10, time, 2], [12, date, 2], [14, crc, 4], [18, n, 4], [22, n, 4], [26, nm.length, 2], [28, 0, 2]]
+      .forEach(([o, v, z]) => z === 4 ? h.setUint32(o, v, true) : h.setUint16(o, v, true));
+    parts.push(h.buffer, nm, f.data);
+    const c = new DataView(new ArrayBuffer(46));
+    [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0, 2], [10, 0, 2], [12, time, 2], [14, date, 2], [16, crc, 4], [20, n, 4], [24, n, 4], [28, nm.length, 2],
+     [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2], [38, 0, 4], [42, off, 4]].forEach(([o, v, z]) => z === 4 ? c.setUint32(o, v, true) : c.setUint16(o, v, true));
+    dir.push(c.buffer, nm);
+    off += 30 + nm.length + n;
+  }
+  const size = dir.reduce((a, b) => a + b.byteLength, 0), e = new DataView(new ArrayBuffer(22));
+  [[0, 0x06054b50, 4], [4, 0, 2], [6, 0, 2], [8, files.length, 2], [10, files.length, 2], [12, size, 4], [16, off, 4], [20, 0, 2]]
+    .forEach(([o, v, z]) => z === 4 ? e.setUint32(o, v, true) : e.setUint16(o, v, true));
+  return new Blob([...parts, ...dir, e.buffer], { type: "application/zip" });
+}
+function perBit() {
+  if (!api || !result?.ok || scanOn) return;
+  worker.postMessage({ type: "split", job: JSON.stringify(job), post: job.post || "grbl" });
+}
+function splitDone(r) {
+  if (!r.ok) return OutputFolder.toast("Couldn't make the files: " + r.error);
+  if (r.files.length < 2) return OutputFolder.toast("This job uses one bit: the .nc button saves it");
+  const base = fileName("zip").replace(/\.zip$/, ""), enc = new TextEncoder();
+  const files = r.files.map(f => ({ name: `${base}_${f.part}-T${f.tool}-${slugify(f.tool_name, 14) || "bit"}.nc`, data: enc.encode(f.gcode) }));
+  download(base + ".zip", zipFiles(files), "application/zip");
+}
+
+/* ---------- Send to FluidNC ---------- */
+// FluidNC takes files on its SD card at /upload (its web page does the same). The answer can't be
+// read from another site's page, so the SD card's list is asked for afterwards to check.
+async function sendFluid() {
+  if (!result?.ok) return;
+  const host = String(job.fluid_host || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+  if (!host) {
+    if (scanOn) setScan(false);
+    section = "setup"; renderJob(); showTab("job"); $('[data-path="fluid_host"]')?.focus();
+    return OutputFolder.toast("Type the machine's address in Machine (FluidNC address), then Send");
+  }
+  const name = scanOn ? scanName() : fileName("nc"), text = result.gcode;
+  if (location.protocol === "https:") {   // an https page may not call a plain-http address on your network
+    await download(name, text, "text/plain");
+    window.open("http://" + host + "/", "_blank");
+    return OutputFolder.toast(`This copy of the page is online (https), which can't reach the machine: ${name} is saved and FluidNC's page is open to upload it. Opened from the PC's file, Send goes straight to the machine.`);
+  }
+  const blob = new Blob([text], { type: "text/plain" }), fd = new FormData();
+  fd.append("path", "/");
+  fd.append(`/${name}S`, String(blob.size));
+  fd.append("myfile[]", blob, `/${name}`);
+  OutputFolder.toast(`Sending ${name} to ${host}…`);
+  try {
+    await fetch(`http://${host}/upload`, { method: "POST", body: fd, mode: "no-cors" });
+  } catch (e) { return OutputFolder.toast(`Couldn't reach ${host} (${e.message}): is the machine on, and this computer on its network?`); }
+  let seen = null;
+  try {
+    const l = await fetch(`http://${host}/upload?path=/`, { cache: "no-store" });
+    seen = ((await l.json()).files || []).some(f => f.name === name);
+  } catch (e) { /* the list can't be read from here: not confirmed */ }
+  OutputFolder.toast(seen === false ? `Sent ${name}, but ${host}'s SD card doesn't list it: check the card is in`
+    : `Sent ${name} to ${host}'s SD card${seen ? "" : " (the machine didn't confirm it; it should be in its file list)"}. Start it from the machine.`);
+}
+
+/* ---------- Setup sheet ---------- */
+// A page to print or keep by the machine: stock, zero, bits in order with their time, each step,
+// the warnings, the cost, and the preview as it is now.
+function setupSheet() {
+  if (!result?.ok || scanOn) return;
+  const u = UNIT("length"), times = result.step_times || [], tm = i => times.find(x => x.step === i)?.time_s || 0;
+  const steps = job.steps.map((s, i) => ({ s, i: i + 1, op: OPMAP[s.op] })).filter(x => x.s.enabled && x.op);
+  const order = [];
+  steps.forEach(x => { const last = order[order.length - 1]; if (!last || last.tool !== +x.s.tool) order.push({ tool: +x.s.tool, steps: [x.i], t: tm(x.i) }); else { last.steps.push(x.i); last.t += tm(x.i); } });
+  const total = result.time_s, rate = +job.shop_rate || 0, sc = +job.stock_cost || 0, cost = rate * total / 3600 + sc;
+  const W = +job.stock_w, D = +job.stock_d, zero = job.zero || "front-left";
+  const zx = zero === "centre" ? .5 : zero.endsWith("right") ? 1 : 0, zy = zero === "centre" ? .5 : zero.startsWith("back") ? 1 : 0;
+  const k = W > 0 && D > 0 ? 160 / Math.max(W, D) : 0;
+  const zsvg = k ? `<svg width="${W * k + 20}" height="${D * k + 20}" viewBox="-10 -10 ${W * k + 20} ${D * k + 20}"><rect width="${W * k}" height="${D * k}" fill="#f4e7c5" stroke="#555"/><circle cx="${zx * W * k}" cy="${(1 - zy) * D * k}" r="5" fill="#c00"/></svg>` : "";
+  let img = ""; try { img = cv.toDataURL("image/png"); } catch (e) {}
+  const nm = esc(job.name || stepWord(job.steps.find(s => s.enabled) || {}) || "job"), now = new Date().toLocaleString();
+  const t = job.tools, row = n => t[n] ? `T${n} · ${esc(t[n].name)} · Ø${+(+t[n].diameter).toFixed(3)} ${u}${t[n].type === "vbit" ? " " + t[n].angle + "°" : ""} · ${t[n].rpm} rpm · F${t[n].feed}` : `T${n}`;
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>G-code Scanner</title><style>
+body{font:14px system-ui,sans-serif;margin:24px;color:#111}h1{font-size:22px;margin:0 0 2px}h2{font-size:15px;margin:18px 0 6px;border-bottom:1px solid #999}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:4px 6px;text-align:left;vertical-align:top}.r{text-align:right}
+.muted{color:#666}.two{display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap}img{max-width:420px;border:1px solid #bbb;background:#1a1a1a}
+.warn{color:#8a5a00}@media print{button{display:none}}<\/style></head><body>
+<button onclick="print()" style="float:right">Print</button><h1>${nm}</h1><div class="muted">Cheese Shop setup sheet · ${esc(now)} · ${esc(POSTSHORT[job.post] || job.post)} · ${u}</div>
+<div class="two"><div><h2>Stock</h2><table>
+<tr><th>Size</th><td>${W > 0 && D > 0 ? `${W} × ${D}${+job.stock_t > 0 ? " × " + job.stock_t : ""} ${u}` : "not set"}</td></tr>
+<tr><th>Material</th><td>${esc(MATERIALS[job.material || "softwood"][0])}</td></tr>
+<tr><th>Work zero</th><td>X0 Y0 at the ${esc(zero)} of the stock; Z0 on its top${job.probe_start && job.probe_start !== "none" ? ` (probed: ${esc(job.probe_start)})` : ""}</td></tr>
+<tr><th>Tool changes</th><td>${job.tool_change === "probe Z" ? "pause, then probe Z on the touch plate" : "pause (M0): change the bit and set Z"}</td></tr>
+</table>${zsvg ? `<div style="margin-top:8px">${zsvg}<div class="muted">red = work zero (front is at the bottom)</div></div>` : ""}</div>
+${img ? `<div><h2>Preview</h2><img src="${img}" alt="toolpath preview"></div>` : ""}</div>
+<h2>Bits, in the order they're used</h2><table><tr><th>#</th><th>Bit</th><th>Steps</th><th class="r">Time</th></tr>
+${order.map((o, j) => `<tr><td>${j + 1}</td><td>${row(o.tool)}</td><td>${o.steps.join(", ")}</td><td class="r">${fmtTime(o.t)}</td></tr>`).join("")}</table>
+<h2>Steps</h2><table><tr><th>#</th><th>Operation</th><th>Bit</th><th>Depth</th><th class="r">Time</th></tr>
+${steps.map(x => `<tr><td>${x.i}</td><td>${esc(x.op.name)}</td><td>T${x.s.tool}</td><td>${esc(stepSummary(x.s, x.op))}</td><td class="r">${fmtTime(tm(x.i))}</td></tr>`).join("")}
+<tr><th colspan="4">Total (with moves between steps)</th><th class="r">${fmtTime(total)}</th></tr></table>
+${rate || sc ? `<h2>Cost</h2><table>${rate ? `<tr><th>Machine</th><td class="r">${(rate * total / 3600).toFixed(2)}</td><td class="muted">${fmtTime(total)} at ${rate}/hour</td></tr>` : ""}
+${sc ? `<tr><th>Stock</th><td class="r">${sc.toFixed(2)}</td><td></td></tr>` : ""}<tr><th>Total</th><td class="r"><b>${cost.toFixed(2)}</b></td><td></td></tr></table>` : ""}
+${(result.warnings || []).length || (result.step_errors || []).length ? `<h2>Check before cutting</h2><ul>${(result.step_errors || []).map(e => `<li class="warn">${esc(e.error)} (left out)</li>`).join("")}${result.warnings.map(w => `<li class="warn">${esc(w)}</li>`).join("")}</ul>` : ""}
+${(result.notes || []).length ? `<h2>Notes</h2><ul>${result.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
+<p class="muted">Air-cut a new job first. Lines: ${result.lines}.</p></body></html>`;
+  const w = window.open("", "_blank");
+  if (w) { w.document.write(html); w.document.close(); }
+  else download(fileName("html").replace(".html", "-sheet.html"), html, "text/html");
+}
+
+/* ---------- Templates ---------- */
+// A list of steps to add in one go: a few built in, and your own (Save steps as template). Each
+// step keeps the bit it was made with; adding it uses a tool of the job that matches, or adds one.
+const TPL_KEY = "cheeseshop.templates.v1";
+let myTpl = (() => { try { return JSON.parse(localStorage.getItem(TPL_KEY) || "{}") || {}; } catch (e) { return {}; } })();
+const BUILT_TPL = {   // mm; bits from BITS
+  "Cutting board (rounded, round-over edge)": [
+    { op: "edge.profile", bit: "ball-1/4", params: { shape: "rounded rectangle", size_x: 300, size_y: 200, corner_r: 20, cx: 170, cy: 120, edge: "round-over", size: 6 } },
+    { op: "profile.cut", bit: "flat-1/4", params: { shape: "rounded rectangle", size_x: 300, size_y: 200, corner_r: 20, cx: 170, cy: 120, through: true, tabs: 4 } }],
+  "Coasters, 2 x 2 (recessed)": [
+    { op: "pocket.shape", bit: "flat-1/4", params: { shape: "circle", diameter: 86, cx: 60, cy: 60, depth: 3, copies_x: 2, copies_y: 2, copy_gap: 30 } },
+    { op: "profile.cut", bit: "flat-1/4", params: { shape: "circle", diameter: 100, cx: 60, cy: 60, through: true, tabs: 3, copies_x: 2, copies_y: 2, copy_gap: 16 } }],
+  "Sign (recessed field, lettering, cut out)": [
+    { op: "project.tray", bit: "flat-1/4", params: { kind: "sign blank", cx: 120, cy: 80, width: 220, height: 120, field_depth: 3, rim: 14 } },
+    { op: "text.lettering", bit: "v60", params: { cx: 120, cy: 80 } }],
+  "Box joint corner (board A + board B side by side)": [
+    { op: "joint.cut", bit: "flat-1/4", params: { joint: "finger joint: board A", x: 20, y: 20, board_w: 100 } },
+    { op: "joint.cut", bit: "flat-1/4", params: { joint: "finger joint: board B", x: 140, y: 20, board_w: 100 } }]};
+function tplBox() {
+  const mine = Object.keys(myTpl);
+  return `<div class="tpl"><span class="l">Templates</span>
+    <select class="tplpick" aria-label="Add a template's steps"><option value="">Add steps from a template…</option>
+      <optgroup label="Built in">${Object.keys(BUILT_TPL).map(k => `<option value="b:${esc(k)}">${esc(k)}</option>`).join("")}</optgroup>
+      ${mine.length ? `<optgroup label="Yours">${mine.map(k => `<option value="m:${esc(k)}">${esc(k)}</option>`).join("")}</optgroup>` : ""}</select>
+    ${job.steps.length ? `<span class="tplrow"><input class="tplname" placeholder="name for these steps" aria-label="Template name"><button class="ib" data-act="tplsave" title="Keep this job's steps (and their bits) as a template">Save steps</button>
+    ${mine.length ? `<button class="ib del" data-act="tpldel" title="Delete the template named in the box">Delete</button>` : ""}</span>` : ""}</div>`;
+}
+function tplTool(spec) {   // a tool of the job like this one, or a new one
+  const close = (a, b) => Math.abs(a - b) < 1e-3 * Math.max(1, a);
+  const have = toolNums().find(n => { const t = job.tools[n]; return (t.type || "flat") === (spec.type || "flat") && close(+t.diameter, +spec.diameter) && (spec.type !== "vbit" || +t.angle === +spec.angle); });
+  if (have) return have;
+  const n = nextTool();
+  job.tools[n] = suggestFeeds({ ...newTool(n), ...spec });
+  return n;
+}
+function tplAdd(key) {
+  const before = snap(), built = key.startsWith("b:"), name = key.slice(2), list = built ? BUILT_TPL[name] : myTpl[name];
+  if (!list) return;
+  const k = IN() ? 1 / 25.4 : 1;
+  for (const st of list) {
+    if (!OPMAP[st.op]) continue;
+    let spec = st.tool;
+    if (st.bit) { const b = BITS.find(x => x[0] === st.bit); spec = { name: b[1], diameter: +(b[2] * k).toFixed(4), type: b[3], angle: b[4] || 0, center_cut: b[5] !== false }; }
+    const params = structuredClone(st.params || {});
+    if (built && IN()) convertParams(OPMAP[st.op], params, 1 / 25.4, 4);
+    job.steps.push({ id: uid(), op: st.op, tool: tplTool(spec), enabled: true, params });
+  }
+  section = "ops"; pickerOpen = false; renderJob(); schedule();
+  undoBar(`Added ${list.length} step${list.length > 1 ? "s" : ""} from "${name}"`, before);
+}
+function tplSave() {
+  const name = ($(".tplname")?.value || "").trim() || `My steps ${Object.keys(myTpl).length + 1}`;
+  myTpl[name] = job.steps.filter(s => OPMAP[s.op]).map(s => ({ op: s.op, params: structuredClone(s.params), tool: { ...(job.tools[s.tool] || {}) } }));
+  try { localStorage.setItem(TPL_KEY, JSON.stringify(myTpl)); } catch (e) { return OutputFolder.toast("The browser wouldn't keep the template (storage full?)"); }
+  renderJob(); OutputFolder.toast(`Saved "${name}": ${myTpl[name].length} steps (Templates list)`);
+}
+function tplDelete() {
+  const name = ($(".tplname")?.value || "").trim();
+  if (!myTpl[name]) return OutputFolder.toast(name ? `No template of yours is called "${name}"` : "Type the name of the template to delete in the box");
+  const keep = myTpl[name]; delete myTpl[name];
+  try { localStorage.setItem(TPL_KEY, JSON.stringify(myTpl)); } catch (e) {}
+  renderJob(); undoBar(`Deleted the template "${name}"`, null);
+  void keep;
 }
 
 boot();
