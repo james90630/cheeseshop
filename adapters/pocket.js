@@ -7,8 +7,10 @@
   //   fitWidth, fitHeight, rotate, mirror), toolDia, stepover (a length), finish (allowance),
   //   restDia (0 = clear everything; else only what a bit this size couldn't reach), dogbone
   //   ('none' | 'dogbone' | 'T-bone'), dogboneIn ([x0, y0, x1, y1]: only corners inside it),
-  //   climb (true: walls on the right of travel), adaptive (split the rings into pilot + light).
-  //   Returns pocket.json: {comps: [{seq: [{pts, link, k}], pilot: [...], wall: [[pts]...]}]}.
+  //   climb (true: walls on the right of travel), adaptive (split the rings into pilot + light),
+  //   trochoid + loopDia (loop centrelines instead of rings: troch = chains of centreline points,
+  //   lap = the walls, pilot = plain rings in slots narrower than the loop; rt = the loop radius).
+  //   Returns pocket.json: {comps: [{seq: [{pts, link, k}], pilot: [...], wall: [[pts]...], troch, lap}], rt}.
   // Offsets: the shapes grown (+) or shrunk (-) by each of a list of distances, for edge passes.
   (function(){
     var ARC = 0.02;
@@ -149,10 +151,45 @@
       while (cur.length && k < 4000){ levels.push(cur); k++; cur = G.offset(dom, -k * s, ARC); }
       var flip = function(q){ return I.climb === false ? q.slice().reverse() : q; };   // Clipper: outer anticlockwise, holes clockwise = climb
       var comps = nest(dom).map(function(P){ return {P: P, rings: []}; });
+      function compOf(q){
+        return comps.filter(function(C){ return inPoly(C.P, q[0][0], q[0][1]) || G.inside([C.P.outer], q[0][0], q[0][1]); })[0] || comps[0];
+      }
+
+      // trochoidal: the loop centrelines are the domain shrunk by the loop radius, then by every
+      // loop width (each band of loops meets the next, so nothing is left between them); the walls
+      // get a lap at each level (the corners the loops round off). What the loops can't reach and
+      // is too thick for that lap (slots narrower than the loop) is cleared first in plain rings.
+      var TR = null;
+      if (I.trochoid){
+        var rt = Math.min(rad, Math.max(0.05, (I.loopDia || rad) / 2)), ts = 2 * rt, te = 0.02;
+        var tl = [], tk = 0, tc = G.offset(dom, -(rt + te), ARC);
+        while (tc.length && tk < 4000){ tl.push(tc); tk++; tc = G.offset(dom, -(rt + te + tk * ts), ARC); }
+        var core = tl[0] || [];
+        var swept = core.length ? G.offset(core, rt + te + rad, ARC) : [];
+        var heavy = G.difference(G.offset(dom, rad, ARC), swept).filter(function(q){
+          return Math.abs(G.area(q)) > 1e-3 && G.offset([q], -0.3 * rad, ARC).length > 0;
+        });
+        var pre = heavy.length ? G.intersect(dom, G.offset(heavy, rad + 0.05, ARC)) : [];
+        var pl = [], pc = pre, pk = 0;
+        while (pc.length && pk < 4000){ pl.push(pc); pk++; pc = G.offset(pre, -pk * s, ARC); }
+        TR = {rt: rt, ts: ts, coreT: core.length ? G.offset(core, 0.9 * te, ARC) : [], tl: tl, pl: pl, narrow: heavy.length};
+        comps.forEach(function(C){ C.troch = []; C.pre = []; });
+        tl.forEach(function(rings, k){ rings.forEach(function(q){ compOf(q).troch.push({k: k, pts: flip(q)}); }); });
+        pl.forEach(function(rings, k){ rings.forEach(function(q){ compOf(q).pre.push({k: k, pts: flip(q)}); }); });
+      }
+      // the loop centreline can be fed straight along from a to b (it stays where the loops fit)
+      function segIn(a, b){
+        var n = Math.max(2, Math.ceil(Math.sqrt(d2(a, b)) / (0.25 * TR.rt)));
+        for (var i = 1; i < n; i++){
+          var t = i / n;
+          if (!G.inside(TR.coreT, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)) return false;
+        }
+        return true;
+      }
       var polysAt = levels.map(nest);
       levels.forEach(function(rings, lk){
         rings.forEach(function(q){
-          var c = comps.filter(function(C){ return inPoly(C.P, q[0][0], q[0][1]) || G.inside([C.P.outer], q[0][0], q[0][1]); })[0] || comps[0];
+          var c = compOf(q);
           // a pilot ring (adaptive): its polygon has nothing deeper inside it
           var mine = polysAt[lk].filter(function(P){ return P.outer === q || P.holes.indexOf(q) >= 0; })[0];
           var leaf = !mine || !(levels[lk + 1] || []).some(function(d){ return inPoly(mine, d[0][0], d[0][1]); });
@@ -162,7 +199,8 @@
 
       // cutting order in each component: deepest rings first, nearest next; a ring one step out
       // and within reach is linked (fed straight on to), others are entered afresh
-      function order(rings, from){
+      function order(rings, from, reach){
+        reach = reach || 1.6 * s;
         var todo = rings.slice(), seq = [], p = from, pk = null;
         todo.sort(function(a, b){ return b.k - a.k; });
         while (todo.length){
@@ -172,7 +210,7 @@
             if (st.d < bd){ bd = st.d; best = i; bs = st; }
           }
           var rg = todo.splice(best, 1)[0];
-          var link = p !== null && pk !== null && pk - rg.k <= 1 && bd <= 1.6 * s + 1e-3;
+          var link = p !== null && pk !== null && pk - rg.k <= 1 && bd <= reach + 1e-3;
           seq.push({pts: rp(bs.pts), link: link, k: rg.k});
           p = bs.pts[0]; pk = rg.k;
         }
@@ -184,7 +222,20 @@
       comps.forEach(function(C){
         if (!C.rings.length) return;
         var res = {};
-        if (I.adaptive){
+        if (TR){
+          // chains of loop centrelines: middle out, each ring once round, linked on to the next ring out
+          // where the link stays inside the loop domain; otherwise a new chain (entered afresh)
+          res.pilot = order(C.pre, from);
+          var chains = [], cur = null;
+          order(C.troch, res.pilot.length ? res.pilot[res.pilot.length - 1].pts[0] : from, 1.6 * TR.ts).forEach(function(st){
+            var pts = st.pts.concat([st.pts[0]]);
+            if (cur && st.link && segIn(cur[cur.length - 1], pts[0])) Array.prototype.push.apply(cur, pts);
+            else { cur = pts.slice(); chains.push(cur); }
+          });
+          res.troch = chains.map(rp);
+          res.lap = [C.P.outer].concat(C.P.holes).map(function(q){ return rp(flip(q)); });
+          res.seq = [];
+        } else if (I.adaptive){
           res.pilot = order(C.rings.filter(function(r){ return r.leaf; }), from);
           res.seq = order(C.rings.filter(function(r){ return !r.leaf; }), res.pilot.length ? res.pilot[0].pts[0] : from);
         } else res.seq = order(C.rings, from);
@@ -195,6 +246,8 @@
             var walls = W ? [W.outer].concat(W.holes) : [];
             if (W) W.done = true;
             res.wall = walls.map(function(q){ var d = withDogbones(flip(q), cs, 0.05 + rad * 0.02); nbones += d.n; return rp(d.pts); });
+          } else if (TR){   // no allowance: the wall lap is the wall
+            res.lap = res.lap.map(function(q){ var d = withDogbones(q, cs, 0.05 + rad * 0.02); nbones += d.n; return rp(d.pts); });
           } else {   // no allowance: the outermost rings are the walls
             res.seq = res.seq.map(function(st){
               if (st.k !== 0) return st;
@@ -204,15 +257,22 @@
           }
         }
         out.push(res);
-        var last = (res.seq.length ? res.seq : res.pilot)[(res.seq.length ? res.seq : res.pilot).length - 1];
-        if (last) from = last.pts[0];
+        if (TR){ var lc = res.troch[res.troch.length - 1]; if (lc) from = lc[lc.length - 1]; }
+        else {
+          var last = (res.seq.length ? res.seq : res.pilot)[(res.seq.length ? res.seq : res.pilot).length - 1];
+          if (last) from = last.pts[0];
+        }
       });
       if (!out.length) throw new Error('nothing to pocket in ' + sh.name);
       var wb = G.bbox(region), notes = sh.name + ': ' + (wb.x1 - wb.x0).toFixed(1) + ' x ' + (wb.y1 - wb.y0).toFixed(1) +
           (out.length > 1 ? ', ' + out.length + ' separate areas' : '') + (rest ? ', only what the ' + I.restDia + ' bit left' : '') +
           (cs.length ? ', ' + nbones + (nbones === 1 ? ' dogbone' : ' dogbones') : '');
+      if (TR) notes += ', trochoidal loops ' + (2 * TR.rt).toFixed(2) + ' wide' +
+                       (TR.narrow ? ', ' + TR.narrow + (TR.narrow === 1 ? ' narrow part' : ' narrow parts') + ' cleared first in plain rings' : '');
       if (sh.notes) notes = sh.notes + '; ' + notes;
-      return {files: [{name: 'pocket.json', text: JSON.stringify({comps: out})}], warnings: warnings, notes: notes};
+      var doc = {comps: out};
+      if (TR) doc.rt = TR.rt;
+      return {files: [{name: 'pocket.json', text: JSON.stringify(doc)}], warnings: warnings, notes: notes};
     });
 
     CSEngine.add('offsets', function(I){

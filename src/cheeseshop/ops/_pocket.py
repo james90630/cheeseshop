@@ -6,7 +6,11 @@ on to; any other ring is entered afresh: up, across, down to the floor the last 
 ramp down along the ring (over more than one lap on a small ring). Adaptive (light, deep): the
 rings with nothing inside them (the middle of each area) are cut first at the usual stepdown, then
 every other ring at the deep stepdown, each taking only a stepover of new wood, entered from the
-cleared middle. A finish allowance leaves the walls for one light pass at each level."""
+cleared middle. Trochoidal: at the deep stepdown the bit runs in small loops (G2 / G3 arcs) that
+creep along loop centrelines from the middle out, each turn taking only the step per loop of new
+wood; each chain of loops is entered with a helix, and a lap of the walls at each level takes the
+corners the loops round off. Slots narrower than the loop are cleared first in plain rings at the
+usual stepdown. A finish allowance leaves the walls for one light pass at each level."""
 import json
 import math
 from ..core.paths import z_levels
@@ -16,14 +20,22 @@ from . import _engine as E
 from ._contour import Loop
 
 ADAPTIVE = "adaptive (light, deep)"
-PATTERN = {"pattern": {"type": "choice", "label": "Pattern", "default": "offset", "options": ["offset", ADAPTIVE],
+TROCHOIDAL = "trochoidal (loops, deep)"
+PATTERN = {"pattern": {"type": "choice", "label": "Pattern", "default": "offset", "options": ["offset", ADAPTIVE, TROCHOIDAL],
                        "help": "offset = rings at the stepover, the usual stepdown; adaptive = a narrow middle first, then thin "
-                               "rings at a deep stepdown (less load on the bit, faster on a router)"},
+                               "rings at a deep stepdown; trochoidal = small loops that creep along at a deep stepdown, the "
+                               "bit never buried (least load on the bit, best in hard wood, aluminium and plastics)"},
            "adaptive_stepover": {"type": "percent", "label": "Adaptive stepover", "default": 15, "min": 3, "max": 40,
                                  "when": {"pattern": [ADAPTIVE]}, "adv": True, "help": "% of the tool diameter per ring"},
-           "adaptive_stepdown": {"type": "length", "label": "Adaptive stepdown", "default": 12, "min": 0.1,
-                                 "when": {"pattern": [ADAPTIVE]}, "adv": True,
-                                 "help": "how deep each thin ring goes at once; keep it under the bit's cutting length"}}
+           "troch_loop": {"type": "percent", "label": "Loop width", "default": 60, "min": 10, "max": 100,
+                          "when": {"pattern": [TROCHOIDAL]}, "adv": True,
+                          "help": "% of the tool diameter: how wide each loop is (the slot it cuts is the bit plus this)"},
+           "troch_step": {"type": "percent", "label": "Step per loop", "default": 10, "min": 2, "max": 40,
+                          "when": {"pattern": [TROCHOIDAL]}, "adv": True,
+                          "help": "% of the tool diameter the loop moves on at each turn: the most new wood the bit takes"},
+           "adaptive_stepdown": {"type": "length", "label": "Deep stepdown", "default": 12, "min": 0.1,
+                                 "when": {"pattern": [ADAPTIVE, TROCHOIDAL]}, "adv": True,
+                                 "help": "how deep the thin rings or loops go at once; keep it under the bit's cutting length"}}
 DOGBONE = {"dogbone": {"type": "choice", "label": "Corners", "default": "round", "options": ["round", "dogbone", "T-bone"],
                        "help": "round = the bit's radius stays in inside corners; dogbone / T-bone = the bit runs into "
                                "each corner so a square part fits (T-bone: along the longer side, less visible)"}}
@@ -31,11 +43,13 @@ REST = {"rest": {"type": "length", "label": "Rest: bigger bit Ø", "default": 0,
                  "help": "0 = clear it all; else only what a bit this size (an earlier step) couldn't reach"}}
 
 
-def call(q, ctx, p, finish=0.0, dogbone="round", rest=0.0, adaptive=False, dogbone_in=None):
+def call(q, ctx, p, finish=0.0, dogbone="round", rest=0.0, adaptive=False, dogbone_in=None, trochoid=False):
     climb = c.climb(p, ctx)
     so = (p.get("adaptive_stepover", 15) if adaptive else p["stepover"]) / 100 * ctx.tool.diameter
     q = dict(q, toolDia=ctx.tool.diameter, stepover=so, finish=finish, restDia=rest,
              dogbone="none" if dogbone == "round" else dogbone, climb=climb, adaptive=adaptive)
+    if trochoid:
+        q.update(trochoid=True, loopDia=p.get("troch_loop", 60) / 100 * ctx.tool.diameter)
     if dogbone_in:
         q["dogboneIn"] = list(dogbone_in)
     r = E.call("pocket", q)
@@ -106,11 +120,107 @@ def ring(tp, ctx, pts, z_from, z, feed, plunge, ramp):
         _lap(tp, loop, 0, loop.L, feed)
 
 
+def _unit(ax, ay, bx, by):
+    L = math.hypot(bx - ax, by - ay)
+    return ((bx - ax) / L, (by - ay) / L) if L > 1e-9 else None
+
+
+def _side(t, sg):
+    """The wall side of travel t: right for climb (sg = 1), left for conventional (sg = -1)."""
+    return (t[1] * sg, -t[0] * sg)
+
+
+def _circle(tp, cx, cy, rt, a0, sweep, sg, f, z0=None, z1=None):
+    """Arcs (G2 / G3, at most a half turn each) round (cx, cy) from angle a0 through `sweep`
+    radians (counter-clockwise when sg = 1); with z0 and z1 a helix from z0 to z1."""
+    n = max(1, math.ceil(sweep / math.pi - 1e-9))
+    for k in range(1, n + 1):
+        a = a0 + sg * sweep * k / n
+        z = None if z1 is None else z0 + (z1 - z0) * k / n
+        tp.arc(cx + rt * math.cos(a), cy + rt * math.sin(a), cx - tp.x, cy - tp.y, sg < 0, f, z=z)
+
+
+def _centres(pts, step):
+    """Loop centres every `step` along the polyline, each with its travel direction; a sharp
+    corner (over ~30 degrees) is a centre too, so the loops follow it round."""
+    segs = [(a, b, t, math.dist(a, b)) for a, b in zip(pts, pts[1:]) for t in [_unit(*a, *b)] if t is not None]
+    if not segs:
+        return []
+    out = [(segs[0][0], segs[0][2])]
+    since = 0.0   # length fed since the last centre
+    prev_t = segs[0][2]
+    for a, b, t, L in segs:
+        if prev_t[0] * t[0] + prev_t[1] * t[1] < 0.866 and since > 1e-6:
+            out.append((a, t))
+            since = 0.0
+        prev_t = t
+        pos = 0.0
+        while since + (L - pos) >= step - 1e-9:
+            pos += step - since
+            since = 0.0
+            out.append(((a[0] + t[0] * pos, a[1] + t[1] * pos), t))
+        since += L - pos
+    if since > 0.2 * step:
+        out.append((segs[-1][1], segs[-1][2]))
+    return out
+
+
+def troch_chain(tp, ctx, pts, rt, step, z_from, z, feed, plunge, ramp, sg):
+    """One chain of loops at z: helix down at its start from z_from (the floor already cut), one
+    flat turn, then loops along the centreline, each turn moving on to the next centre."""
+    cs = _centres([tuple(v) for v in pts], step)
+    if not cs:
+        return
+    (cx, cy), t = cs[0]
+    w = _side(t, sg)
+    a0 = math.atan2(w[1], w[0])
+    _over(tp, ctx, cx + rt * w[0], cy + rt * w[1], z_from, plunge)
+    drop = z_from - z
+    if drop > 1e-9:
+        need = drop / math.tan(math.radians(max(ramp, 0.5)))
+        turns = max(1, math.ceil(need / (2 * math.pi * rt) - 1e-9))
+        _circle(tp, cx, cy, rt, a0, 2 * math.pi * turns, sg, feed, z_from, z)
+    _circle(tp, cx, cy, rt, a0, 2 * math.pi, sg, feed)
+    for i in range(len(cs) - 1):
+        (cx, cy), _ = cs[i]
+        (nx, ny), t1 = cs[i + 1]
+        w1 = _side(t1, sg)
+        a = math.atan2(tp.y - cy, tp.x - cx)
+        b = math.atan2(w1[1], w1[0])
+        d = ((b - a) * sg) % (2 * math.pi)
+        if d < math.pi:
+            d += 2 * math.pi
+        _circle(tp, cx, cy, rt, a, d, sg, feed)
+        tp.feed(nx + rt * w1[0], ny + rt * w1[1], f=feed)
+    (cx, cy), _ = cs[-1]
+    _circle(tp, cx, cy, rt, math.atan2(tp.y - cy, tp.x - cx), 2 * math.pi, sg, feed)
+
+
+def _troch(tp, ctx, comp, rt, p, levels, deep, feed, plunge, ramp):
+    sg = 1 if c.climb(p, ctx) else -1
+    step = max(0.01, p.get("troch_step", 10) / 100 * ctx.tool.diameter)
+    if comp.get("pilot"):
+        _seq(tp, ctx, comp["pilot"], levels, feed, plunge, ramp)
+    z_prev = ctx.top
+    for z in deep:
+        for ch in comp["troch"]:
+            troch_chain(tp, ctx, ch, rt, step, z_prev, z, feed, plunge, ramp, sg)
+        for w in comp.get("lap") or []:
+            pts = _nearest([tuple(v) for v in w], tp.x, tp.y) if tp.x is not None else [tuple(v) for v in w]
+            _over(tp, ctx, pts[0][0], pts[0][1], z, plunge)
+            _lap(tp, Loop(pts), 0, Loop(pts).L, feed)
+            tp.feed(pts[0][0], pts[0][1], f=feed)
+        z_prev = z
+
+
 def cut(tp, ctx, data, p, depth, stepdown, feed, plunge, ramp, adaptive=False, adaptive_down=0.0):
     """Cut the rings of every area in `data` (from call) down to `depth`."""
     levels = z_levels(ctx.top, depth, stepdown)
     for comp in data["comps"]:
-        if adaptive and comp.get("pilot"):
+        if comp.get("troch") is not None:
+            _troch(tp, ctx, comp, data["rt"], p, levels, z_levels(ctx.top, depth, adaptive_down or depth),
+                   feed, plunge, ramp)
+        elif adaptive and comp.get("pilot"):
             _seq(tp, ctx, comp["pilot"], levels, feed, plunge, ramp)
             pilots = [v for st in comp["pilot"] for v in _pts(st)]
             _seq(tp, ctx, comp["seq"], z_levels(ctx.top, depth, adaptive_down or depth), feed, plunge, ramp, pilots, ctx.top - depth)
@@ -157,12 +267,13 @@ def run(tp, ctx, q, p, depth, *, finish=0.0, dogbone="round", rest=0.0, dogbone_
     """Pocket the shapes in engine query q down to depth, with the step's feeds, stepover,
     stepdown, ramp and pattern (p)."""
     adaptive = p.get("pattern") == ADAPTIVE
+    trochoid = p.get("pattern") == TROCHOIDAL
     if rest and rest <= ctx.tool.diameter + 1e-9:
         raise ParamError(f"the rest bit must be bigger than this {ctx.tool.diameter:g} bit (0 = clear it all)",
                          fix={"set": {"rest": 0}})
-    data = call(q, ctx, p, finish, dogbone, rest, adaptive, dogbone_in)
+    data = call(q, ctx, p, finish, dogbone, rest, adaptive, dogbone_in, trochoid)
     if not data["comps"]:
         raise ParamError("nothing to pocket")
     cut(tp, ctx, data, p, depth, p["stepdown"], p["feed"], p["plunge"], p.get("ramp_angle", 3), adaptive,
-        p.get("adaptive_stepdown", 0))
+        p.get("adaptive_stepdown", 0) if adaptive or trochoid else 0)
     return data

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.14.0 (2026-12-19)
+
+- **Trochoidal clearing** (Pocket: any shape and Tray / sign blank, Pattern → trochoidal): at the
+  deep stepdown the bit runs small loops (G2 / G3 arcs, counter-clockwise for climb) that creep
+  along from the middle out, so each turn takes only the **step per loop** (10% of the bit) of new
+  wood and the bit is never buried. **Loop width** (60% of the bit) sets the loop size; the loop
+  bands meet, so no wood is left between them. Each chain of loops is entered with a helix at the
+  ramp angle; a wall lap at each level takes the corners the loops round off (and carries the
+  dogbones). Slots narrower than the loop are cleared first in plain rings at the usual stepdown.
+  Islands, finish allowance and rest work as with the other patterns. "Adaptive stepdown" is now
+  **Deep stepdown**, shared by adaptive and trochoidal.
+
 ## 0.13.0 (2026-12-19)
 
 New operations and shop features.

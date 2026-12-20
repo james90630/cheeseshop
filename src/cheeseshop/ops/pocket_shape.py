@@ -1,6 +1,6 @@
 """Pocket: any shape. Clears the inside of a circle, oval, rectangle, rounded rectangle, slot,
 polygon, star, every closed outline in an SVG / DXF, or lettering; shapes inside shapes are
-islands left standing. Offset rings or adaptive (light, deep) rings, dogbone / T-bone corners,
+islands left standing. Offset rings, adaptive (light, deep) rings or trochoidal loops, dogbone / T-bone corners,
 a finish pass on the walls, and rest machining after a bigger bit."""
 from ..core.ir import Toolpath
 from . import _common as c
@@ -12,8 +12,8 @@ META = {"id": "pocket.shape", "name": "Pocket: any shape", "category": "Pockets"
         "blurb": "Clear any shape, drawing or lettering, islands left standing",
         "description": "Clears the inside of a shape: a rectangle, rounded rectangle, circle, oval, slot, polygon or star of "
                        "the size you set, every closed outline in an SVG / DXF drawing, or lettering. Shapes inside shapes "
-                       "are islands and stay. Offset rings, or adaptive: a narrow middle first, then thin rings at a deep "
-                       "stepdown. Corners can get dogbones so square parts fit; Rest clears only what a bigger bit "
+                       "are islands and stay. Offset rings; adaptive: a narrow middle first, then thin rings at a deep "
+                       "stepdown; or trochoidal: small loops that creep along at a deep stepdown, the bit never buried. Corners can get dogbones so square parts fit; Rest clears only what a bigger bit "
                        "(an earlier step) couldn't reach."}
 
 PARAMS = {

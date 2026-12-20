@@ -1145,6 +1145,86 @@ ra = ps({"shape": "rectangle", "size_x": 80, "size_y": 50, "depth": 12, "pattern
 check(ra["ok"] and abs(ra["cut_bounds"]["min"][2] + 12) < 1e-6, f"pocket any shape: adaptive reaches the depth ({ra.get('error', '')})")
 zs = sorted({round(m[3], 3) for m in motions(ra["gcode"]) if m[0] == 1 and m[3] is not None and m[3] < 0})
 check(-1.5 in zs and -12 in zs, f"pocket any shape: adaptive = a middle at the usual stepdown, then rings at full depth ({zs[:6]})")
+
+
+def centre_path(g, zcut):
+    """Tool-centre points (arcs sampled) of every cutting move at or below zcut."""
+    out, x, y, z, mode = [], None, None, None, 0
+    for raw in g.splitlines():
+        line = re.sub(r"\(.*?\)|;.*$", "", raw).strip()
+        w = dict((k, float(v)) for k, v in re.findall(r"([GXYZIJ])([-+]?[\d.]+)", line))
+        if "G" in w and w["G"] in (0, 1, 2, 3):
+            mode = int(w["G"])
+        if not any(k in w for k in "XYZ"):
+            continue
+        nx, ny, nz = w.get("X", x), w.get("Y", y), w.get("Z", z)
+        if x is not None and z is not None and mode in (1, 2, 3) and nz <= zcut + 1e-6 and z <= zcut + 1e-6:
+            if mode == 1:
+                n = max(1, int(math.hypot(nx - x, ny - y) / 0.3))
+                out += [(x + (nx - x) * k / n, y + (ny - y) * k / n) for k in range(n + 1)]
+            else:
+                cx, cy = x + w.get("I", 0), y + w.get("J", 0)
+                rr, a0, a1 = math.hypot(x - cx, y - cy), math.atan2(y - cy, x - cx), math.atan2(ny - cy, nx - cx)
+                sw = (a1 - a0) % (2 * math.pi) if mode == 3 else -((a0 - a1) % (2 * math.pi))
+                n = max(2, int(abs(sw) * rr / 0.3))
+                out += [(cx + rr * math.cos(a0 + sw * k / n), cy + rr * math.sin(a0 + sw * k / n)) for k in range(n + 1)]
+        x, y, z = nx, ny, nz
+    return out
+
+
+def uncut(g, zcut, inside, box, h=1.0):
+    """Grid points inside the pocket that no tool position at the floor came within a radius of."""
+    cells = {}
+    for p in centre_path(g, zcut):
+        cells.setdefault((int(p[0] // 2), int(p[1] // 2)), []).append(p)
+    bad = []
+    x = box[0]
+    while x <= box[2]:
+        y = box[1]
+        while y <= box[3]:
+            if inside(x, y):
+                near = [q for i in (-2, -1, 0, 1, 2) for j in (-2, -1, 0, 1, 2) for q in cells.get((int(x // 2) + i, int(y // 2) + j), [])]
+                if not any((q[0] - x) ** 2 + (q[1] - y) ** 2 <= (R + 0.05) ** 2 for q in near):
+                    bad.append((round(x, 1), round(y, 1)))
+            y += h
+        x += h
+    return bad
+
+
+TRO = "trochoidal (loops, deep)"
+rt = ps({"shape": "rectangle", "size_x": 80, "size_y": 50, "depth": 12, "pattern": TRO, "adaptive_stepdown": 12})
+g = rt.get("gcode", "")
+arcs = [l for l in g.splitlines() if l.startswith(("G2 ", "G3 "))]
+check(rt["ok"] and box_is(rt, 60 + R, 75 + R, 140 - R, 125 - R) and abs(rt["cut_bounds"]["min"][2] + 12) < 1e-6,
+      f"pocket any shape: trochoidal stays a radius inside the walls and reaches the depth ({rt.get('cut_bounds')}, {rt.get('error', '')})")
+check(len(arcs) > 500 and all(" X" in l and " I" in l for l in arcs[:50]), f"pocket any shape: trochoidal loops are G2 / G3 arcs ({len(arcs)})")
+check(all(l.startswith("G3") for l in arcs), "pocket any shape: trochoidal loops turn counter-clockwise for climb milling")
+zs = sorted({round(m[3], 3) for m in motions(g) if m[0] in (1, 2, 3) and m[3] is not None and m[3] < -0.01})
+lefts = uncut(g, -12, lambda x, y: (60 + R <= x <= 140 - R and 75 <= y <= 125 or 60 <= x <= 140 and 75 + R <= y <= 125 - R
+                                    or min(math.hypot(x - cx, y - cy) for cx in (60 + R, 140 - R) for cy in (75 + R, 125 - R)) <= R),
+              (60.2, 75.2, 139.8, 124.8))
+check(not lefts, f"pocket any shape: trochoidal leaves no wood at the floor ({len(lefts)} spots: {lefts[:5]})")
+plunges, low = 0, 0.0
+for a, b in zip(motions(g), motions(g)[1:]):
+    if b[3] is not None and a[3] is not None and b[3] < low - 0.6 and (a[1], a[2]) == (b[1], b[2]):
+        plunges += 1   # straight down into wood no level has cleared yet
+    if b[3] is not None:
+        low = min(low, b[3])
+check(plunges == 0, f"pocket any shape: trochoidal enters each chain with a helix (straight plunges: {plunges})")
+rc = ps({"shape": "drawing (SVG / DXF)", "file": {"name": "part.dxf", "text": PART}, "depth": 6, "pattern": TRO, "adaptive_stepdown": 6})
+cuts = [(m[1], m[2]) for m in motions(rc.get("gcode", "")) if m[0] in (1, 2, 3) and m[3] is not None and abs(m[3] + 6) < 1e-6]
+hole = [c for c in cuts if math.hypot(c[0] - 80, c[1] - 100) < 8 + R - 0.02]
+check(rc["ok"] and cuts and not hole, f"pocket any shape: trochoidal leaves the island standing ({len(hole)} cuts in it, {rc.get('error', '')})")
+rs = ps({"shape": "slot", "size_x": 60, "size_y": 8, "depth": 6, "pattern": TRO, "adaptive_stepdown": 6})
+check(rs["ok"] and "narrow part" in " ".join(rs["notes"]) and box_is(rs, 70 + R, 96 + R, 130 - R, 104 - R, 0.05),
+      f"pocket any shape: a slot narrower than the loop is cleared in plain rings first ({rs.get('notes')}, {rs.get('error', '')})")
+ro = ps({"shape": "circle", "diameter": 50, "depth": 10, "pattern": TRO, "adaptive_stepdown": 10, "direction": "conventional", "dogbone": "round"})
+check(ro["ok"] and box_is(ro, 75 + R, 75 + R, 125 - R, 125 - R, 0.05) and
+      all(l.startswith("G2") for l in ro["gcode"].splitlines() if l.startswith(("G2 ", "G3 "))),
+      f"pocket any shape: trochoidal conventional turns clockwise, a circle stays exact ({ro.get('cut_bounds')}, {ro.get('error', '')})")
+rd = ps({"shape": "rectangle", "size_x": 80, "size_y": 50, "dogbone": "dogbone", "pattern": TRO})
+check(rd["ok"] and abs(rd["cut_bounds"]["min"][0] - (60 + R / math.sqrt(2))) < 0.01 and "4 dogbones" in " ".join(rd["notes"]),
+      f"pocket any shape: trochoidal with dogbones ({rd.get('cut_bounds')}, {rd.get('notes')})")
 rf = ps({"shape": "circle", "diameter": 50, "finish": 0.5})
 check(rf["ok"] and box_is(rf, 75 + R, 75 + R, 125 - R, 125 - R, 0.05), "pocket any shape: with a finish allowance the walls still end up exact")
 rr = ps({"shape": "rectangle", "size_x": 80, "size_y": 50, "rest": 12.7}, tool=3.175)

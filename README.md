@@ -64,7 +64,7 @@ converts every number.
 | Group | Operations |
 | --- | --- |
 | Cut out | **Profile cut** (rectangle, rounded rectangle, circle, oval, slot, polygon, star, drawing (SVG / DXF), lettering), Edge: chamfer / round-over, Slot: straight, Groove: arc / circle |
-| Pockets & holes | **Pocket: any shape** (islands, adaptive, rest, dogbones), Pocket: rectangle, Pocket: circle / bore, Drill holes, Drill grid, Bolt circle, Vent / grill holes, Counterbore, Thread mill / helical bore, Keyhole hanger |
+| Pockets & holes | **Pocket: any shape** (islands, adaptive, trochoidal, rest, dogbones), Pocket: rectangle, Pocket: circle / bore, Drill holes, Drill grid, Bolt circle, Vent / grill holes, Counterbore, Thread mill / helical bore, Keyhole hanger |
 | Joinery | Finger joint (boards A / B), Half lap, Mortise, Tenon, Bow-tie key and pocket |
 | Carve & engrave | Lettering (font library, text along curves), V-carve (SVG / DXF / built-in ornaments), V-carve inlay (pocket + plug), Scroll frame, Ruler scale, Dial ticks |
 | Surface | Facing, Dome / dish, Image relief (picture → 3D carving) |
@@ -81,7 +81,8 @@ and **Copies** (a grid of copies, or fill the stock).
 
 **Pocket: any shape** clears any outline and leaves islands standing. Corners can be dogboned or
 T-boned (also on Pocket: rectangle and Profile cut) so square parts fit. *Adaptive* cuts a narrow
-middle, then thin rings at a deep stepdown; *Rest* cuts only what a bigger, earlier bit left. Profile
+middle, then thin rings at a deep stepdown; *Trochoidal* runs small G2/G3 loops that creep along at a
+deep stepdown so the bit is never buried; *Rest* cuts only what a bigger, earlier bit left. Profile
 cut's finish allowance adds one pass on the line with lead-in / lead-out arcs.
 
 **Shop features** (G-code toolbar and Machine):

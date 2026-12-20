@@ -109,6 +109,7 @@ for name, opid, params, dia, kind in LETTERS:
 FLAT, BALL, V90 = (6.35, "flat", 0), (6.35, "ball", 0), (12.7, "vbit", 90)
 NEW = [("pocket-star-dogbone", "pocket.shape", {"shape": "star", "dogbone": "dogbone"}, FLAT, {}),
        ("pocket-adaptive", "pocket.shape", {"pattern": "adaptive (light, deep)", "depth": 10, "shape": "oval"}, FLAT, {}),
+       ("pocket-trochoidal", "pocket.shape", {"pattern": "trochoidal (loops, deep)", "depth": 10, "adaptive_stepdown": 10, "shape": "oval"}, FLAT, {}),
        ("pocket-finish-tbone", "pocket.shape", {"finish": 0.5, "dogbone": "T-bone"}, FLAT, {}),
        ("pocket-rest", "pocket.shape", {"rest": 12.7}, (3.175, "flat", 0), {}),
        ("pocket-plate-islands", "pocket.shape", {"shape": "drawing (SVG / DXF)", "file": {"name": "plate.dxf", "text": PLATE}}, FLAT, {}),
