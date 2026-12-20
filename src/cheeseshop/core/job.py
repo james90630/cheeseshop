@@ -161,6 +161,7 @@ def build(job: dict):
     if not steps:
         raise JobError("add an operation to generate G-code")
     step_errors = []
+    targets = []   # what pocketing steps mean to clear, for the preview's uncut check
 
     for idx, step in enumerate(job.get("steps", []), 1):
         if not step.get("enabled", True):
@@ -173,7 +174,7 @@ def build(job: dict):
         label = f"step {idx} ({mod.META['name']})"
         try:
             cut = _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direction, spinup,
-                        stock_t, areas, warnings, notes, occupied, spans, stock_wd, arc_tol, slot)
+                        stock_t, areas, warnings, notes, occupied, spans, stock_wd, arc_tol, slot, targets)
         except (ValueError, KeyError, TypeError) as e:   # ParamError is a ValueError
             msg = e.args[0] if e.args else e
             step_errors.append({"step": idx, "error": f"{label}: {msg}", "fix": getattr(e, "fix", None)})
@@ -184,12 +185,12 @@ def build(job: dict):
     if len(step_errors) == len(steps):   # nothing to cut: the first step's error is the job's
         e = step_errors[0]
         raise JobError(e["error"], fix=e["fix"], step=e["step"])
-    _finish(job, tp, notes, spans, areas, step_errors)
+    _finish(job, tp, notes, spans, areas, step_errors, targets)
     return tp, warnings
 
 
 def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direction, spinup,
-          stock_t, areas, warnings, notes, occupied, spans, stock_wd=(0.0, 0.0), arc_tol=0.0, slot=1.0):
+          stock_t, areas, warnings, notes, occupied, spans, stock_wd=(0.0, 0.0), arc_tol=0.0, slot=1.0, targets=None):
     """Adds one step's moves to tp; returns the tool now in the spindle. Raises ParamError (and
     adds nothing to tp) when the step can't be cut."""
     tn = int(step.get("tool", 1))
@@ -221,11 +222,14 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
     hit = _STEPS.get(key)
     if hit is None:
         sub = mod.generate(params, ctx)   # before anything goes into tp, so a failing step leaves no trace
+        mx = my = 0.0   # the Origin move, and then where each copy goes
         if params.get("place", "as set") != "as set":
             box = cut_box(sub, tool.radius)
             if box:
                 ax, ay = anchor(box, params["place"])
-                shift(sub, params["place_x"] - ax, params["place_y"] - ay)
+                mx, my = params["place_x"] - ax, params["place_y"] - ay
+                shift(sub, mx, my)
+        copies = [(0, 0.0, 0.0)]
         nx, ny = params.get("copies_x", 1), params.get("copies_y", 1)
         if params.get("fill") or nx * ny > 1:
             box = cut_box(sub, tool.radius)
@@ -247,17 +251,20 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
                         packed = nest.nest(sub, ctx.top, tool.radius, gap, sw - box[0], sd - box[1], safe_z, cut_box,
                                            turn=mode != "tight")
                 if packed and packed[1] > grid_n:
-                    sub, n, how = packed
+                    sub, n, how, copies = packed
                     ctx.note(f"{n} copies nested tight ({how}); a plain grid fits {grid_n}")
                 elif nx * ny > 1:
                     sub = replicate(sub, nx, ny, bw, bh, safe_z)
+                    copies = [(0, i * bw, j * bh) for j in range(ny) for i in range(nx)]
                     ctx.note(f"{nx * ny} copies ({nx} x {ny}), {bw:g} x {bh:g} apart")
         if arc_tol:
             sub = arcfit.fit(sub, arc_tol, 1.0 if units == "mm" else 1 / 25.4)
         if slot < 0.999 and tool.kind in ("flat", "ball"):
             sub = engage.ease(sub, tool.radius, ctx.top, slot, 1.0 if units == "mm" else 1 / 25.4)
+        aims = [{"z": t["z"], "polys": [[_turn(x + mx, y + my, q, dx, dy) for x, y in poly] for poly in t["polys"]]}
+                for t in ctx.targets for q, dx, dy in copies]
         hit = (list(sub.moves), (sub.x, sub.y, sub.z), list(ctx.warnings), list(ctx.notes),
-               cut_cells(sub, ctx.top), cut_box(sub, tool.radius))
+               cut_cells(sub, ctx.top), cut_box(sub, tool.radius), aims)
         if len(_STEPS) >= 48:
             _STEPS.pop(next(iter(_STEPS)))
         _STEPS[key] = hit
@@ -278,6 +285,8 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
     ctx.warnings[:] = hit[2]
     ctx.notes[:] = hit[3]
     cells, box = hit[4], hit[5]
+    if targets is not None:
+        targets += [dict(t, step=idx) for t in hit[6]]
     ok_bits = BITS.get(mod.META["id"], {"flat"})
     if tool.kind not in ok_bits:
         warnings.append(f"{label}: T{tn} is a {BIT_NAME[tool.kind]}; this operation expects a "
@@ -301,7 +310,14 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
     return cur
 
 
-def _finish(job, tp, notes, spans, areas, step_errors):
+def _turn(x, y, q, dx, dy):
+    """(x, y) turned q quarter turns anticlockwise about the origin, then moved by (dx, dy)."""
+    for _ in range(q % 4):
+        x, y = -y, x
+    return [round(x + dx, 4), round(y + dy, 4)]
+
+
+def _finish(job, tp, notes, spans, areas, step_errors, targets=()):
     tp.spindle(0)
     # work zero: with a stock size, the machine can be zeroed on its centre or another corner
     zero = job.get("zero", "front-left")
@@ -319,6 +335,8 @@ def _finish(job, tp, notes, spans, areas, step_errors):
     tp.step_boxes = [{"step": a["step"], "box": [a["box"][0] - zx, a["box"][1] - zy, a["box"][2] - zx, a["box"][3] - zy]}
                      for a in areas]
     tp.notes = notes
+    tp.targets = [{"step": t["step"], "z": t["z"], "polys": [[[x - zx, y - zy] for x, y in poly] for poly in t["polys"]]}
+                  for t in targets]
     # where each step's moves are (for per-step G-code / preview caching); the work-zero shift
     # is part of the key, as it moves every step
     z0 = (zero, sw, sd)

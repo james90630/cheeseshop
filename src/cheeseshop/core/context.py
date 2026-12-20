@@ -34,6 +34,8 @@ class Ctx:
     notes: list = field(default_factory=list)   # results worth showing (a box design), not problems
     # earlier(z, tol, cell): rectangles the job's earlier steps already cleared down to z (rest machining)
     earlier: object = None
+    # areas the step means to clear: [{"polys": [[[x, y], ...], ...], "z": floor}] (even-odd), for the preview
+    targets: list = field(default_factory=list)
 
     def note(self, msg):
         self.notes.append(msg)

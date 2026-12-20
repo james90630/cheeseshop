@@ -203,6 +203,19 @@ with sync_playwright() as pw:
     # a job without a stock size nudges to the Stock step
     pg.evaluate("job.stock_w = 0; renderJob()")
     check(pg.locator("text=No stock size yet").count() == 1, "without a stock size the Operations step points back to Stock")
+    # Sim: the whole stock block, and wood left standing in a pocket shows (round corners leave some)
+    def sim_with(corners):
+        pg.evaluate("""c => { job.stock_w = 300; job.stock_d = 200; job.zero = 'front-left';
+            job.steps = [{id: 'p1', op: 'pocket.shape', tool: 1, enabled: true,
+                          params: {shape: 'rectangle', size_x: 80, size_y: 50, depth: 4, dogbone: c}}];
+            result = {ok: false}; sim = null; renderJob(); schedule(); }""", corners)
+        pg.wait_for_function("result && result.ok && (result.targets || []).length === 1", timeout=60000)
+        pg.click('#viewmode button[data-v="sim"]')
+        return pg.evaluate("(() => { const S = simulate(); return {left: S.leftArea, w: S.x1 - S.x0, h: S.y1 - S.y0}; })()")
+    s0, s1 = sim_with("round"), sim_with("dogbone")
+    check(s0["w"] >= 299 and s0["h"] >= 199, f"Sim covers the whole 300 x 200 stock, uncut wood included ({s0})")
+    check(s0["left"] > 1 and s1["left"] < s0["left"] / 3, f"Sim marks the wood a round-cornered pocket leaves; dogbones clear it ({s0['left']:.1f} vs {s1['left']:.1f} mm²)")
+    pg.click('#viewmode button[data-v="top"]')
     pg.screenshot(path=str(page_file.parent / "ui_flow.png"))
     check(not errors, f"no page errors ({errors[:2]})")
     b.close()

@@ -1746,8 +1746,11 @@ function simulate() {
   if (!b) return null;
   let rmax = 0;
   for (const sg of result.segments) if (sg.k === "f" && sg.t) rmax = Math.max(rmax, sg.t[0] / 2);
-  const x0 = b.min[0] - rmax - 2, y0 = b.min[1] - rmax - 2, x1 = b.max[0] + rmax + 2, y1 = b.max[1] + rmax + 2;
-  const cell = Math.max(0.08, Math.max(x1 - x0, y1 - y0) / 700);
+  // the block: the whole stock when it has a size (uncut wood shows), else the cut and a margin
+  const sr = stockRect();
+  let x0 = b.min[0] - rmax - 2, y0 = b.min[1] - rmax - 2, x1 = b.max[0] + rmax + 2, y1 = b.max[1] + rmax + 2;
+  if (sr) { x0 = Math.min(x0, sr[0]); y0 = Math.min(y0, sr[1]); x1 = Math.max(x1, sr[2]); y1 = Math.max(y1, sr[3]); }
+  const cell = Math.max(0.08, Math.max(x1 - x0, y1 - y0) / 800);
   const nx = Math.ceil((x1 - x0) / cell) + 1, ny = Math.ceil((y1 - y0) / cell) + 1, h = new Float32Array(nx * ny);
   const stamps = {}, gouges = new Map();
   // load on the bit: the share of its width in wood at each step along the cut, in 5 bands
@@ -1802,6 +1805,33 @@ function simulate() {
   }
   let zmin = 0;
   for (let i = 0; i < h.length; i++) if (h[i] < zmin) zmin = h[i];
+  // wood left standing where a pocket meant to clear: each step's area (even-odd) at its floor,
+  // filled row by row, eased in a cell from its edges (a wall the bit just touches isn't "left")
+  const aim = new Float32Array(nx * ny).fill(NaN), tol = job.units === "in" ? 0.002 : 0.05;
+  for (const t of (result.targets || [])) {
+    const edges = [];
+    for (const poly of t.polys) for (let k = 0; k < poly.length; k++) edges.push(poly[k], poly[(k + 1) % poly.length]);
+    for (let j = 0; j < ny; j++) {
+      const y = y0 + j * cell, xs = [];
+      for (let e = 0; e < edges.length; e += 2) {
+        const a = edges[e], c = edges[e + 1];
+        if ((a[1] > y) !== (c[1] > y)) xs.push(a[0] + (y - a[1]) * (c[0] - a[0]) / (c[1] - a[1]));
+      }
+      xs.sort((p, q) => p - q);
+      for (let k = 0; k + 1 < xs.length; k += 2) {
+        const i0 = Math.max(0, Math.ceil((xs[k] - x0) / cell)), i1 = Math.min(nx - 1, Math.floor((xs[k + 1] - x0) / cell));
+        for (let i = i0; i <= i1; i++) { const o = j * nx + i; if (!(aim[o] <= t.z)) aim[o] = t.z; }
+      }
+    }
+  }
+  const left = new Uint8Array(nx * ny);
+  let nLeft = 0;
+  for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
+    const o = j * nx + i, z = aim[o];
+    if (z !== z || aim[o - 1] !== aim[o - 1] || aim[o + 1] !== aim[o + 1] || aim[o - nx] !== aim[o - nx] || aim[o + nx] !== aim[o + nx]) continue;
+    if (h[o] > z + tol) { left[o] = 1; nLeft++; }
+  }
+  const inStock = (i, j) => !sr || (x0 + i * cell >= sr[0] - 1e-9 && x0 + i * cell <= sr[2] + 1e-9 && y0 + j * cell >= sr[1] - 1e-9 && y0 + j * cell <= sr[3] + 1e-9);
   const img = new ImageData(nx, ny), zr = Math.max(1e-6, -zmin);
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     const v = h[j * nx + i], d = -v / zr;
@@ -1810,11 +1840,15 @@ function simulate() {
     const light = Math.max(0.35, Math.min(1.25, 0.9 - 0.45 * gx + 0.45 * gy));   // lit from the top left
     const k = (light * (1 - 0.55 * d));
     const o = ((ny - 1 - j) * nx + i) * 4;
-    img.data[o] = 214 * k; img.data[o + 1] = 170 * k; img.data[o + 2] = 106 * k; img.data[o + 3] = 255;
+    if (!inStock(i, j) && v >= 0) continue;   // off the stock and untouched: no wood there
+    if (left[j * nx + i]) { img.data[o] = 70 * light; img.data[o + 1] = 180 * light; img.data[o + 2] = 235 * light; }
+    else { img.data[o] = 214 * k; img.data[o + 1] = 170 * k; img.data[o + 2] = 106 * k; }
+    img.data[o + 3] = 255;
   }
   const can = document.createElement("canvas");
   can.width = nx; can.height = ny; can.getContext("2d").putImageData(img, 0, 0);
-  return (sim = { result, can, x0, y0, x1: x0 + (nx - 1) * cell, y1: y0 + (ny - 1) * cell, gouges: [...gouges.values()], zmin, load, loadLen });
+  return (sim = { result, can, x0, y0, x1: x0 + (nx - 1) * cell, y1: y0 + (ny - 1) * cell, gouges: [...gouges.values()], zmin, load, loadLen,
+    leftArea: nLeft * cell * cell, aims: (result.targets || []).length });
 }
 function drawSim(r) {
   const S = simulate();
@@ -1839,7 +1873,9 @@ function drawSim(r) {
   ctx.fillStyle = "#e5484d";
   S.gouges.forEach(([x, y]) => { ctx.beginPath(); ctx.arc(X(x), Y(y), 4, 0, 7); ctx.fill(); });
   ctx.fillStyle = "rgba(230,230,230,.85)"; ctx.font = "12px JetBrains Mono, monospace";
-  ctx.fillText(`simulated cut · deepest ${(-S.zmin).toFixed(2)} ${scanOn ? "mm" : job.units}` + (S.gouges.length ? ` · ${S.gouges.length} rapid gouges (red)` : " · no rapid gouges"), 10, 18);
+  const u = scanOn ? "mm" : job.units;
+  ctx.fillText(`simulated cut · deepest ${(-S.zmin).toFixed(2)} ${u}` + (S.gouges.length ? ` · ${S.gouges.length} rapid gouges (red)` : " · no rapid gouges") +
+    (S.aims ? (S.leftArea > 0 ? ` · uncut in pockets (blue) ${S.leftArea < 10 ? S.leftArea.toFixed(1) : Math.round(S.leftArea)} ${u}²` : " · pockets fully cleared") : ""), 10, 18);
 }
 
 // pan / zoom: mouse wheel, drag, pinch

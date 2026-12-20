@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.15.1 (2026-12-20)
+
+- **Uncut wood in the Sim view.** Sim now shows the whole stock block when the stock has a size:
+  untouched wood is the top surface, and wood left standing where a pocket should be cleared
+  (corners a bit can't reach, star tips, ridges, a missed spot) shows **blue**, with its area in
+  the caption ("uncut in pockets (blue) 226 mm²", or "pockets fully cleared"). Pockets of every
+  kind (Pocket: any shape, tray, board, joinery, hinge cups) report their area and floor, moved
+  with Origin, copies and tight nesting.
+
 ## 0.15.0 (2026-12-20)
 
 New operations and machine-side features.

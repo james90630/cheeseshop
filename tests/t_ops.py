@@ -1581,5 +1581,17 @@ r3 = api.run_job(two({**RP, "stepover": 60}, {**RP, "rest_prev": True}, {"name":
                      {"name": "f", "diameter": 6.35, "rpm": 18000}))
 check(r3["ok"] and "only what the earlier steps left" in " ".join(r3["notes"]), f"rest from earlier steps: a flat bit takes the ridges a ball nose left ({r3.get('notes')})")
 
+# ---- 0.15.1: what pockets mean to clear goes to the preview (uncut wood check), moved with the copies
+tj = dict(job("pocket.shape", {"shape": "rectangle", "size_x": 60, "size_y": 40, "depth": 4, "copies_x": 2,
+                               "place": "bottom-left", "place_x": 10, "place_y": 10}), stock_w=300, stock_d=200, zero="centre")
+tr = api.run_job(tj)
+tx = sorted(round(min(p[0] for poly in t["polys"] for p in poly), 3) for t in tr.get("targets", []))
+check(tr["ok"] and len(tr["targets"]) == 2 and tx == [-140.0, -75.0] and all(t["z"] == -4 and t["step"] == 1 for t in tr["targets"]),
+      f"targets: each copy's pocket area at its floor, in machine coordinates ({tx})")
+tn = api.run_job(dict(job("pocket.shape", {"shape": "star", "depth": 3, "fill": True, "fill_mode": "tight", "place": "bottom-left"}),
+                      stock_w=300, stock_d=200))
+nn = re.search(r"(\d+) copies nested", " ".join(tn.get("notes", [])))
+check(tn["ok"] and nn and len(tn["targets"]) == int(nn.group(1)), f"targets: one per nested copy ({len(tn.get('targets', []))}, {tn.get('notes')})")
+
 print("\n" + (f"{fails} FAILED" if fails else "all passed"))
 sys.exit(1 if fails else 0)

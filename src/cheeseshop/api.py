@@ -103,6 +103,7 @@ def run_job(job: dict, post_name: str = "grbl"):
         return {"ok": True, "gcode": gcode, "lines": gcode.count("\n"),
                 "warnings": warnings, "notes": getattr(tp, "notes", []),
                 "step_errors": getattr(tp, "step_errors", []), "step_boxes": getattr(tp, "step_boxes", []),
+                "targets": getattr(tp, "targets", []),
                 "step_times": step_times(tp, float(job.get("rapid_rate", 3000))), **a}
     except (JobError, KeyError, ValueError) as e:
         return {"ok": False, "error": str(e.args[0] if e.args else e),

@@ -287,6 +287,8 @@ def run(tp, ctx, q, p, depth, *, finish=0.0, dogbone="round", rest=0.0, dogbone_
     data = call(q, ctx, p, finish, dogbone, rest, adaptive, dogbone_in, trochoid)
     if not data["comps"]:
         raise ParamError("nothing to pocket")
+    if data.get("region"):
+        ctx.targets.append({"polys": data["region"], "z": ctx.top - depth})
     cut(tp, ctx, data, p, depth, p["stepdown"], p["feed"], p["plunge"], p.get("ramp_angle", 3), adaptive,
         p.get("adaptive_stepdown", 0) if adaptive or trochoid else 0)
     return data

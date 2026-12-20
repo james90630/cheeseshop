@@ -283,7 +283,8 @@ def _rows(kinds, foot, need, span, a, avail_w, avail_h, res):
 
 
 def nest(sub, top, radius, gap, avail_w, avail_h, safe_z, box_fn, turn=False):
-    """Copies of sub packed into avail_w x avail_h from sub's own corner. Returns (toolpath, count, how)
+    """Copies of sub packed into avail_w x avail_h from sub's own corner. Returns (toolpath, count, how,
+    [(quarter turns, dx, dy) per copy])
     or None if the part doesn't fit at all."""
     variants = {}
     base = absolute(sub)
@@ -294,12 +295,12 @@ def nest(sub, top, radius, gap, avail_w, avail_h, safe_z, box_fn, turn=False):
         t = turned(base, quarter)
         b = box_fn(t, radius)
         t = _moved(t, -b[0], -b[1])
-        variants[name] = (t, b[2] - b[0], b[3] - b[1])
+        variants[name] = (t, b[2] - b[0], b[3] - b[1], quarter, b[0], b[1])
     longest = max(b0[2] - b0[0], b0[3] - b0[1])
     res = max(0.25, longest / MAX_CELLS)
     gap_cells = int(math.ceil(gap / res)) + 1
     pad = int(math.ceil(radius / res)) + gap_cells + 3
-    foot = {k: Footprint(t, top, radius, res, pad, gap_cells, w, h) for k, (t, w, h) in variants.items()}
+    foot = {k: Footprint(t, top, radius, res, pad, gap_cells, w, h) for k, (t, w, h, *_) in variants.items()}
     span = max(f.width for f in foot.values()) + pad
     best = None
     for kinds, label in ((("0",), "staggered rows"), (("0", "180"), "staggered rows, every other row turned 180°"),
@@ -318,11 +319,14 @@ def nest(sub, top, radius, gap, avail_w, avail_h, safe_z, box_fn, turn=False):
     for kind, xc, yc in spots:
         rows.setdefault(yc, []).append((xc, kind))
     out = Toolpath()
+    where = []   # (quarter turns, dx, dy): a copy = the part turned, then moved
     for n, yc in enumerate(sorted(rows)):
         line = sorted(rows[yc], reverse=n % 2 == 1)
         for xc, kind in line:
             t = _moved(variants[kind][0], b0[0] + xc * res, b0[1] + yc * res)
+            v = variants[kind]
+            where.append((v[3], b0[0] + xc * res - v[4], b0[1] + yc * res - v[5]))
             if out.moves:
                 out.rapid(z=safe_z)
             out.extend(t)
-    return out, len(spots), label
+    return out, len(spots), label, where

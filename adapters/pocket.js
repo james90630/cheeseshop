@@ -281,7 +281,7 @@
       if (TR) notes += ', trochoidal loops ' + (2 * TR.rt).toFixed(2) + ' wide' +
                        (TR.narrow ? ', ' + TR.narrow + (TR.narrow === 1 ? ' narrow part' : ' narrow parts') + ' cleared first in plain rings' : '');
       if (sh.notes) notes = sh.notes + '; ' + notes;
-      var doc = {comps: out};
+      var doc = {comps: out, region: region};   // the area to clear, for the preview's uncut check
       if (TR) doc.rt = TR.rt;
       return {files: [{name: 'pocket.json', text: JSON.stringify(doc)}], warnings: warnings, notes: notes};
     });

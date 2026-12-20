@@ -388,7 +388,7 @@ details.more .subh{font:600 11px var(--label);letter-spacing:.08em;text-transfor
       <div class="tb">
         <span class="title">Preview</span>
         <div class="seg" id="viewmode">
-          <button data-v="top" aria-pressed="true">Top</button><button data-v="side" aria-pressed="false">Side</button><button data-v="sim" aria-pressed="false" title="Simulated cut: the toolpaths replayed on a block, each with its tool's shape; red = a rapid through uncut material">Sim</button><button data-v="load" aria-pressed="false" title="Load on the bit: the cut coloured by how much of the bit's width is in wood (green = a light side cut, red = buried full width)">Load</button>
+          <button data-v="top" aria-pressed="true">Top</button><button data-v="side" aria-pressed="false">Side</button><button data-v="sim" aria-pressed="false" title="Simulated cut: the toolpaths replayed on the stock block, each with its tool&#39;s shape; untouched stock shows as the top surface, blue = wood left standing where a pocket should be cleared, red = a rapid through uncut material">Sim</button><button data-v="load" aria-pressed="false" title="Load on the bit: the cut coloured by how much of the bit's width is in wood (green = a light side cut, red = buried full width)">Load</button>
         </div>
         <span class="spacer"></span>
         <button class="ib" id="zout" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
@@ -426,7 +426,7 @@ details.more .subh{font:600 11px var(--label);letter-spacing:.08em;text-transfor
 
 params -> Operation -> Toolpath IR -> Post-processor -> G-code
 """
-__version__ = "0.15.0"
+__version__ = "0.15.1"
 </script>
 <script type="text/x-python" data-path="cheeseshop/__main__.py">
 import sys
@@ -539,6 +539,7 @@ def run_job(job: dict, post_name: str = "grbl"):
         return {"ok": True, "gcode": gcode, "lines": gcode.count("\n"),
                 "warnings": warnings, "notes": getattr(tp, "notes", []),
                 "step_errors": getattr(tp, "step_errors", []), "step_boxes": getattr(tp, "step_boxes", []),
+                "targets": getattr(tp, "targets", []),
                 "step_times": step_times(tp, float(job.get("rapid_rate", 3000))), **a}
     except (JobError, KeyError, ValueError) as e:
         return {"ok": False, "error": str(e.args[0] if e.args else e),
@@ -845,6 +846,8 @@ class Ctx:
     notes: list = field(default_factory=list)   # results worth showing (a box design), not problems
     # earlier(z, tol, cell): rectangles the job's earlier steps already cleared down to z (rest machining)
     earlier: object = None
+    # areas the step means to clear: [{"polys": [[[x, y], ...], ...], "z": floor}] (even-odd), for the preview
+    targets: list = field(default_factory=list)
 
     def note(self, msg):
         self.notes.append(msg)
@@ -1321,6 +1324,7 @@ def build(job: dict):
     if not steps:
         raise JobError("add an operation to generate G-code")
     step_errors = []
+    targets = []   # what pocketing steps mean to clear, for the preview's uncut check
 
     for idx, step in enumerate(job.get("steps", []), 1):
         if not step.get("enabled", True):
@@ -1333,7 +1337,7 @@ def build(job: dict):
         label = f"step {idx} ({mod.META['name']})"
         try:
             cut = _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direction, spinup,
-                        stock_t, areas, warnings, notes, occupied, spans, stock_wd, arc_tol, slot)
+                        stock_t, areas, warnings, notes, occupied, spans, stock_wd, arc_tol, slot, targets)
         except (ValueError, KeyError, TypeError) as e:   # ParamError is a ValueError
             msg = e.args[0] if e.args else e
             step_errors.append({"step": idx, "error": f"{label}: {msg}", "fix": getattr(e, "fix", None)})
@@ -1344,12 +1348,12 @@ def build(job: dict):
     if len(step_errors) == len(steps):   # nothing to cut: the first step's error is the job's
         e = step_errors[0]
         raise JobError(e["error"], fix=e["fix"], step=e["step"])
-    _finish(job, tp, notes, spans, areas, step_errors)
+    _finish(job, tp, notes, spans, areas, step_errors, targets)
     return tp, warnings
 
 
 def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direction, spinup,
-          stock_t, areas, warnings, notes, occupied, spans, stock_wd=(0.0, 0.0), arc_tol=0.0, slot=1.0):
+          stock_t, areas, warnings, notes, occupied, spans, stock_wd=(0.0, 0.0), arc_tol=0.0, slot=1.0, targets=None):
     """Adds one step's moves to tp; returns the tool now in the spindle. Raises ParamError (and
     adds nothing to tp) when the step can't be cut."""
     tn = int(step.get("tool", 1))
@@ -1381,11 +1385,14 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
     hit = _STEPS.get(key)
     if hit is None:
         sub = mod.generate(params, ctx)   # before anything goes into tp, so a failing step leaves no trace
+        mx = my = 0.0   # the Origin move, and then where each copy goes
         if params.get("place", "as set") != "as set":
             box = cut_box(sub, tool.radius)
             if box:
                 ax, ay = anchor(box, params["place"])
-                shift(sub, params["place_x"] - ax, params["place_y"] - ay)
+                mx, my = params["place_x"] - ax, params["place_y"] - ay
+                shift(sub, mx, my)
+        copies = [(0, 0.0, 0.0)]
         nx, ny = params.get("copies_x", 1), params.get("copies_y", 1)
         if params.get("fill") or nx * ny > 1:
             box = cut_box(sub, tool.radius)
@@ -1407,17 +1414,20 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
                         packed = nest.nest(sub, ctx.top, tool.radius, gap, sw - box[0], sd - box[1], safe_z, cut_box,
                                            turn=mode != "tight")
                 if packed and packed[1] > grid_n:
-                    sub, n, how = packed
+                    sub, n, how, copies = packed
                     ctx.note(f"{n} copies nested tight ({how}); a plain grid fits {grid_n}")
                 elif nx * ny > 1:
                     sub = replicate(sub, nx, ny, bw, bh, safe_z)
+                    copies = [(0, i * bw, j * bh) for j in range(ny) for i in range(nx)]
                     ctx.note(f"{nx * ny} copies ({nx} x {ny}), {bw:g} x {bh:g} apart")
         if arc_tol:
             sub = arcfit.fit(sub, arc_tol, 1.0 if units == "mm" else 1 / 25.4)
         if slot < 0.999 and tool.kind in ("flat", "ball"):
             sub = engage.ease(sub, tool.radius, ctx.top, slot, 1.0 if units == "mm" else 1 / 25.4)
+        aims = [{"z": t["z"], "polys": [[_turn(x + mx, y + my, q, dx, dy) for x, y in poly] for poly in t["polys"]]}
+                for t in ctx.targets for q, dx, dy in copies]
         hit = (list(sub.moves), (sub.x, sub.y, sub.z), list(ctx.warnings), list(ctx.notes),
-               cut_cells(sub, ctx.top), cut_box(sub, tool.radius))
+               cut_cells(sub, ctx.top), cut_box(sub, tool.radius), aims)
         if len(_STEPS) >= 48:
             _STEPS.pop(next(iter(_STEPS)))
         _STEPS[key] = hit
@@ -1438,6 +1448,8 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
     ctx.warnings[:] = hit[2]
     ctx.notes[:] = hit[3]
     cells, box = hit[4], hit[5]
+    if targets is not None:
+        targets += [dict(t, step=idx) for t in hit[6]]
     ok_bits = BITS.get(mod.META["id"], {"flat"})
     if tool.kind not in ok_bits:
         warnings.append(f"{label}: T{tn} is a {BIT_NAME[tool.kind]}; this operation expects a "
@@ -1461,7 +1473,14 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
     return cur
 
 
-def _finish(job, tp, notes, spans, areas, step_errors):
+def _turn(x, y, q, dx, dy):
+    """(x, y) turned q quarter turns anticlockwise about the origin, then moved by (dx, dy)."""
+    for _ in range(q % 4):
+        x, y = -y, x
+    return [round(x + dx, 4), round(y + dy, 4)]
+
+
+def _finish(job, tp, notes, spans, areas, step_errors, targets=()):
     tp.spindle(0)
     # work zero: with a stock size, the machine can be zeroed on its centre or another corner
     zero = job.get("zero", "front-left")
@@ -1479,6 +1498,8 @@ def _finish(job, tp, notes, spans, areas, step_errors):
     tp.step_boxes = [{"step": a["step"], "box": [a["box"][0] - zx, a["box"][1] - zy, a["box"][2] - zx, a["box"][3] - zy]}
                      for a in areas]
     tp.notes = notes
+    tp.targets = [{"step": t["step"], "z": t["z"], "polys": [[[x - zx, y - zy] for x, y in poly] for poly in t["polys"]]}
+                  for t in targets]
     # where each step's moves are (for per-step G-code / preview caching); the work-zero shift
     # is part of the key, as it moves every step
     z0 = (zero, sw, sd)
@@ -1770,7 +1791,8 @@ def _rows(kinds, foot, need, span, a, avail_w, avail_h, res):
 
 
 def nest(sub, top, radius, gap, avail_w, avail_h, safe_z, box_fn, turn=False):
-    """Copies of sub packed into avail_w x avail_h from sub's own corner. Returns (toolpath, count, how)
+    """Copies of sub packed into avail_w x avail_h from sub's own corner. Returns (toolpath, count, how,
+    [(quarter turns, dx, dy) per copy])
     or None if the part doesn't fit at all."""
     variants = {}
     base = absolute(sub)
@@ -1781,12 +1803,12 @@ def nest(sub, top, radius, gap, avail_w, avail_h, safe_z, box_fn, turn=False):
         t = turned(base, quarter)
         b = box_fn(t, radius)
         t = _moved(t, -b[0], -b[1])
-        variants[name] = (t, b[2] - b[0], b[3] - b[1])
+        variants[name] = (t, b[2] - b[0], b[3] - b[1], quarter, b[0], b[1])
     longest = max(b0[2] - b0[0], b0[3] - b0[1])
     res = max(0.25, longest / MAX_CELLS)
     gap_cells = int(math.ceil(gap / res)) + 1
     pad = int(math.ceil(radius / res)) + gap_cells + 3
-    foot = {k: Footprint(t, top, radius, res, pad, gap_cells, w, h) for k, (t, w, h) in variants.items()}
+    foot = {k: Footprint(t, top, radius, res, pad, gap_cells, w, h) for k, (t, w, h, *_) in variants.items()}
     span = max(f.width for f in foot.values()) + pad
     best = None
     for kinds, label in ((("0",), "staggered rows"), (("0", "180"), "staggered rows, every other row turned 180°"),
@@ -1805,14 +1827,17 @@ def nest(sub, top, radius, gap, avail_w, avail_h, safe_z, box_fn, turn=False):
     for kind, xc, yc in spots:
         rows.setdefault(yc, []).append((xc, kind))
     out = Toolpath()
+    where = []   # (quarter turns, dx, dy): a copy = the part turned, then moved
     for n, yc in enumerate(sorted(rows)):
         line = sorted(rows[yc], reverse=n % 2 == 1)
         for xc, kind in line:
             t = _moved(variants[kind][0], b0[0] + xc * res, b0[1] + yc * res)
+            v = variants[kind]
+            where.append((v[3], b0[0] + xc * res - v[4], b0[1] + yc * res - v[5]))
             if out.moves:
                 out.rapid(z=safe_z)
             out.extend(t)
-    return out, len(spots), label
+    return out, len(spots), label, where
 </script>
 <script type="text/x-python" data-path="cheeseshop/core/paths.py">
 """Shared toolpath building blocks."""
@@ -4642,6 +4667,8 @@ def run(tp, ctx, q, p, depth, *, finish=0.0, dogbone="round", rest=0.0, dogbone_
     data = call(q, ctx, p, finish, dogbone, rest, adaptive, dogbone_in, trochoid)
     if not data["comps"]:
         raise ParamError("nothing to pocket")
+    if data.get("region"):
+        ctx.targets.append({"polys": data["region"], "z": ctx.top - depth})
     cut(tp, ctx, data, p, depth, p["stepdown"], p["feed"], p["plunge"], p.get("ramp_angle", 3), adaptive,
         p.get("adaptive_stepdown", 0) if adaptive or trochoid else 0)
     return data
@@ -23141,7 +23168,7 @@ if (typeof module !== 'undefined') module.exports = VC;
       if (TR) notes += ', trochoidal loops ' + (2 * TR.rt).toFixed(2) + ' wide' +
                        (TR.narrow ? ', ' + TR.narrow + (TR.narrow === 1 ? ' narrow part' : ' narrow parts') + ' cleared first in plain rings' : '');
       if (sh.notes) notes = sh.notes + '; ' + notes;
-      var doc = {comps: out};
+      var doc = {comps: out, region: region};   // the area to clear, for the preview's uncut check
       if (TR) doc.rt = TR.rt;
       return {files: [{name: 'pocket.json', text: JSON.stringify(doc)}], warnings: warnings, notes: notes};
     });
@@ -26888,8 +26915,11 @@ function simulate() {
   if (!b) return null;
   let rmax = 0;
   for (const sg of result.segments) if (sg.k === "f" && sg.t) rmax = Math.max(rmax, sg.t[0] / 2);
-  const x0 = b.min[0] - rmax - 2, y0 = b.min[1] - rmax - 2, x1 = b.max[0] + rmax + 2, y1 = b.max[1] + rmax + 2;
-  const cell = Math.max(0.08, Math.max(x1 - x0, y1 - y0) / 700);
+  // the block: the whole stock when it has a size (uncut wood shows), else the cut and a margin
+  const sr = stockRect();
+  let x0 = b.min[0] - rmax - 2, y0 = b.min[1] - rmax - 2, x1 = b.max[0] + rmax + 2, y1 = b.max[1] + rmax + 2;
+  if (sr) { x0 = Math.min(x0, sr[0]); y0 = Math.min(y0, sr[1]); x1 = Math.max(x1, sr[2]); y1 = Math.max(y1, sr[3]); }
+  const cell = Math.max(0.08, Math.max(x1 - x0, y1 - y0) / 800);
   const nx = Math.ceil((x1 - x0) / cell) + 1, ny = Math.ceil((y1 - y0) / cell) + 1, h = new Float32Array(nx * ny);
   const stamps = {}, gouges = new Map();
   // load on the bit: the share of its width in wood at each step along the cut, in 5 bands
@@ -26944,6 +26974,33 @@ function simulate() {
   }
   let zmin = 0;
   for (let i = 0; i < h.length; i++) if (h[i] < zmin) zmin = h[i];
+  // wood left standing where a pocket meant to clear: each step's area (even-odd) at its floor,
+  // filled row by row, eased in a cell from its edges (a wall the bit just touches isn't "left")
+  const aim = new Float32Array(nx * ny).fill(NaN), tol = job.units === "in" ? 0.002 : 0.05;
+  for (const t of (result.targets || [])) {
+    const edges = [];
+    for (const poly of t.polys) for (let k = 0; k < poly.length; k++) edges.push(poly[k], poly[(k + 1) % poly.length]);
+    for (let j = 0; j < ny; j++) {
+      const y = y0 + j * cell, xs = [];
+      for (let e = 0; e < edges.length; e += 2) {
+        const a = edges[e], c = edges[e + 1];
+        if ((a[1] > y) !== (c[1] > y)) xs.push(a[0] + (y - a[1]) * (c[0] - a[0]) / (c[1] - a[1]));
+      }
+      xs.sort((p, q) => p - q);
+      for (let k = 0; k + 1 < xs.length; k += 2) {
+        const i0 = Math.max(0, Math.ceil((xs[k] - x0) / cell)), i1 = Math.min(nx - 1, Math.floor((xs[k + 1] - x0) / cell));
+        for (let i = i0; i <= i1; i++) { const o = j * nx + i; if (!(aim[o] <= t.z)) aim[o] = t.z; }
+      }
+    }
+  }
+  const left = new Uint8Array(nx * ny);
+  let nLeft = 0;
+  for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
+    const o = j * nx + i, z = aim[o];
+    if (z !== z || aim[o - 1] !== aim[o - 1] || aim[o + 1] !== aim[o + 1] || aim[o - nx] !== aim[o - nx] || aim[o + nx] !== aim[o + nx]) continue;
+    if (h[o] > z + tol) { left[o] = 1; nLeft++; }
+  }
+  const inStock = (i, j) => !sr || (x0 + i * cell >= sr[0] - 1e-9 && x0 + i * cell <= sr[2] + 1e-9 && y0 + j * cell >= sr[1] - 1e-9 && y0 + j * cell <= sr[3] + 1e-9);
   const img = new ImageData(nx, ny), zr = Math.max(1e-6, -zmin);
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     const v = h[j * nx + i], d = -v / zr;
@@ -26952,11 +27009,15 @@ function simulate() {
     const light = Math.max(0.35, Math.min(1.25, 0.9 - 0.45 * gx + 0.45 * gy));   // lit from the top left
     const k = (light * (1 - 0.55 * d));
     const o = ((ny - 1 - j) * nx + i) * 4;
-    img.data[o] = 214 * k; img.data[o + 1] = 170 * k; img.data[o + 2] = 106 * k; img.data[o + 3] = 255;
+    if (!inStock(i, j) && v >= 0) continue;   // off the stock and untouched: no wood there
+    if (left[j * nx + i]) { img.data[o] = 70 * light; img.data[o + 1] = 180 * light; img.data[o + 2] = 235 * light; }
+    else { img.data[o] = 214 * k; img.data[o + 1] = 170 * k; img.data[o + 2] = 106 * k; }
+    img.data[o + 3] = 255;
   }
   const can = document.createElement("canvas");
   can.width = nx; can.height = ny; can.getContext("2d").putImageData(img, 0, 0);
-  return (sim = { result, can, x0, y0, x1: x0 + (nx - 1) * cell, y1: y0 + (ny - 1) * cell, gouges: [...gouges.values()], zmin, load, loadLen });
+  return (sim = { result, can, x0, y0, x1: x0 + (nx - 1) * cell, y1: y0 + (ny - 1) * cell, gouges: [...gouges.values()], zmin, load, loadLen,
+    leftArea: nLeft * cell * cell, aims: (result.targets || []).length });
 }
 function drawSim(r) {
   const S = simulate();
@@ -26981,7 +27042,9 @@ function drawSim(r) {
   ctx.fillStyle = "#e5484d";
   S.gouges.forEach(([x, y]) => { ctx.beginPath(); ctx.arc(X(x), Y(y), 4, 0, 7); ctx.fill(); });
   ctx.fillStyle = "rgba(230,230,230,.85)"; ctx.font = "12px JetBrains Mono, monospace";
-  ctx.fillText(`simulated cut · deepest ${(-S.zmin).toFixed(2)} ${scanOn ? "mm" : job.units}` + (S.gouges.length ? ` · ${S.gouges.length} rapid gouges (red)` : " · no rapid gouges"), 10, 18);
+  const u = scanOn ? "mm" : job.units;
+  ctx.fillText(`simulated cut · deepest ${(-S.zmin).toFixed(2)} ${u}` + (S.gouges.length ? ` · ${S.gouges.length} rapid gouges (red)` : " · no rapid gouges") +
+    (S.aims ? (S.leftArea > 0 ? ` · uncut in pockets (blue) ${S.leftArea < 10 ? S.leftArea.toFixed(1) : Math.round(S.leftArea)} ${u}²` : " · pockets fully cleared") : ""), 10, 18);
 }
 
 // pan / zoom: mouse wheel, drag, pinch
