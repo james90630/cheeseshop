@@ -229,4 +229,10 @@ How sponsorship works here:
   doesn't change, and every bit stays editable.
 
 Tool and machine makers who want to talk about a sponsored machine profile or bundling Cheese Shop
-with their machines can open an issue titled "Sponsorship".
+with their machines can open an issue titled "Sponsorship", or email
+[sailcccccccs@gmail.com](mailto:sailcccccccs@gmail.com).
+
+## Contact
+
+- Email: [sailcccccccs@gmail.com](mailto:sailcccccccs@gmail.com)
+- Bugs and feature requests: [GitHub issues](https://github.com/james90630/cheeseshop/issues)
