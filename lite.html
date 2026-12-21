@@ -80,6 +80,17 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
 .mrow small{color:var(--muted)}
 .toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#1d170e;border:1px solid var(--line2);border-radius:10px;padding:10px 14px;z-index:20;max-width:92vw}
 @media (max-width:600px){main{padding:10px}section{padding:12px}.fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* guided: the next thing to do, and every problem with its way out */
+.guide{border:1px solid var(--gold);background:var(--hl);display:flex;flex-direction:column;gap:10px}
+.guide .say{color:var(--gold2);font-size:15px;line-height:1.4}
+.problem{border:1px solid var(--stop);border-radius:10px;padding:10px;margin:8px 0;display:flex;flex-direction:column;gap:8px;background:rgba(236,79,84,.07)}
+.problem .err{margin:0}
+.problem .row .btn{min-height:40px}
+.f.bad input,.f.bad select,.f.bad textarea{border-color:var(--stop)!important;box-shadow:0 0 0 2px rgba(236,79,84,.35)}
+.f.bad label{color:var(--stop)}
+.flash{box-shadow:0 0 0 3px var(--gold)!important;transition:box-shadow .3s}
+.dlg p{margin:0 0 12px;line-height:1.45}
 </style>
 </head>
 <body>
@@ -92,6 +103,7 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
 </header>
 <main>
   <div class="col">
+    <section id="guide" class="guide" hidden></section>
     <section>
       <label for="ask" class="hint">Tell me what to make or set up</label>
       <div class="ask" style="margin-top:6px">
@@ -4192,6 +4204,7 @@ if (typeof module !== "undefined") module.exports = CSL;
     job.units = to;
   }
   function useMachine(p) {
+    job.machine_picked = true;
     convert(p.units);
     C.machines.apply(job, p);
     save(); render(); run();
@@ -4212,7 +4225,11 @@ if (typeof module !== "undefined") module.exports = CSL;
       C.ask.ask(text, job).then(function (rs) {
         $("#go").disabled = false; askState();
         if (rs.length) show(rs, text); else show(parsed, text);
-      }, function (e) { $("#go").disabled = false; askState("Claude: " + e.message + ". Using the offline answer."); show(parsed, text); });
+      }, function (e) {
+        var m = String(e && e.message || e), why = /fetch|network|load failed|NetworkError/i.test(m) ? "can't be reached from here (no internet, or this page blocks it)"
+          : /api.key|authentication|401|invalid x-api-key/i.test(m) ? "didn't accept the API key: check it in Settings" : "answered with an error (" + m + ")";
+        $("#go").disabled = false; askState("Claude " + why + ". I used the offline reader instead."); show(parsed, text);
+      });
     } else show(parsed, text);
   }
   function show(items, text) {
@@ -4292,10 +4309,12 @@ if (typeof module !== "undefined") module.exports = CSL;
           '<div class="row"><button class="btn primary" data-a="usem">Use this machine</button><button class="btn ghost" data-a="editm">Edit</button><button class="btn ghost" data-a="drop">Not this</button></div></section>';
       }
       if (r.kind === "unsure") {
-        return '<section class="card" data-d="' + r.id + '"><div class="read">"' + esc(r.text) + '"</div><div>I\'m not sure what to make from that. Closest:</div><div class="chips">' +
-          ["box.panels", "drill.points", "pocket.rect", "profile.rect", "facing.zigzag"].map(function (o) { return '<button class="chip" data-a="pick" data-op="' + o + '">' + esc(C.ops[o].META.title || C.ops[o].META.name) + "</button>"; }).join("") +
-          "</div>" + (C.ask.getKey() ? "" : '<div class="hint">Claude can read harder requests: add your API key in Settings (needs internet).</div>') +
-          '<div class="row"><button class="btn ghost" data-a="drop">Close</button></div></section>';
+        return '<section class="card" data-d="' + r.id + '"><div class="read">"' + esc(r.text) + '"</div>' +
+          "<div>I'm not sure what to make from that. Lite does these jobs: pick one and I'll open its form, or say it another way.</div>" +
+          '<div class="chips">' + Object.keys(C.ops).map(function (o) { return '<button class="chip" data-a="pick" data-op="' + o + '">' + esc(C.ops[o].META.title || C.ops[o].META.name) + "</button>"; }).join("") + "</div>" +
+          '<div class="hint">Words it knows: box, drill, holes, bolt circle, pocket, counterbore, cut out, slot, arc, flatten. Give sizes with units, like "60 x 40 mm, 5 deep".</div>' +
+          (C.ask.getKey() ? "" : '<div class="hint">Claude can read harder requests: add your API key in Settings (needs internet).</div>') +
+          '<div class="row"><button class="btn" data-a="retype">Say it another way</button><button class="btn ghost" data-a="full">Bigger jobs: full Cheese Shop</button><button class="btn ghost" data-a="drop">Close</button></div></section>';
       }
       var mod = C.ops[r.op], tn = r.toolN || (r.toolN = pickTool(r));
       var stockLine = r.stock && (r.stock.w || r.stock.t) ? "<li>Stock: " + [r.stock.w, r.stock.d, r.stock.t].filter(function (x) { return x; }).join(" x ") + " " + U() + " (from your words)</li>" : "";
@@ -4305,9 +4324,47 @@ if (typeof module !== "undefined") module.exports = CSL;
         (r.notes || []).map(function (n) { return "<li>" + esc(n) + "</li>"; }).join("") + "</ul>" +
         (r.choices && r.choices.length > 1 ? '<div class="chips">' + r.choices.map(function (o) { return '<button class="chip" data-a="pick" data-op="' + o + '"' + (o === r.op ? ' style="border-color:var(--gold)"' : "") + ">" + esc(C.ops[o].META.title || C.ops[o].META.name) + "</button>"; }).join("") + "</div>" : "") +
         '<div class="f" style="max-width:280px"><label>Bit</label><select data-tool>' + toolOptions(tn) + (r.newTool ? '<option value="' + r.newTool.n + '" selected>T' + r.newTool.n + " (new) " + esc(r.newTool.t.name) + " " + C.pyG(r.newTool.t.diameter) + " " + U() + "</option>" : "") + "</select></div>" +
+        (r.err ? '<div class="problem"><div class="err">' + esc(r.err) + '</div><div class="row">' + cardFixes(r) + "</div></div>" : "") +
         '<div data-form>' + formHTML(r.op, r.params, r.from) + "</div>" +
         '<div class="row"><button class="btn primary" data-a="add">' + (r.edit ? "Save step" : "Add to job") + '</button><button class="btn ghost" data-a="drop">Cancel</button></div></section>';
     }).join("");
+    drafts.forEach(function (r) {
+      if (!r.err || r.kind !== "op") return;
+      var k = badKey(r), el = k && box.querySelector('[data-d="' + r.id + '"] [data-k="' + k + '"]');
+      if (el) { el.closest(".f").classList.add("bad"); var dt = el.closest("details"); if (dt) dt.open = true; }
+    });
+    guide();
+  }
+  function badKey(r) {   // the setting an error is about: from its fix, or the label it starts with
+    if (r.errFix && r.errFix.set) return Object.keys(r.errFix.set)[0];
+    var P = C.ops[r.op].PARAMS, m = String(r.err || "");
+    return Object.keys(P).filter(function (k) { var l = P[k].label || k; return m.indexOf(l + ":") === 0 || m.indexOf(l + " ") === 0; })[0] || null;
+  }
+  function cardFixes(r) {
+    var out = [], set = r.errFix && r.errFix.set, under = r.errFix && r.errFix.bit_under;
+    if (under) {
+      var b = smallerBit(+under);
+      if (b) out.push(fixBtn("Use a " + C.pyG(b.d) + " " + U() + " bit" + (b.add ? " (adds T" + b.n + ")" : " (T" + b.n + ")"), function () {
+        if (b.add) job.tools[String(b.n)] = bit(job.units, "flat", b.d);
+        var c = document.querySelector('[data-d="' + r.id + '"] [data-form]'); if (c) r.params = readForm(c, r.op);
+        r.toolN = b.n; r.newTool = null; r.err = r.errFix = null; save(); render(); renderDrafts(); return "stay";
+      }, true));
+    }
+    if (r.errFix && r.errFix["goto"] === "stock") out.push(fixBtn("Set the stock size", function () { focusStock(); return "stay"; }, true));
+    if (set) Object.keys(set).forEach(function (k) {
+      out.push(fixBtn("Use " + shownVal(set[k]) + " for " + labelOf(r.op, k).toLowerCase(), function () { r.params[k] = set[k]; r.err = r.errFix = null; renderDrafts(); return "stay"; }, true));
+    });
+    var k = badKey(r);
+    if (k && !set && !under) {
+      var d = C.inUnits(C.ops[r.op].PARAMS[k], job.units)["default"];
+      if (d !== undefined && d !== "") out.push(fixBtn("Put back the default (" + shownVal(d) + ")", function () { r.params[k] = d; r.err = r.errFix = null; renderDrafts(); return "stay"; }, true));
+    }
+    out.push(fixBtn("Show me the setting", function () {
+      var el = document.querySelector('[data-d="' + r.id + '"] .f.bad input, [data-d="' + r.id + '"] .f.bad select, [data-d="' + r.id + '"] .f.bad textarea');
+      if (el) { var dt = el.closest("details"); if (dt) dt.open = true; el.scrollIntoView({behavior: "smooth", block: "center"}); el.focus(); }
+      return "stay";
+    }));
+    return out.join("");
   }
   function area(p) {
     var k = p.units === "mm" ? 1 : 1 / IN, u = p.units === "mm" ? " mm" : " in";
@@ -4319,6 +4376,8 @@ if (typeof module !== "undefined") module.exports = CSL;
     var r = drafts.filter(function (d) { return d.id === +card.dataset.d; })[0], a = b.dataset.a;
     if (!r) return;
     if (a === "drop") drafts = drafts.filter(function (d) { return d !== r; });
+    else if (a === "retype") { $("#ask").value = r.text; $("#ask").focus(); $("#ask").select(); drafts = drafts.filter(function (d) { return d !== r; }); }
+    else if (a === "full") { openFull(); return; }
     else if (a === "pick") { var keep = r.kind === "op" ? r.choices : null; r.kind = "op"; r.op = b.dataset.op; r.params = r.op === (r.was || r.op) ? r.params || {} : {}; r.from = r.from || []; r.notes = r.notes || []; r.choices = keep || []; r.toolN = null; r.newTool = null; }
     else if (a === "usem") {
       var m = C.machines.byId(r.machine), p = Object.assign({}, m, r.params || {});
@@ -4332,7 +4391,12 @@ if (typeof module !== "undefined") module.exports = CSL;
     } else if (a === "editm") { openMachine(r.machine); return; }
     else if (a === "add") {
       var form = card.querySelector("[data-form]"), params = readForm(form, r.op), tn = +card.querySelector("[data-tool]").value;
-      try { C.validate(C.ops[r.op].PARAMS, params, job.units); } catch (err) { toast(err.message); return; }
+      try { C.validate(C.ops[r.op].PARAMS, params, job.units); }
+      catch (err) {   // stay on the card: say what's wrong, mark the setting, offer the fix
+        r.params = params; r.toolN = tn; r.err = err.message; r.errFix = err.fix || null;
+        renderDrafts(); var pb = card.parentNode && $('[data-d="' + r.id + '"] .problem'); if (pb) pb.scrollIntoView({behavior: "smooth", block: "center"});
+        return;
+      }
       if (r.newTool && tn === r.newTool.n) job.tools[String(tn)] = r.newTool.t;
       if (r.stock) {
         if (r.stock.w) job.stock_w = r.stock.w;
@@ -4343,7 +4407,12 @@ if (typeof module !== "undefined") module.exports = CSL;
       if (r.edit) job.steps = job.steps.map(function (s) { return s.id === r.edit ? Object.assign(s, step) : s; });
       else job.steps.push(step);
       drafts = drafts.filter(function (d) { return d !== r; });
+      // try it now: if this step can't be cut, keep its card open with the reason and the fixes
+      var at = job.steps.map(function (s) { return s.id; }).indexOf(step.id), test = null;
+      try { test = C.runJob(job, job.post || "grbl"); } catch (err) { test = null; }
+      var mine = test && test.ok ? test.step_errors.filter(function (x) { return x.step === at + 1; })[0] : null;
       save(); render(); run();
+      if (mine) { toast("Added, but step " + (at + 1) + " needs a fix"); editStep(at, plain(mine.error), mine.fix); return; }
     }
     renderDrafts();
   });
@@ -4431,17 +4500,29 @@ if (typeof module !== "undefined") module.exports = CSL;
     runTimer = setTimeout(function () {
       scanState = null;
       result = job.steps.some(function (s) { return s.enabled !== false; }) ? C.runJob(job, job.post || "grbl") : null;
-      render(); draw(); messages(); exportBox();
+      // a card opened for a step's problem closes itself once that step is cut again
+      var stillBad = (result && result.ok ? result.step_errors : []).map(function (e) { return (job.steps[e.step - 1] || {}).id; });
+      var n0 = drafts.length;
+      drafts = drafts.filter(function (r) { return !(r.stepErr && r.edit && result && result.ok && stillBad.indexOf(r.edit) < 0); });
+      if (drafts.length !== n0) renderDrafts();
+      render(); draw(); guide(); messages(); exportBox();
     }, 60);
   }
   function messages() {
     var out = [], m = machine();
     if (!result) { $("#summary").textContent = "The preview shows the job once it has a step."; $("#msgs").innerHTML = ""; return; }
-    if (!result.ok) { $("#summary").textContent = ""; $("#msgs").innerHTML = '<div class="err">' + esc(result.error) + "</div>"; return; }
+    if (!result.ok) {
+      $("#summary").textContent = "";
+      $("#msgs").innerHTML = '<div class="problem"><div class="err">' + esc(plain(result.error)) + '</div><div class="row">' + jobFixes(result.error) + "</div></div>";
+      return;
+    }
     var t = result.time_s, mins = Math.max(1, Math.round(t / 60));
     $("#summary").textContent = "About " + (mins >= 60 ? Math.floor(mins / 60) + " h " + (mins % 60) + " min" : mins + " min") + " · " + result.lines + " lines · " +
       Object.keys(job.tools).filter(function (n) { return job.steps.some(function (s) { return s.enabled !== false && +s.tool === +n; }); }).length + " bit(s)";
-    result.step_errors.forEach(function (e) { out.push('<div class="err">Left out: ' + esc(e.error) + "</div>"); });
+    result.step_errors.forEach(function (e) {
+      var k = e.step - 1;   // the engine counts every step, skipped ones too
+      out.push('<div class="problem"><div class="err">Step ' + (k + 1) + " is left out: " + esc(plain(e.error)) + '</div><div class="row">' + stepFixes(e, k) + "</div></div>");
+    });
     C.machines.check(m, job, result).concat(result.warnings).forEach(function (w) { out.push('<div class="warn">' + esc(w) + "</div>"); });
     result.notes.forEach(function (n) { out.push('<div class="hint">' + esc(n) + "</div>"); });
     $("#msgs").innerHTML = out.join("");
@@ -4501,7 +4582,12 @@ if (typeof module !== "undefined") module.exports = CSL;
   }
   function exportBox() {
     var box = $("#exportBox");
-    if (!result || !result.ok) { box.innerHTML = '<div class="status wait">No G-code yet</div>'; return; }
+    if (!result || !result.ok) {
+      box.innerHTML = '<div class="status wait">No G-code yet</div><div class="hint" style="margin-top:6px">' +
+        (job.steps.length ? "Fix the problem shown under the preview and the G-code appears here." : "Add a step first: type what to make at the top, or tap an example.") + "</div>" +
+        '<div class="row" style="margin-top:10px"><button class="btn ghost" data-x="loadjob">Open job</button><button class="btn ghost danger" data-x="new">New job</button></div>';
+      return;
+    }
     var sc = scan(), bad = sc.issues && sc.issues.length, inc = result.incomplete.length, m = machine();
     var st = sc.issues === null ? '<div class="status wait">The scanner couldn\'t check this file</div>'
       : bad || inc ? '<div class="status err">' + (inc ? inc + " step" + (inc > 1 ? "s" : "") + " left out" : "") + (inc && bad ? " · " : "") + (bad ? "Scanner: " + bad + " error" + (bad > 1 ? "s" : "") : "") + "</div>"
@@ -4549,18 +4635,35 @@ if (typeof module !== "undefined") module.exports = CSL;
     else if (x === "copy") exportOk("Copy it", function () {
       (navigator.clipboard ? navigator.clipboard.writeText(result.gcode) : Promise.reject()).then(function () { toast("G-code copied"); }, function () { toast("Copy isn't allowed here: use Show and copy the text"); });
     }); else if (x === "show") $("#gshow").innerHTML = '<pre class="g">' + esc(result.gcode) + "</pre>";
-    else if (x === "full") {
-      try { localStorage.setItem(FULL_KEY, JSON.stringify(Object.assign({}, job, {name: ""}))); } catch (err) { /* the full page starts empty */ }
-      location.href = "cheeseshop.html";
-    } else if (x === "savejob") download("cheeseshop-job.json", JSON.stringify(job, null, 1), "application/json");
+    else if (x === "full") openFull(); else if (x === "savejob") download("cheeseshop-job.json", JSON.stringify(job, null, 1), "application/json");
     else if (x === "loadjob") pickFile(".json", function (text) {
       try { var j = JSON.parse(text); if (!j.tools || !Array.isArray(j.steps)) throw new Error(); job = j; save(); render(); run(); toast("Job opened"); }
       catch (err) { toast("That file isn't a Cheese Shop job"); }
     });
     else if (x === "new") yesNo("Start a new job? The steps here are cleared (the machine stays).", "New job", function () {
-      var mid = job.machine_id; job = blank(); useMachine(C.machines.byId(mid || "sim")); job.tools = {"1": bit(job.units, "flat", job.units === "mm" ? 6.35 : 0.25)}; save(); render(); run();
+      resetJob(); save(); render(); run();
     });
   });
+  // the full page sits beside lite.html on the GitHub site and in the repo folder; anywhere else
+  // (a phone app's viewer, a copy saved on its own) the job goes over as a file instead
+  var FULL_URL = "https://james90630.github.io/cheeseshop/cheeseshop.html";
+  function openFull() {
+    var beside = /github\.io$/.test(location.hostname) || location.protocol === "file:" || /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+    if (beside) {
+      try { localStorage.setItem(FULL_KEY, JSON.stringify(Object.assign({}, job, {name: ""}))); } catch (err) { /* the full page starts empty */ }
+      location.href = "cheeseshop.html";
+      return;
+    }
+    var dlg = $("#askDlg");
+    dlg.innerHTML = '<div class="dlg"><p>The full Cheese Shop is a separate page. Save this job as a file, open the full page, then use its Import to load the file.</p>' +
+      '<div class="row"><button class="btn primary" data-yn="job">1. Save the job file</button><a class="btn" style="display:inline-flex;align-items:center;text-decoration:none" href="' + FULL_URL + '" target="_blank" rel="noopener">2. Open full Cheese Shop</a>' +
+      '<button class="btn ghost" data-yn="n">Close</button></div></div>';
+    dlg.onclick = function (e) {
+      var b = e.target.closest("[data-yn]"); if (!b) return;
+      if (b.dataset.yn === "job") download("cheeseshop-job.json", JSON.stringify(job, null, 1), "application/json"); else dlg.close();
+    };
+    dlg.showModal();
+  }
   function pickFile(accept, done) {
     var i = document.createElement("input"); i.type = "file"; i.accept = accept;
     i.onchange = function () { var f = i.files[0]; if (!f) return; var r = new FileReader(); r.onload = function () { done(String(r.result)); }; r.readAsText(f); };
@@ -4642,6 +4745,125 @@ if (typeof module !== "undefined") module.exports = CSL;
     $("#settingsDlg").close(); askState();
   });
 
+
+  // ------------------------------------------------------------ guided fixes: every problem comes with a way out
+  // A problem's fixes are buttons. Each one changes the job (or opens the place to change it), then the job runs again.
+  var fixes = [];   // the buttons on screen right now: index -> function
+  function fixBtn(label, fn, primary) { fixes.push(fn); return '<button class="btn' + (primary ? " primary" : "") + '" data-fx="' + (fixes.length - 1) + '">' + esc(label) + "</button>"; }
+  function labelOf(op, k) { var s = (C.ops[op] || {PARAMS: {}}).PARAMS[k]; return s ? s.label || k : k; }
+  function shownVal(v) { return typeof v === "number" ? C.pyG(v) + "" : String(v); }
+  function stdSizes() { return job.units === "mm" ? [6.35, 6, 4, 3.175, 3, 2, 1.5, 1, 0.8] : [0.25, 0.1875, 0.125, 0.0625, 0.03125]; }
+  function smallerBit(under) {   // a bit that fits: one already there, or the largest common size that is smaller
+    var have = Object.keys(job.tools).filter(function (n) { var t = job.tools[n]; return t.type === "flat" && +t.diameter < under - 1e-9; })
+      .sort(function (a, b) { return job.tools[b].diameter - job.tools[a].diameter; })[0];
+    if (have) return {n: +have, d: +job.tools[have].diameter, add: false};
+    var d = stdSizes().filter(function (x) { return x < under - 1e-9; })[0];
+    if (!d) return null;
+    return {n: Math.max.apply(null, Object.keys(job.tools).map(Number)) + 1, d: d, add: true};
+  }
+  function focusStock() {
+    var el = [].slice.call(document.querySelectorAll("[data-s]")).filter(function (i) { return !+i.value; })[0] || document.querySelector("[data-s]");
+    if (el) { el.scrollIntoView({behavior: "smooth", block: "center"}); el.focus(); el.classList.add("flash"); setTimeout(function () { el.classList.remove("flash"); }, 1800); }
+  }
+  function editStep(i, err, fix) {
+    var s = job.steps[i]; if (!s) return;
+    drafts = drafts.filter(function (d) { return d.edit !== s.id; });
+    drafts.push({id: ++dseq, kind: "op", op: s.op, params: JSON.parse(JSON.stringify(s.params || {})), from: [], notes: [], choices: [], text: "step " + (i + 1), edit: s.id, toolN: +s.tool, err: err || null, errFix: fix || null, stepErr: !!err});
+    renderDrafts(); var c = $("#drafts").lastElementChild; if (c) c.scrollIntoView({behavior: "smooth", block: "start"});
+  }
+  function plain(msg) {   // the engine's words without the "step N (name):" in front
+    return String(msg).replace(/^step \d+( \([^)]*\))?: /, "");
+  }
+  // the fixes for a step that was left out (i = its index in job.steps)
+  function stepFixes(e, i) {
+    var s = job.steps[i], f = e.fix || {}, msg = plain(e.error), out = [];
+    if (!s) return "";
+    if (f.bit_under) {
+      var b = smallerBit(+f.bit_under);
+      if (b) out.push(fixBtn("Use a " + C.pyG(b.d) + " " + U() + " bit" + (b.add ? " (adds T" + b.n + ")" : " (T" + b.n + ")"), function () {
+        if (b.add) job.tools[String(b.n)] = bit(job.units, "flat", b.d);
+        s.tool = b.n; toast("Step " + (i + 1) + " uses T" + b.n + " now");
+      }, true));
+    }
+    if (f.set) Object.keys(f.set).forEach(function (k) {
+      out.push(fixBtn("Set " + labelOf(s.op, k).toLowerCase() + " to " + shownVal(f.set[k]), function () { s.params = s.params || {}; s.params[k] = f.set[k]; }, true));
+    });
+    if (f.tool) out.push(fixBtn("Use T" + f.tool, function () { s.tool = f.tool; }, true));
+    if (f["goto"] === "stock" || /stock (thickness|width)/.test(msg)) out.push(fixBtn("Set the stock size", focusStock, true));
+    if (/rabbets are off/.test(msg)) out.push(fixBtn("Cut everything in this step", function () { s.params.cut = "everything"; }, true));
+    if (/tight filling/.test(msg)) out.push(fixBtn("Fill with boxes", function () { s.params.fill_mode = "boxes"; }, true));
+    if (/margins are larger/.test(msg)) out.push(fixBtn("Set the margin to 0", function () { s.params.margin = 0; }, true));
+    out.push(fixBtn("Change its settings", function () { editStep(i, msg); return "stay"; }));
+    out.push(fixBtn("Skip this step", function () { s.enabled = false; toast("Step " + (i + 1) + " is skipped; tap its dot to turn it back on"); }));
+    return out.join("");
+  }
+  // the fixes for a job that can't run at all
+  function jobFixes(msg) {
+    var out = [];
+    if (/no tools|not in the tool table/.test(msg)) out.push(fixBtn("Add a " + (job.units === "mm" ? "6.35 mm" : "1/4 in") + " end mill", function () {
+      var n = String(Math.max.apply(null, [0].concat(Object.keys(job.tools).map(Number))) + 1); job.tools[n] = bit(job.units, "flat", job.units === "mm" ? 6.35 : 0.25);
+      job.steps.forEach(function (s) { if (!job.tools[String(s.tool)]) s.tool = +n; });
+    }, true));
+    var tm = /^tool T(\d+): (a V-bit needs its included angle|diameter must be greater than 0)/.exec(msg);
+    if (tm && /V-bit/.test(tm[2])) out.push(fixBtn("Give T" + tm[1] + " a 90° angle", function () { job.tools[tm[1]].angle = 90; }, true));
+    if (tm && /diameter/.test(tm[2])) out.push(fixBtn("Make T" + tm[1] + (job.units === "mm" ? " 6.35 mm" : " 1/4 in"), function () { job.tools[tm[1]].diameter = job.units === "mm" ? 6.35 : 0.25; }, true));
+    if (/work zero|stock width and depth/.test(msg)) out.push(fixBtn("Set the stock size", focusStock, true));
+    var sm = /^step (\d+)/.exec(msg);
+    if (sm && job.steps[+sm[1] - 1]) {
+      out.push(fixBtn("Change step " + sm[1], function () { editStep(+sm[1] - 1, plain(msg)); return "stay"; }));
+      out.push(fixBtn("Skip step " + sm[1], function () { job.steps[+sm[1] - 1].enabled = false; }));
+    }
+    out.push(fixBtn("Start a new job", function () { resetJob(); }));
+    return out.join("");
+  }
+  function resetJob() {
+    var mid = job.machine_id; job = blank(); useMachine(C.machines.byId(mid || "sim")); job.tools = {"1": bit(job.units, "flat", job.units === "mm" ? 6.35 : 0.25)};
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-fx]"); if (!b) return;
+    var fn = fixes[+b.dataset.fx]; if (!fn) return;
+    var r = fn();
+    if (r !== "stay") { save(); render(); run(); }
+  });
+
+  // the next thing to do, always one line and one button at the top
+  function guide() {
+    var g = $("#guide"); if (!g) return;
+    if (fixes.length > 400) fixes = [];   // old buttons are gone from the screen by now
+    var steps = job.steps.filter(function (s) { return s.enabled !== false; }), say = "", btn = "";
+    var bad = result && result.ok ? result.step_errors.length : 0, sc = result && result.ok ? scan() : null;
+    if (drafts.some(function (d) { return d.kind === "op" || d.kind === "machine"; })) {
+      say = "Check the card below, then tap Add to job (or Use this machine).";
+      btn = fixBtn("Show the card", function () { var c = $("#drafts [data-d]"); if (c) c.scrollIntoView({behavior: "smooth", block: "start"}); return "stay"; });
+    } else if (!job.machine_picked && !job.guide_sim && !job.steps.length) {
+      say = "Step 1 of 3: which machine is this for? Type it (\"set up my Shapeoko 4\") or pick it.";
+      btn = fixBtn("Pick my machine", function () { openMachine(); return "stay"; }, true) + fixBtn("Just try it (Generic Sim)", function () { job.guide_sim = true; });
+    } else if (!(+job.stock_w && +job.stock_d && +job.stock_t) && !job.steps.length && !job.guide_stock) {
+      say = "Step 2 of 3: how big is the board? Width, depth and thickness, in " + U() + ". (You can also say it: \"on 1/2 inch plywood 24 x 18\".)";
+      btn = fixBtn("Set the stock", function () { focusStock(); return "stay"; }, true) + fixBtn("Skip for now", function () { job.guide_stock = true; });
+    } else if (!job.steps.length) {
+      say = "Step 3 of 3: say what to make, or tap an example under the box.";
+      btn = fixBtn("Type a request", function () { $("#ask").scrollIntoView({behavior: "smooth", block: "center"}); $("#ask").focus(); return "stay"; }, true);
+    } else if (!steps.length) {
+      say = "Every step is skipped, so there's nothing to cut.";
+      btn = fixBtn("Turn them back on", function () { job.steps.forEach(function (s) { s.enabled = true; }); }, true);
+    } else if (result && !result.ok) {
+      say = "The job can't be made yet: " + plain(result.error);
+      btn = fixBtn("Show how to fix it", function () { $("#msgs").scrollIntoView({behavior: "smooth", block: "center"}); return "stay"; }, true);
+    } else if (bad) {
+      say = bad + " step" + (bad > 1 ? "s need" : " needs") + " a fix before the G-code is complete.";
+      btn = fixBtn("Show the fix", function () { $("#msgs").scrollIntoView({behavior: "smooth", block: "center"}); return "stay"; }, true);
+    } else if (sc && sc.issues && sc.issues.length) {
+      say = "The G-code check found something a machine would stop on.";
+      btn = fixBtn("Show it", function () { $("#exportBox").scrollIntoView({behavior: "smooth", block: "center"}); return "stay"; }, true);
+    } else if (result && result.ok) {
+      say = "Ready. Save the G-code, or add another step.";
+      btn = fixBtn("Go to Save", function () { $("#exportBox").scrollIntoView({behavior: "smooth", block: "center"}); return "stay"; }, true);
+    }
+    g.innerHTML = say ? '<div class="say">' + esc(say) + '</div><div class="row">' + btn + "</div>" : "";
+    g.hidden = !say;
+  }
+
   function toast(t) {
     var d = document.createElement("div"); d.className = "toast"; d.textContent = t; document.body.appendChild(d);
     setTimeout(function () { d.remove(); }, 2600);
@@ -4654,6 +4876,9 @@ if (typeof module !== "undefined") module.exports = CSL;
   $("#ask").addEventListener("keydown", function (e) { if (e.key === "Enter") go(); });
   window.addEventListener("online", function () { askState(); });
   window.addEventListener("offline", function () { askState(); });
+  window.addEventListener("error", function (e) {
+    toast("Something went wrong (" + (e.message || "script error") + "). Your job is saved: if the page stops responding, reload it.");
+  });
   askState(); byHand(); render(); run();
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("lite-sw.js").catch(function () {});
   window.CSLite = {job: function () { return job; }, go: go, drafts: function () { return drafts; }};

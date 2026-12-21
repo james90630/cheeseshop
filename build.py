@@ -80,8 +80,8 @@ def main():
     lite = os.path.join(OUT, "lite.html")
     step(os.path.join(HERE, "tools", "mk_lite.py"), os.path.join(HERE, "lite"), ENG, lite)
     size = os.path.getsize(lite)
-    if size > 300_000:
-        raise SystemExit(f"lite.html is {size:,} bytes: keep it under 300 KB")
+    if size > 320_000:
+        raise SystemExit(f"lite.html is {size:,} bytes: keep it under 320 KB")
     if shutil.which("node"):
         subprocess.run(["node", os.path.join(HERE, "tests", "check_page.js"), lite], check=True)
     if "--test" in sys.argv:
@@ -93,6 +93,7 @@ def main():
         jsd = os.environ.get("JSDOM")
         if jsd or subprocess.run(["node", "-e", "require('jsdom')"], capture_output=True).returncode == 0:
             subprocess.run(["node", os.path.join(HERE, "tests", "ui_lite.js"), lite], check=True)
+            subprocess.run(["node", os.path.join(HERE, "tests", "ui_lite_guide.js"), lite], check=True)
         else:
             print("note: jsdom is not installed, so the Lite page flow is not tested (npm install --prefix out jsdom, then set JSDOM=out/node_modules/jsdom)")
     if "--release" in sys.argv:

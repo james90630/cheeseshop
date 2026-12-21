@@ -70,3 +70,14 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
 .mrow small{color:var(--muted)}
 .toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#1d170e;border:1px solid var(--line2);border-radius:10px;padding:10px 14px;z-index:20;max-width:92vw}
 @media (max-width:600px){main{padding:10px}section{padding:12px}.fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* guided: the next thing to do, and every problem with its way out */
+.guide{border:1px solid var(--gold);background:var(--hl);display:flex;flex-direction:column;gap:10px}
+.guide .say{color:var(--gold2);font-size:15px;line-height:1.4}
+.problem{border:1px solid var(--stop);border-radius:10px;padding:10px;margin:8px 0;display:flex;flex-direction:column;gap:8px;background:rgba(236,79,84,.07)}
+.problem .err{margin:0}
+.problem .row .btn{min-height:40px}
+.f.bad input,.f.bad select,.f.bad textarea{border-color:var(--stop)!important;box-shadow:0 0 0 2px rgba(236,79,84,.35)}
+.f.bad label{color:var(--stop)}
+.flash{box-shadow:0 0 0 3px var(--gold)!important;transition:box-shadow .3s}
+.dlg p{margin:0 0 12px;line-height:1.45}
