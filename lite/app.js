@@ -368,11 +368,19 @@
     var base = (job.name || (job.steps[0] && C.ops[job.steps[0].op] ? (C.ops[job.steps[0].op].META.title || C.ops[job.steps[0].op].META.name) : "job")).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
     return base + "_" + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "_" + p(d.getHours()) + p(d.getMinutes()) + (result.incomplete.length ? "_INCOMPLETE" : "") + ".nc";
   }
-  function exportOk(what) {
+  // a yes/no question in the page itself (browser confirm boxes are blocked in some frames)
+  function yesNo(text, yes, done) {
+    var dlg = $("#askDlg");
+    dlg.innerHTML = '<div class="dlg"><p style="white-space:pre-line">' + esc(text) + '</p><div class="row"><button class="btn primary" data-yn="y">' + esc(yes) +
+      '</button><button class="btn ghost" data-yn="n">Cancel</button></div></div>';
+    dlg.onclick = function (e) { var b = e.target.closest("[data-yn]"); if (!b) return; dlg.close(); if (b.dataset.yn === "y") done(); };
+    dlg.showModal();
+  }
+  function exportOk(what, done) {
     var sc = scan(), lines = result.incomplete.map(function (e) { return "• " + e.error; }), found = (sc.issues || []).map(function (i) { return "• " + i.title + (i.line ? " (line " + i.line + ")" : ""); });
-    if (!lines.length && !found.length) return true;
-    return confirm((lines.length ? "This job is INCOMPLETE. These steps are NOT in the G-code:\n" + lines.join("\n") + "\n\n" : "") +
-                   (found.length ? "The G-code scanner found errors a machine would stop on:\n" + found.join("\n") + "\n\n" : "") + what + " anyway?");
+    if (!lines.length && !found.length) return done();
+    yesNo((lines.length ? "This job is INCOMPLETE. These steps are NOT in the G-code:\n" + lines.join("\n") + "\n\n" : "") +
+          (found.length ? "The G-code scanner found errors a machine would stop on:\n" + found.join("\n") + "\n\n" : "") + what + " anyway?", what + " anyway", done);
   }
   function download(name, text, type) {
     var a = document.createElement("a"), url = URL.createObjectURL(new Blob([text], {type: type}));
@@ -382,10 +390,10 @@
   $("#exportBox").addEventListener("click", function (e) {
     var b = e.target.closest("[data-x]"); if (!b) return;
     var x = b.dataset.x;
-    if (x === "save" && exportOk("Save it")) download(fileName(), result.gcode, "text/plain");
-    else if (x === "copy" && exportOk("Copy it")) {
+    if (x === "save") exportOk("Save it", function () { download(fileName(), result.gcode, "text/plain"); });
+    else if (x === "copy") exportOk("Copy it", function () {
       (navigator.clipboard ? navigator.clipboard.writeText(result.gcode) : Promise.reject()).then(function () { toast("G-code copied"); }, function () { toast("Copy isn't allowed here: use Show and copy the text"); });
-    } else if (x === "show") $("#gshow").innerHTML = '<pre class="g">' + esc(result.gcode) + "</pre>";
+    }); else if (x === "show") $("#gshow").innerHTML = '<pre class="g">' + esc(result.gcode) + "</pre>";
     else if (x === "full") {
       try { localStorage.setItem(FULL_KEY, JSON.stringify(Object.assign({}, job, {name: ""}))); } catch (err) { /* the full page starts empty */ }
       location.href = "cheeseshop.html";
@@ -394,9 +402,9 @@
       try { var j = JSON.parse(text); if (!j.tools || !Array.isArray(j.steps)) throw new Error(); job = j; save(); render(); run(); toast("Job opened"); }
       catch (err) { toast("That file isn't a Cheese Shop job"); }
     });
-    else if (x === "new" && confirm("Start a new job? The steps here are cleared (the machine stays).")) {
+    else if (x === "new") yesNo("Start a new job? The steps here are cleared (the machine stays).", "New job", function () {
       var mid = job.machine_id; job = blank(); useMachine(C.machines.byId(mid || "sim")); job.tools = {"1": bit(job.units, "flat", job.units === "mm" ? 6.35 : 0.25)}; save(); render(); run();
-    }
+    });
   });
   function pickFile(accept, done) {
     var i = document.createElement("input"); i.type = "file"; i.accept = accept;

@@ -64,6 +64,10 @@ const click = el => el.dispatchEvent(new w.MouseEvent('click', {bubbles: true}))
 
   const run = w.CSL.runJob(job, job.post);
   check(run.ok && /G20/.test(run.gcode) && /\(1: Box panels with T1\)/.test(run.gcode) && /\(2: Drill holes with T2\)/.test(run.gcode), 'the G-code is in inches and has both steps');
+  click(d.querySelector('[data-x=new]')); await wait(20);
+  check($('#askDlg').open && /new job/i.test($('#askDlg').textContent), 'New job asks in the page first');
+  click($('#askDlg [data-yn=y]')); await wait(150);
+  check(w.CSLite.job().steps.length === 0 && /Shapeoko 4 XXL/.test($('#machineBtn').textContent), 'yes clears the steps and keeps the machine');
   check(errors.length === 0, 'no script errors along the way ' + errors.join(' | '));
   console.log(fails ? `${fails} check(s) failed` : 'Lite page flow: all checks passed');
   process.exit(fails ? 1 : 0);
