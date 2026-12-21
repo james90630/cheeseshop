@@ -1,0 +1,69 @@
+{
+  "name": "two bits",
+  "units": "mm",
+  "safe_z": 6,
+  "clearance": 1,
+  "spinup": 3,
+  "arc_fit": true,
+  "stock_w": 200,
+  "stock_d": 150,
+  "stock_t": 12,
+  "tools": {
+    "1": {
+      "name": "End mill",
+      "diameter": 6.35,
+      "rpm": 18000,
+      "type": "flat",
+      "feed": 1000,
+      "plunge": 300
+    },
+    "2": {
+      "name": "End mill",
+      "diameter": 3.175,
+      "rpm": 18000,
+      "type": "flat",
+      "feed": 1000,
+      "plunge": 300
+    }
+  },
+  "steps": [
+    {
+      "op": "pocket.rect",
+      "tool": 1,
+      "enabled": true,
+      "params": {
+        "x": 30,
+        "y": 30,
+        "width": 80,
+        "length": 50,
+        "depth": 5
+      }
+    },
+    {
+      "op": "slot.line",
+      "tool": 2,
+      "enabled": true,
+      "params": {
+        "x0": 10,
+        "y0": 120,
+        "x1": 150,
+        "y1": 130,
+        "depth": 2
+      }
+    },
+    {
+      "op": "profile.rect",
+      "tool": 1,
+      "enabled": true,
+      "params": {
+        "x": 5,
+        "y": 5,
+        "width": 190,
+        "length": 140,
+        "side": "outside",
+        "depth": 12,
+        "tabs_per_side": 2
+      }
+    }
+  ]
+}

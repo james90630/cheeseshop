@@ -282,10 +282,110 @@ def _rows(kinds, foot, need, span, a, avail_w, avail_h, res):
     return out
 
 
+EXTRA_CELLS = (0, 2, 4)   # extra margin (in raster cells) tried when the final check finds copies too close
+
+
+def _segments(tp, top, sag):
+    """The cutting centre line of a toolpath as straight segments (x0, y0, x1, y1). Arcs are split
+    into chords no further than sag from the arc."""
+    segs, x, y, z = [], None, None, None
+    for m in tp.moves:
+        if m.kind not in ("rapid", "feed", "arc"):
+            continue
+        nx = x if m.x is None else m.x
+        ny = y if m.y is None else m.y
+        nz = z if m.z is None else m.z
+        if m.kind != "rapid" and None not in (x, y, nx, ny, nz) and min(z, nz) < top - 0.05:
+            if m.kind == "arc":
+                cx, cy = x + m.i, y + m.j
+                r = math.hypot(m.i, m.j)
+                a0, a1 = math.atan2(y - cy, x - cx), math.atan2(ny - cy, nx - cx)
+                sweep = -((a0 - a1) % (2 * math.pi)) if m.cw else (a1 - a0) % (2 * math.pi)
+                if abs(sweep) < 1e-9:
+                    sweep = -2 * math.pi if m.cw else 2 * math.pi
+                da = 2 * math.acos(max(-1.0, 1 - sag / r)) if 0 < sag < r else math.pi / 4
+                n = max(2, math.ceil(abs(sweep) / max(da, 1e-3)))
+                px, py = x, y
+                for k in range(1, n + 1):
+                    a = a0 + sweep * k / n
+                    qx, qy = (nx, ny) if k == n else (cx + r * math.cos(a), cy + r * math.sin(a))
+                    segs.append((px, py, qx, qy))
+                    px, py = qx, qy
+            elif (nx, ny) != (x, y):
+                segs.append((x, y, nx, ny))
+        x, y, z = nx, ny, nz
+    return segs
+
+
+def _seg_dist(px, py, s):
+    x0, y0, x1, y1 = s
+    dx, dy = x1 - x0, y1 - y0
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 < 1e-18 else max(0.0, min(1.0, ((px - x0) * dx + (py - y0) * dy) / L2))
+    return math.hypot(px - (x0 + t * dx), py - (y0 + t * dy))
+
+
+def clearance(copies, top, need, step):
+    """The closest the cutting centre lines of different copies come to each other, checked
+    on the real geometry (not the raster the copies were placed with): points every `step` along
+    each copy against the other copies' segments. copies: toolpaths, already placed. Returns the
+    distance, less the most the sampling and the chords can hide (so it never reads too high),
+    or inf when no two copies come within `need`. Stops at the first pair that is too close."""
+    sag = step / 4
+    segs = [_segments(t, top, sag) for t in copies]
+    g = max(need, step * 4, 1e-6)
+    grid = {}
+    for ci, ss in enumerate(segs):
+        for k, (x0, y0, x1, y1) in enumerate(ss):
+            for gx in range(int(min(x0, x1) // g), int(max(x0, x1) // g) + 1):
+                for gy in range(int(min(y0, y1) // g), int(max(y0, y1) // g) + 1):
+                    grid.setdefault((gx, gy), []).append((ci, k))
+    best = math.inf
+    hidden = step / 2 + sag
+    for ci, ss in enumerate(segs):
+        for (x0, y0, x1, y1) in ss:
+            L = math.hypot(x1 - x0, y1 - y0)
+            n = max(1, math.ceil(L / step))
+            for j in range(n + 1):
+                px, py = x0 + (x1 - x0) * j / n, y0 + (y1 - y0) * j / n
+                gx, gy = int(px // g), int(py // g)
+                seen = set()
+                for ax in (gx - 1, gx, gx + 1):
+                    for ay in (gy - 1, gy, gy + 1):
+                        for cj, k in grid.get((ax, ay), ()):
+                            if cj != ci and (cj, k) not in seen:
+                                seen.add((cj, k))
+                                d = _seg_dist(px, py, segs[cj][k])
+                                if d < best:
+                                    best = d
+                                    if best - hidden < need - 1e-6:
+                                        return best - hidden
+    return best - hidden if best < math.inf else math.inf
+
+
 def nest(sub, top, radius, gap, avail_w, avail_h, safe_z, box_fn, turn=False):
     """Copies of sub packed into avail_w x avail_h from sub's own corner. Returns (toolpath, count, how,
     [(quarter turns, dx, dy) per copy])
-    or None if the part doesn't fit at all."""
+    or None if the part doesn't fit at all - or if the placement fails the final check.
+
+    The raster placement is only an estimate of where copies may sit, so every placement is checked
+    on the real geometry (clearance()): the cut centre lines of two copies must stay 2 x the bit
+    radius + the gap apart, to a conservative tolerance. A placement that fails is tried again with
+    more margin; if that fails too, None comes back and the job falls back to the plain grid."""
+    for extra in EXTRA_CELLS:
+        got = _nest_once(sub, top, radius, gap, avail_w, avail_h, safe_z, box_fn, turn, extra)
+        if got is None:
+            return None
+        out, n, label, where, (placed, res) = got
+        if n < 2:
+            return out, n, label, where
+        need = 2 * radius + gap
+        if clearance(placed, top, need, max(0.1, res / 2)) >= need - 1e-6:
+            return out, n, label, where
+    return None
+
+
+def _nest_once(sub, top, radius, gap, avail_w, avail_h, safe_z, box_fn, turn, extra):
     variants = {}
     base = absolute(sub)
     b0 = box_fn(base, radius)
@@ -298,7 +398,7 @@ def nest(sub, top, radius, gap, avail_w, avail_h, safe_z, box_fn, turn=False):
         variants[name] = (t, b[2] - b[0], b[3] - b[1], quarter, b[0], b[1])
     longest = max(b0[2] - b0[0], b0[3] - b0[1])
     res = max(0.25, longest / MAX_CELLS)
-    gap_cells = int(math.ceil(gap / res)) + 1
+    gap_cells = int(math.ceil(gap / res)) + 1 + extra
     pad = int(math.ceil(radius / res)) + gap_cells + 3
     foot = {k: Footprint(t, top, radius, res, pad, gap_cells, w, h) for k, (t, w, h, *_) in variants.items()}
     span = max(f.width for f in foot.values()) + pad
@@ -320,13 +420,15 @@ def nest(sub, top, radius, gap, avail_w, avail_h, safe_z, box_fn, turn=False):
         rows.setdefault(yc, []).append((xc, kind))
     out = Toolpath()
     where = []   # (quarter turns, dx, dy): a copy = the part turned, then moved
+    placed = []
     for n, yc in enumerate(sorted(rows)):
         line = sorted(rows[yc], reverse=n % 2 == 1)
         for xc, kind in line:
             t = _moved(variants[kind][0], b0[0] + xc * res, b0[1] + yc * res)
+            placed.append(t)
             v = variants[kind]
             where.append((v[3], b0[0] + xc * res - v[4], b0[1] + yc * res - v[5]))
             if out.moves:
                 out.rapid(z=safe_z)
             out.extend(t)
-    return out, len(spots), label, where
+    return out, len(spots), label, where, (placed, res)

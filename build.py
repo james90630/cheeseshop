@@ -65,10 +65,12 @@ def main():
                                   stdout=slog, stderr=subprocess.STDOUT)
             ops_rc = subprocess.run([sys.executable, os.path.join(HERE, "tests", "t_ops.py"), x], env=env).returncode
             ms_rc = ms.wait()
+        # the safety layer: number checks, toolpath validation, export guard, cache keys, nesting, round trip
+        core_rc = subprocess.run([sys.executable, os.path.join(HERE, "tests", "t_core.py"), x], env=env).returncode
         print(open(os.path.join(OUT, "samples.log"), encoding="utf-8").read().strip())
         print(f"op checks and samples: {time.time() - t0:.0f} s")
-        if ops_rc or ms_rc:
-            raise SystemExit("op checks failed" if ops_rc else "making the samples failed (out/samples.log)")
+        if ops_rc or core_rc or ms_rc:
+            raise SystemExit("op checks failed" if ops_rc else "core checks failed" if core_rc else "making the samples failed (out/samples.log)")
         subprocess.run(["node", os.path.join(HERE, "tests", "t_scan.js"), smp], check=True)
         subprocess.run(["node", os.path.join(HERE, "tests", "t_resume.js"), smp], check=True)
     # the scanner on its own: a page for GitHub Pages and the Claude artifact

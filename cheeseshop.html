@@ -426,7 +426,7 @@ details.more .subh{font:600 11px var(--label);letter-spacing:.08em;text-transfor
 
 params -> Operation -> Toolpath IR -> Post-processor -> G-code
 """
-__version__ = "0.15.1"
+__version__ = "0.16.0"
 </script>
 <script type="text/x-python" data-path="cheeseshop/__main__.py">
 import sys
@@ -440,6 +440,31 @@ import json
 from . import ops, post as posts, __version__
 from .core.job import build, JobError
 from .sim.analyze import analyze
+
+
+class IncompleteJob(Exception):
+    """A job with steps left out was asked for as a normal export. `omitted` lists them."""
+    def __init__(self, omitted):
+        self.omitted = omitted
+        super().__init__(incomplete_notice(omitted))
+
+
+def incomplete_notice(omitted):
+    """What the operator is told before a job with steps left out is exported."""
+    n = len(omitted)
+    return (f"{n} step{'s' if n != 1 else ''} could not be made and {'are' if n != 1 else 'is'} NOT in this G-code: "
+            + "; ".join(e["error"] for e in omitted))
+
+
+def require_complete(result, acknowledge=False):
+    """The G-code of a run_job result, for saving or sending. A result with steps left out is
+    refused (IncompleteJob) unless the caller says, in so many words, that the operator has
+    acknowledged it: acknowledge=True. Direct API users get the same guard as the page."""
+    if not result.get("ok"):
+        raise ValueError(result.get("error") or "the job made no G-code")
+    if result.get("incomplete") and not acknowledge:
+        raise IncompleteJob(result["incomplete"])
+    return result["gcode"]
 
 
 def list_ops():
@@ -526,7 +551,10 @@ def run_job(job: dict, post_name: str = "grbl"):
     try:
         tp, warnings = build(job)
         P = post_for(job, post_name)
-        gcode = P.emit(tp, title=job.get("name") or "cheeseshop job", cache=_POST)   # tool changes and probing sit between the cached steps
+        omitted = [{"step": e["step"], "name": e.get("name", ""), "error": e["error"]} for e in getattr(tp, "step_errors", [])]
+        banner = (["INCOMPLETE JOB - NOT EVERYTHING WAS MADE. DO NOT RUN THIS FILE AS THE FINISHED PART."]
+                  + [f"left out: {e['error']}" for e in omitted]) if omitted else []
+        gcode = P.emit(tp, title=job.get("name") or "cheeseshop job", cache=_POST, banner=banner)   # tool changes and probing sit between the cached steps
         a = analyze(tp, rapid_rate=float(job.get("rapid_rate", 3000)), cache=_ANALYSIS)
         mx = job.get("machine")
         if mx and a["bounds"]:
@@ -538,7 +566,8 @@ def run_job(job: dict, post_name: str = "grbl"):
         warnings += stock_warnings(job, a.get("cut_bounds"))
         return {"ok": True, "gcode": gcode, "lines": gcode.count("\n"),
                 "warnings": warnings, "notes": getattr(tp, "notes", []),
-                "step_errors": getattr(tp, "step_errors", []), "step_boxes": getattr(tp, "step_boxes", []),
+                "step_errors": getattr(tp, "step_errors", []), "incomplete": omitted,
+                "export_notice": incomplete_notice(omitted) if omitted else "", "step_boxes": getattr(tp, "step_boxes", []),
                 "targets": getattr(tp, "targets", []),
                 "step_times": step_times(tp, float(job.get("rapid_rate", 3000))), **a}
     except (JobError, KeyError, ValueError) as e:
@@ -563,7 +592,8 @@ def split_job(job: dict, post_name: str = "grbl"):
         if not r.get("ok"):
             return {"ok": False, "error": f"part {k} (T{tn}): {r.get('error')}"}
         t = (job.get("tools") or {}).get(str(tn), {})
-        files.append({"part": k, "tool": tn, "tool_name": t.get("name", f"T{tn}"), "gcode": r["gcode"], "time_s": r["time_s"]})
+        files.append({"part": k, "tool": tn, "tool_name": t.get("name", f"T{tn}"), "gcode": r["gcode"], "time_s": r["time_s"],
+                      "incomplete": r["incomplete"]})
     return {"ok": True, "files": files}
 
 
@@ -606,6 +636,8 @@ def main(argv=None):
     r.add_argument("job")
     r.add_argument("--post", default=None)
     r.add_argument("-o", "--out")
+    r.add_argument("--allow-incomplete", action="store_true",
+                   help="write the file even when steps were left out (the file says so in its first lines)")
     a = ap.parse_args(argv)
 
     if a.cmd == "ops":
@@ -630,6 +662,10 @@ def main(argv=None):
             return 1
         for w in res["warnings"]:
             print("warning:", w, file=sys.stderr)
+        if res["incomplete"] and not a.allow_incomplete:
+            print("error: " + res["export_notice"] + " (nothing written; fix the steps, or use --allow-incomplete)",
+                  file=sys.stderr)
+            return 2
         if a.out:
             with open(a.out, "w") as f:
                 f.write(res["gcode"])
@@ -864,7 +900,23 @@ ring of a pocket, a profile groove, the way into a corner) runs at `pct` of it, 
 line between them for anything from half width to full width. Long moves whose engagement
 changes are split where it does; arcs take the feed of their worst point. Ramps and plunges
 keep their own feed. The model starts from untouched stock at the step's top, so each step is
-judged on its own."""
+judged on its own.
+
+What the model is, and is not (read before trusting it):
+- It only ever slows the feed: never above the programmed one, never below `pct` of it (the page
+  limits pct to 20-100 %; 100 = off, and off is the default). A wrong estimate costs time or a
+  little finish, it can't speed a cut up.
+- Engagement is the share of the bit's width that has wood above the cut floor, from a grid of
+  heights about a sixth of the bit's radius per cell (0.1 mm at the finest), measured over the last
+  bit radius of travel. Resolution is therefore about 1/6 of the radius; tiny bits are limited by
+  the 0.1 mm floor on the cell size, and a bit smaller than a cell reads as one cell.
+- The bit is a flat disc whatever its shape, so ball nose and V-bits are judged by the width at the
+  floor, not by their real cutting width at a depth. The job applies it to flat and ball only.
+- It knows only this step's own earlier moves, not what earlier steps cut (a rest-machined or
+  re-cut area reads as full wood and is slowed more than it needs to be: safe, not optimal).
+- Depth of cut is not measured, only width. A deep pass at light width keeps its feed.
+- Arcs take the slowest feed of any point along them. Ramps and plunges keep their own feed.
+- A step too large for the grid (about 6 million cells) is left alone; the job says so."""
 from __future__ import annotations
 import math
 from .ir import Toolpath, Feed, Arc
@@ -1010,6 +1062,7 @@ Every operation emits moves, never G-code text. Axis values are absolute.
 An axis set to None means "unchanged from the previous move".
 """
 from __future__ import annotations
+import math
 from dataclasses import dataclass, asdict
 
 
@@ -1108,8 +1161,8 @@ class Toolpath:
 
     def feed(self, x=None, y=None, z=None, f=None):
         self._before = None
-        if f is None or f <= 0:
-            raise ValueError("feed move needs a positive feed rate")
+        if f is None or not f > 0 or not math.isfinite(f):   # `f <= 0` lets NaN through
+            raise ValueError("feed move needs a positive, finite feed rate")
         nx, ny, nz = self._resolve(x, y, z)
         if (nx, ny, nz) == (self.x, self.y, self.z):
             return self
@@ -1159,17 +1212,130 @@ class Toolpath:
 
     def to_list(self):
         return [{"kind": m.kind, **asdict(m)} for m in self.moves]
+
+
+# ---------------------------------------------------------------------------------------------
+# Validation. Runs on the finished moves (before they are posted), so a bad value is caught
+# where it was made and not as an error on the machine halfway through a cut.
+
+# The controllers' own rule for an arc (GRBL and FluidNC, error 33): the end may be this far
+# from the centre, compared with the start, before the move is refused.
+ARC_ABS_MM = 0.005    # below this the difference is always accepted
+ARC_MAX_MM = 0.5      # above this it never is
+ARC_REL = 0.001       # in between: up to 0.1 % of the radius
+
+
+def arc_radius_error(r_start, r_end, unit=1.0):
+    """True when a controller following the GRBL rule would refuse an arc with these radii
+    (lengths in the job's units; unit = millimetres per unit)."""
+    d = abs(r_end - r_start) * unit
+    if d <= ARC_ABS_MM:
+        return False
+    return d > ARC_MAX_MM or d > ARC_REL * r_start * unit
+
+
+def validate(moves, unit=1.0, start=(None, None, None), check_state=False, limit=20):
+    """Problems in a list of moves, as [{"index", "msg"}] (index counts from 0; at most `limit`).
+
+    - every coordinate, feed, arc centre, dwell, spindle speed and tool size is a finite number
+    - cutting feeds are positive (rapids carry none)
+    - an arc has a start, a centre away from its start, and ends the same distance from its
+      centre as it began, to the controller's own tolerance (see arc_radius_error)
+    - dwells are not negative
+    - check_state: the moves also load a tool and set the spindle (on, or deliberately 0 for a
+      router started by hand) before the first cut, and do not cut after the spindle was
+      stopped (or a tool changed) without being set again
+
+    unit = millimetres per job unit (1 for mm, 25.4 for inches)."""
+    out = []
+    isf = math.isfinite
+
+    def bad(i, msg):
+        out.append({"index": i, "msg": msg})
+        return len(out) >= limit
+
+    x, y, z = start
+    tool_loaded = False
+    spin = "none"   # none (nothing yet) | on | manual (set to 0 after a tool change) | off | pending (tool just changed)
+    for i, m in enumerate(moves):
+        k = m.kind
+        if k == "rapid" or k == "feed":
+            vals = (m.x, m.y, m.z)
+            if any(v is not None and not isf(v) for v in vals):
+                if bad(i, f"{k} move {i + 1}: a coordinate is not a finite number"):
+                    return out
+                continue
+            if k == "feed":
+                if not (isf(m.f) and m.f > 0):
+                    if bad(i, f"feed move {i + 1}: the feed rate must be a positive number (it is {m.f})"):
+                        return out
+                if check_state and not (tool_loaded and spin in ("on", "manual")):
+                    if bad(i, f"feed move {i + 1}: cutting with {'no tool loaded' if not tool_loaded else 'the spindle stopped'}"):
+                        return out
+            x = x if m.x is None else m.x
+            y = y if m.y is None else m.y
+            z = z if m.z is None else m.z
+        elif k == "arc":
+            vals = (m.x, m.y, m.z, m.i, m.j)
+            if any(v is not None and not isf(v) for v in vals):
+                if bad(i, f"arc {i + 1}: a coordinate or centre is not a finite number"):
+                    return out
+                continue
+            if not (isf(m.f) and m.f > 0):
+                if bad(i, f"arc {i + 1}: the feed rate must be a positive number (it is {m.f})"):
+                    return out
+            if x is None or y is None:
+                if bad(i, f"arc {i + 1}: starts from an unknown position"):
+                    return out
+            else:
+                r0 = math.hypot(m.i, m.j)
+                r1 = math.hypot(m.x - (x + m.i), m.y - (y + m.j))
+                if r0 < 1e-9:
+                    if bad(i, f"arc {i + 1}: its centre is on its start point (radius 0)"):
+                        return out
+                elif arc_radius_error(r0, r1, unit):
+                    if bad(i, f"arc {i + 1}: ends {abs(r1 - r0) * unit:.4f} mm further from its centre than it starts "
+                              f"(radius {r0 * unit:.3f} mm); the controller refuses arcs that are off by more than "
+                              f"0.005 mm and 0.1 % of the radius"):
+                        return out
+            if check_state and not (tool_loaded and spin in ("on", "manual")):
+                if bad(i, f"arc {i + 1}: cutting with {'no tool loaded' if not tool_loaded else 'the spindle stopped'}"):
+                    return out
+            x, y = m.x, m.y
+            z = z if m.z is None else m.z
+        elif k == "dwell":
+            if not (isf(m.seconds) and m.seconds >= 0):
+                if bad(i, f"dwell {i + 1}: the time must be a number of seconds, 0 or more (it is {m.seconds})"):
+                    return out
+        elif k == "spindle":
+            if not isf(m.rpm):
+                if bad(i, f"spindle {i + 1}: the speed is not a finite number"):
+                    return out
+            elif m.rpm > 0:
+                spin = "on"
+            else:
+                spin = "manual" if spin == "pending" else "off"
+        elif k == "tool":
+            if not (isf(m.diameter) and m.diameter > 0):
+                if bad(i, f"tool change {i + 1}: the diameter must be a positive number (it is {m.diameter})"):
+                    return out
+            tool_loaded = True
+            spin = "pending"   # the post stops the spindle for a change; the next Spindle move sets it again
+    return out
 </script>
 <script type="text/x-python" data-path="cheeseshop/core/job.py">
 """A job = machine settings + tool table + ordered op steps."""
 from __future__ import annotations
+import hashlib
 import json
+import math
 from dataclasses import replace
-from .ir import Toolpath
+from .ir import Toolpath, validate as validate_moves
 from .context import Ctx, Tool
 from .schema import validate, ParamError
+from .numeric import check_job, NumericError
 from . import arcfit, engage, nest, stock
-from .. import ops
+from .. import ops, __version__
 
 
 class JobError(ValueError):
@@ -1251,24 +1417,65 @@ def replicate(sub, nx, ny, px, py, safe_z):
 
 
 CELL = 2.0   # mm, grid for the overlap check
-_STEPS = {}  # generated steps, by everything that shapes them (see build)
+MAX_DILATE = 3   # cells: the bit's reach is added to the footprint up to this far (6 mm radius; wider bits are capped)
+_STEPS = {}  # generated steps, by everything that shapes them (see step_key)
 
 
-def cut_cells(tp, top):
-    """Grid cells the toolpath's cutting moves pass over (below the stock top)."""
-    cells, x, y, z = set(), None, None, None
+def _digest(*parts):
+    """A stable key for the things that shape a step: the same in every run of the program and
+    every browser session (Python's own hash() of text changes from one run to the next, so it is
+    no use for a key that is kept or compared between sessions), and it changes with the engine
+    version, so a new release never reuses a step an old one made."""
+    def canon(o):
+        if isinstance(o, (set, frozenset)):
+            return sorted(o, key=repr)
+        return repr(o)
+    blob = json.dumps([__version__, 2, *parts], sort_keys=True, separators=(",", ":"), default=canon, allow_nan=False)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _arc_samples(x, y, m, step):
+    """Points along an arc that starts at (x, y): clockwise or anticlockwise, a full circle when it
+    ends where it began, at most `step` apart (and never a chord further than step / 2 from the arc)."""
+    cx, cy = x + m.i, y + m.j
+    r = math.hypot(m.i, m.j)
+    a0 = math.atan2(y - cy, x - cx)
+    a1 = math.atan2(m.y - cy, m.x - cx)
+    sweep = -((a0 - a1) % (2 * math.pi)) if m.cw else (a1 - a0) % (2 * math.pi)
+    if abs(sweep) < 1e-9:   # same start and end: a full circle
+        sweep = -2 * math.pi if m.cw else 2 * math.pi
+    n = max(2, math.ceil(abs(sweep) * r / step))
+    return [(cx + r * math.cos(a0 + sweep * k / n), cy + r * math.sin(a0 + sweep * k / n), k / n) for k in range(n + 1)]
+
+
+def cut_cells(tp, top, radius=0.0, cell=CELL):
+    """Grid cells the toolpath's cutting moves pass over (below the stock top), as (column, row).
+    Lines are walked; arcs (either way round, full circles and helixes) are sampled along their
+    real curve, not between their end points. radius (the bit's, in the toolpath's units) widens
+    every cell by the bit's reach, so two cuts side by side count as overlapping when the bits
+    would meet, not only when the paths cross."""
+    centres, x, y, z = set(), None, None, None
+    tol = 0.05 * cell / CELL   # in the job's units
     for m in tp.moves:
         if m.kind not in ("rapid", "feed", "arc"):
             continue
         nx = x if m.x is None else m.x
         ny = y if m.y is None else m.y
         nz = z if m.z is None else m.z
-        if m.kind != "rapid" and None not in (x, y, nx, ny, nz) and min(z if z is not None else nz, nz) < top - 0.05:
-            n = max(1, int(max(abs(nx - x), abs(ny - y)) / CELL))
-            for k in range(n + 1):
-                cells.add((int((x + (nx - x) * k / n) // CELL), int((y + (ny - y) * k / n) // CELL)))
+        if m.kind != "rapid" and None not in (x, y, nx, ny, nz) and min(z if z is not None else nz, nz) < top - tol:
+            if m.kind == "arc":
+                for px, py, _ in _arc_samples(x, y, m, cell * 0.5):
+                    centres.add((int(px // cell), int(py // cell)))
+            else:
+                n = max(1, int(max(abs(nx - x), abs(ny - y)) / cell))
+                for k in range(n + 1):
+                    centres.add((int((x + (nx - x) * k / n) // cell), int((y + (ny - y) * k / n) // cell)))
         x, y, z = nx, ny, nz
-    return cells
+    rc = min(MAX_DILATE, radius / cell) if radius > 0 else 0
+    if rc < 0.5:
+        return centres
+    offs = [(i, j) for i in range(-int(rc), int(rc) + 1) for j in range(-int(rc), int(rc) + 1) if i * i + j * j <= rc * rc]
+    return {(cx + i, cy + j) for cx, cy in centres for i, j in offs}
 
 
 def cut_box(tp, r):
@@ -1297,6 +1504,10 @@ def build(job: dict):
     """Returns (Toolpath, warnings). A step that can't be cut is left out and listed in
     tp.step_errors ({step, error, fix}); the rest still make G-code. Raises JobError only when no
     step can be cut, or the job itself is wrong."""
+    try:
+        check_job(job)   # NaN and infinity pass every range check, so they are refused up front
+    except NumericError as e:
+        raise JobError(str(e))
     units = job.get("units", "mm")
     safe_z = float(job.get("safe_z", 5))
     clearance = float(job.get("clearance", 1))
@@ -1332,7 +1543,7 @@ def build(job: dict):
         try:
             mod = ops.get(step["op"])
         except KeyError as e:
-            step_errors.append({"step": idx, "error": f"step {idx}: {e.args[0]}", "fix": None})
+            step_errors.append({"step": idx, "name": str(step.get("op")), "error": f"step {idx}: {e.args[0]}", "fix": None})
             continue
         label = f"step {idx} ({mod.META['name']})"
         try:
@@ -1340,7 +1551,7 @@ def build(job: dict):
                         stock_t, areas, warnings, notes, occupied, spans, stock_wd, arc_tol, slot, targets)
         except (ValueError, KeyError, TypeError) as e:   # ParamError is a ValueError
             msg = e.args[0] if e.args else e
-            step_errors.append({"step": idx, "error": f"{label}: {msg}", "fix": getattr(e, "fix", None)})
+            step_errors.append({"step": idx, "name": mod.META["name"], "error": f"{label}: {msg}", "fix": getattr(e, "fix", None)})
             tp.comment(f"{idx}: {mod.META['name']} LEFT OUT - {msg}")
             continue
         cur = cut
@@ -1376,12 +1587,12 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
     if params.get("rest_prev"):
         earlier_moves = list(tp.moves)
         ctx.earlier = lambda z, tol, cell: stock.cleared(earlier_moves, tools, ctx.top, z, tol, cell)
-    # an unchanged step (same op, settings, tool, heights - and the steps above, for an op that
+    # an unchanged step (same op, settings, tool, units, heights - and the steps above, for an op that
     # fits itself round them) is not generated again: editing one step reruns only that step
-    key = hash(json.dumps([mod.META["id"], params, vars(tool), safe_z, clearance, direction,
-                           areas if getattr(mod, "USES_PREV", False) else None,
-                           stock_wd if params.get("fill") else None, arc_tol, slot,
-                           [k for k, *_ in spans] if params.get("rest_prev") else None], sort_keys=True, default=str))
+    key = _digest(mod.META["id"], params, vars(tool), units, safe_z, clearance, direction,
+                  areas if getattr(mod, "USES_PREV", False) else None,
+                  stock_wd if params.get("fill") else None, arc_tol, slot,
+                  [k for k, *_ in spans] if params.get("rest_prev") else None)
     hit = _STEPS.get(key)
     if hit is None:
         sub = mod.generate(params, ctx)   # before anything goes into tp, so a failing step leaves no trace
@@ -1423,11 +1634,18 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
         if arc_tol:
             sub = arcfit.fit(sub, arc_tol, 1.0 if units == "mm" else 1 / 25.4)
         if slot < 0.999 and tool.kind in ("flat", "ball"):
-            sub = engage.ease(sub, tool.radius, ctx.top, slot, 1.0 if units == "mm" else 1 / 25.4)
+            eased = engage.ease(sub, tool.radius, ctx.top, slot, 1.0 if units == "mm" else 1 / 25.4)
+            if eased is sub and sub.moves:   # the model gave up (a step too large for its grid): say so
+                ctx.warn("full-width feed easing was skipped: this step is too large to model, so it keeps its feed")
+            sub = eased
+        problems = validate_moves(sub.moves, unit=1.0 if units == "mm" else 25.4)
+        if problems:   # a bad toolpath is left out like any step that can't be cut (and is never kept in the cache)
+            more = f" (and {len(problems) - 1} more)" if len(problems) > 1 else ""
+            raise ParamError(f"the toolpath it made can't be cut safely: {problems[0]['msg']}{more}")
         aims = [{"z": t["z"], "polys": [[_turn(x + mx, y + my, q, dx, dy) for x, y in poly] for poly in t["polys"]]}
                 for t in ctx.targets for q, dx, dy in copies]
         hit = (list(sub.moves), (sub.x, sub.y, sub.z), list(ctx.warnings), list(ctx.notes),
-               cut_cells(sub, ctx.top), cut_box(sub, tool.radius), aims)
+               cut_cells(sub, ctx.top, tool.radius, CELL if units == "mm" else CELL / 25.4), cut_box(sub, tool.radius), aims)
         if len(_STEPS) >= 48:
             _STEPS.pop(next(iter(_STEPS)))
         _STEPS[key] = hit
@@ -1482,6 +1700,10 @@ def _turn(x, y, q, dx, dy):
 
 def _finish(job, tp, notes, spans, areas, step_errors, targets=()):
     tp.spindle(0)
+    # the whole job once more, with the tool and spindle order: a fault here is the engine's, not a setting
+    problems = validate_moves(tp.moves, unit=1.0 if job.get("units", "mm") == "mm" else 25.4, check_state=True)
+    if problems:
+        raise JobError(f"internal check failed: {problems[0]['msg']}")
     # work zero: with a stock size, the machine can be zeroed on its centre or another corner
     zero = job.get("zero", "front-left")
     sw, sd = float(job.get("stock_w") or 0), float(job.get("stock_d") or 0)
@@ -1790,10 +2012,110 @@ def _rows(kinds, foot, need, span, a, avail_w, avail_h, res):
     return out
 
 
+EXTRA_CELLS = (0, 2, 4)   # extra margin (in raster cells) tried when the final check finds copies too close
+
+
+def _segments(tp, top, sag):
+    """The cutting centre line of a toolpath as straight segments (x0, y0, x1, y1). Arcs are split
+    into chords no further than sag from the arc."""
+    segs, x, y, z = [], None, None, None
+    for m in tp.moves:
+        if m.kind not in ("rapid", "feed", "arc"):
+            continue
+        nx = x if m.x is None else m.x
+        ny = y if m.y is None else m.y
+        nz = z if m.z is None else m.z
+        if m.kind != "rapid" and None not in (x, y, nx, ny, nz) and min(z, nz) < top - 0.05:
+            if m.kind == "arc":
+                cx, cy = x + m.i, y + m.j
+                r = math.hypot(m.i, m.j)
+                a0, a1 = math.atan2(y - cy, x - cx), math.atan2(ny - cy, nx - cx)
+                sweep = -((a0 - a1) % (2 * math.pi)) if m.cw else (a1 - a0) % (2 * math.pi)
+                if abs(sweep) < 1e-9:
+                    sweep = -2 * math.pi if m.cw else 2 * math.pi
+                da = 2 * math.acos(max(-1.0, 1 - sag / r)) if 0 < sag < r else math.pi / 4
+                n = max(2, math.ceil(abs(sweep) / max(da, 1e-3)))
+                px, py = x, y
+                for k in range(1, n + 1):
+                    a = a0 + sweep * k / n
+                    qx, qy = (nx, ny) if k == n else (cx + r * math.cos(a), cy + r * math.sin(a))
+                    segs.append((px, py, qx, qy))
+                    px, py = qx, qy
+            elif (nx, ny) != (x, y):
+                segs.append((x, y, nx, ny))
+        x, y, z = nx, ny, nz
+    return segs
+
+
+def _seg_dist(px, py, s):
+    x0, y0, x1, y1 = s
+    dx, dy = x1 - x0, y1 - y0
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 < 1e-18 else max(0.0, min(1.0, ((px - x0) * dx + (py - y0) * dy) / L2))
+    return math.hypot(px - (x0 + t * dx), py - (y0 + t * dy))
+
+
+def clearance(copies, top, need, step):
+    """The closest the cutting centre lines of different copies come to each other, checked
+    on the real geometry (not the raster the copies were placed with): points every `step` along
+    each copy against the other copies' segments. copies: toolpaths, already placed. Returns the
+    distance, less the most the sampling and the chords can hide (so it never reads too high),
+    or inf when no two copies come within `need`. Stops at the first pair that is too close."""
+    sag = step / 4
+    segs = [_segments(t, top, sag) for t in copies]
+    g = max(need, step * 4, 1e-6)
+    grid = {}
+    for ci, ss in enumerate(segs):
+        for k, (x0, y0, x1, y1) in enumerate(ss):
+            for gx in range(int(min(x0, x1) // g), int(max(x0, x1) // g) + 1):
+                for gy in range(int(min(y0, y1) // g), int(max(y0, y1) // g) + 1):
+                    grid.setdefault((gx, gy), []).append((ci, k))
+    best = math.inf
+    hidden = step / 2 + sag
+    for ci, ss in enumerate(segs):
+        for (x0, y0, x1, y1) in ss:
+            L = math.hypot(x1 - x0, y1 - y0)
+            n = max(1, math.ceil(L / step))
+            for j in range(n + 1):
+                px, py = x0 + (x1 - x0) * j / n, y0 + (y1 - y0) * j / n
+                gx, gy = int(px // g), int(py // g)
+                seen = set()
+                for ax in (gx - 1, gx, gx + 1):
+                    for ay in (gy - 1, gy, gy + 1):
+                        for cj, k in grid.get((ax, ay), ()):
+                            if cj != ci and (cj, k) not in seen:
+                                seen.add((cj, k))
+                                d = _seg_dist(px, py, segs[cj][k])
+                                if d < best:
+                                    best = d
+                                    if best - hidden < need - 1e-6:
+                                        return best - hidden
+    return best - hidden if best < math.inf else math.inf
+
+
 def nest(sub, top, radius, gap, avail_w, avail_h, safe_z, box_fn, turn=False):
     """Copies of sub packed into avail_w x avail_h from sub's own corner. Returns (toolpath, count, how,
     [(quarter turns, dx, dy) per copy])
-    or None if the part doesn't fit at all."""
+    or None if the part doesn't fit at all - or if the placement fails the final check.
+
+    The raster placement is only an estimate of where copies may sit, so every placement is checked
+    on the real geometry (clearance()): the cut centre lines of two copies must stay 2 x the bit
+    radius + the gap apart, to a conservative tolerance. A placement that fails is tried again with
+    more margin; if that fails too, None comes back and the job falls back to the plain grid."""
+    for extra in EXTRA_CELLS:
+        got = _nest_once(sub, top, radius, gap, avail_w, avail_h, safe_z, box_fn, turn, extra)
+        if got is None:
+            return None
+        out, n, label, where, (placed, res) = got
+        if n < 2:
+            return out, n, label, where
+        need = 2 * radius + gap
+        if clearance(placed, top, need, max(0.1, res / 2)) >= need - 1e-6:
+            return out, n, label, where
+    return None
+
+
+def _nest_once(sub, top, radius, gap, avail_w, avail_h, safe_z, box_fn, turn, extra):
     variants = {}
     base = absolute(sub)
     b0 = box_fn(base, radius)
@@ -1806,7 +2128,7 @@ def nest(sub, top, radius, gap, avail_w, avail_h, safe_z, box_fn, turn=False):
         variants[name] = (t, b[2] - b[0], b[3] - b[1], quarter, b[0], b[1])
     longest = max(b0[2] - b0[0], b0[3] - b0[1])
     res = max(0.25, longest / MAX_CELLS)
-    gap_cells = int(math.ceil(gap / res)) + 1
+    gap_cells = int(math.ceil(gap / res)) + 1 + extra
     pad = int(math.ceil(radius / res)) + gap_cells + 3
     foot = {k: Footprint(t, top, radius, res, pad, gap_cells, w, h) for k, (t, w, h, *_) in variants.items()}
     span = max(f.width for f in foot.values()) + pad
@@ -1828,16 +2150,107 @@ def nest(sub, top, radius, gap, avail_w, avail_h, safe_z, box_fn, turn=False):
         rows.setdefault(yc, []).append((xc, kind))
     out = Toolpath()
     where = []   # (quarter turns, dx, dy): a copy = the part turned, then moved
+    placed = []
     for n, yc in enumerate(sorted(rows)):
         line = sorted(rows[yc], reverse=n % 2 == 1)
         for xc, kind in line:
             t = _moved(variants[kind][0], b0[0] + xc * res, b0[1] + yc * res)
+            placed.append(t)
             v = variants[kind]
             where.append((v[3], b0[0] + xc * res - v[4], b0[1] + yc * res - v[5]))
             if out.moves:
                 out.rapid(z=safe_z)
             out.extend(t)
-    return out, len(spots), label, where
+    return out, len(spots), label, where, (placed, res)
+</script>
+<script type="text/x-python" data-path="cheeseshop/core/numeric.py">
+"""One place that decides whether a number may enter the engine.
+
+NaN and infinity get through almost every range check: `nan < 0` and `nan > 100` are both
+False, so a limit like "feed must be positive" lets NaN pass silently, and G-code with `XNaN`
+in it is the result. Everything that takes numbers from outside (a job file, the API, the
+page) goes through here, and the toolpath is checked again before it is posted.
+"""
+from __future__ import annotations
+import math
+
+
+class NumericError(ValueError):
+    """A number that is NaN, infinite or not a number at all. `path` says where it was found."""
+    def __init__(self, msg, path=""):
+        super().__init__(msg)
+        self.path = path
+        self.fix = None
+
+
+def finite(v, label="value"):
+    """v as a float, or NumericError when it is NaN, +/-infinity or not a number."""
+    if isinstance(v, bool):
+        raise NumericError(f"{label}: '{v}' is not a number", label)
+    try:
+        f = float(v)
+    except (TypeError, ValueError, OverflowError):
+        raise NumericError(f"{label}: '{v}' is not a number", label)
+    if not math.isfinite(f):
+        raise NumericError(f"{label}: '{v}' is not a finite number (NaN and infinity are not allowed)", label)
+    return f
+
+
+def walk(obj, path="job"):
+    """Every number anywhere inside a job (dicts, lists, tuples), with where it is.
+    Text that reads as NaN / inf ('nan', 'Infinity') is found too, because float() accepts it."""
+    if isinstance(obj, bool):
+        return
+    if isinstance(obj, float):
+        yield path, obj
+    elif isinstance(obj, int):
+        return
+    elif isinstance(obj, str):
+        s = obj.strip().lower().lstrip("+-")
+        if s in ("nan", "inf", "infinity"):
+            yield path, obj
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in ("data", "text"):   # a loaded picture (base64) or file: long text, never a setting
+                continue
+            yield from walk(v, f"{path}.{k}")
+    elif isinstance(obj, (list, tuple)):
+        for i, v in enumerate(obj):
+            yield from walk(v, f"{path}[{i}]")
+
+
+def check_job(job):
+    """Raises NumericError for the first non-finite number in a job (machine settings, tools,
+    stock, every step's settings and points)."""
+    for path, v in walk(job):
+        if isinstance(v, str):
+            raise NumericError(f"{path}: '{v}' is not a finite number (NaN and infinity are not allowed)", path)
+        if not math.isfinite(v):
+            raise NumericError(f"{path}: {v} is not a finite number (NaN and infinity are not allowed)", path)
+
+
+def moves_finite(moves):
+    """Index and a description of the first move with a NaN / infinite value, or None.
+    Cheap enough for every generated step: one pass over the moves."""
+    isf = math.isfinite
+    for i, m in enumerate(moves):
+        k = m.kind
+        if k == "feed" or k == "rapid":
+            vals = (m.x, m.y, m.z) if k == "rapid" else (m.x, m.y, m.z, m.f)
+        elif k == "arc":
+            vals = (m.x, m.y, m.z, m.i, m.j, m.f)
+        elif k == "dwell":
+            vals = (m.seconds,)
+        elif k == "spindle":
+            vals = (m.rpm,)
+        elif k == "tool":
+            vals = (m.diameter, m.angle)
+        else:
+            continue
+        for v in vals:
+            if v is not None and not isf(v):
+                return i, f"{k} move {i + 1} has a value that is not a finite number ({v})"
+    return None
 </script>
 <script type="text/x-python" data-path="cheeseshop/core/paths.py">
 """Shared toolpath building blocks."""
@@ -1950,6 +2363,7 @@ def engrave_segments(tp, ctx, segs, depth, stepdown, feed, plunge):
 <script type="text/x-python" data-path="cheeseshop/core/schema.py">
 """Parameter schema. Ops declare PARAMS; the UI builds forms from it."""
 from __future__ import annotations
+import math
 
 NUMERIC = {"length", "feed", "rpm", "number", "percent", "angle", "time"}
 TYPES = NUMERIC | {"int", "bool", "choice", "points", "text", "longtext", "file", "image", "font"}
@@ -1994,6 +2408,8 @@ def parse_points(v):
             pts.append((float(parts[0]), float(parts[1])))
     if not pts:
         raise ParamError("at least one point is required")
+    if not all(math.isfinite(c) for p in pts for c in p):
+        raise ParamError("a point is not a finite number (NaN and infinity are not allowed)")
     return pts
 
 
@@ -2030,8 +2446,13 @@ def _coerce(name, spec, v):
     try:
         if t in NUMERIC:
             v = float(v)
+            if not math.isfinite(v):
+                raise ParamError(f"{label}: '{v}' is not a finite number (NaN and infinity are not allowed)")
         elif t == "int":
-            v = int(float(v))
+            f = float(v)
+            if not math.isfinite(f):
+                raise ParamError(f"{label}: '{v}' is not a finite number (NaN and infinity are not allowed)")
+            v = int(f)
         elif t == "bool":
             v = v in (True, 1, "1", "true", "True", "on", "yes")
         elif t == "choice":
@@ -2048,7 +2469,7 @@ def _coerce(name, spec, v):
             v = _font(label, v)
     except ParamError:
         raise
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ParamError(f"{label}: '{v}' is not a valid {t}")
     if t in NUMERIC or t == "int":
         lo, hi = spec.get("min"), spec.get("max")
@@ -2619,6 +3040,7 @@ files with Node.js (set CHEESESHOP_ENGINES to the folder holding them; default: 
 toolpath moves, so previews, posts, tool changes and time estimates work as for any op.
 """
 from __future__ import annotations
+import hashlib
 import json
 import math
 import os
@@ -2713,7 +3135,7 @@ def to_toolpath(text, ctx, dx=0.0, dy=0.0, safe_above=None):
     """Read G0/G1/G2/G3 moves (absolute mm, Z0 = stock top) into a Toolpath shifted by dx, dy.
     Spindle, tool, dwell, unit and mode words are left to the job. Rapids at or above
     `safe_above` (the engine's own safe height) go to the job's safe Z instead."""
-    key = (hash(text), len(text), ctx.safe_z, ctx.top, dx, dy, safe_above)
+    key = (hashlib.sha1(text.encode("utf-8")).hexdigest(), len(text), ctx.safe_z, ctx.top, dx, dy, safe_above)
     hit = _PARSED.get(key)
     if hit is None:
         hit = _parse(text, ctx, dx, dy, safe_above)
@@ -10244,6 +10666,14 @@ def get(name):
 <script type="text/x-python" data-path="cheeseshop/post/base.py">
 """Post-processor base: walks the IR and emits G-code with modal suppression."""
 from __future__ import annotations
+import math
+
+# An arc is checked by the controller with the numbers as written: it takes the previous written point
+# as the start, the centre as start + I J, and refuses the arc when the end is further from the centre
+# than the start by more than 0.005 mm (and 0.1 % of the radius). Rounding three numbers to the output
+# precision (0.0001 in is 0.0025 mm each) can use up most of that, so I and J are picked on the output
+# grid to keep the written arc as round as it can be.
+ARC_SAFE_MM = 0.002   # a plain rounding that is already this good is left alone
 
 
 class Post:
@@ -10348,12 +10778,42 @@ class Post:
     def dwell(self, m):
         return [f"G4 P{self.n(m.seconds)}"]
 
+    def _centre(self, sx, sy, m):
+        """I and J as written. The plain rounding of the centre offset, unless the arc as the controller
+        reads it (rounded start, rounded end, rounded I J) would be off its circle by more than
+        ARC_SAFE_MM: then the nearest I J on the output grid that makes it roundest."""
+        i, j = self.n(m.i), self.n(m.j)
+        if sx is None or sy is None:
+            return i, j
+        unit = 1.0 if self.units == "mm" else 25.4
+        sxr, syr = float(self.n(sx)), float(self.n(sy))
+        exr, eyr = float(self.n(m.x)), float(self.n(m.y))
+
+        def err(ii, jj):
+            return abs(math.hypot(ii, jj) - math.hypot(exr - (sxr + ii), eyr - (syr + jj)))
+
+        if err(float(i), float(j)) * unit <= ARC_SAFE_MM:
+            return i, j
+        step = 10.0 ** -self.dec
+        # the exact centre, measured from the start the controller will see
+        i0, j0 = (sx + m.i) - sxr, (sy + m.j) - syr
+        bi, bj = round(i0 / step), round(j0 / step)
+        best = None
+        for a in (-1, 0, 1):
+            for b in (-1, 0, 1):
+                ii, jj = (bi + a) * step, (bj + b) * step
+                key = (round(err(ii, jj) * unit, 9), math.hypot(ii - i0, jj - j0))
+                if best is None or key < best[0]:
+                    best = (key, ii, jj)
+        return self.n(best[1]), self.n(best[2])
+
     # -- main --
-    def emit(self, tp, title="cheeseshop", cache=None):
+    def emit(self, tp, title="cheeseshop", cache=None, banner=()):
         """G-code for the whole toolpath. With a cache dict and tp.spans (from the job builder),
         each step is written from a fresh modal state - so its text doesn't depend on what came
-        before it - and kept for the next run."""
-        out = self.header(title)
+        before it - and kept for the next run. banner: lines of warning put in comments at the very
+        top (an incomplete job says so in the file itself, which outlives any message on screen)."""
+        out = [self.comment(" ".join(str(b).split())[:200]) for b in banner] + self.header(title)
         i = 0
         for key, i0, i1 in (getattr(tp, "spans", None) or []) if cache is not None else []:
             self._moves(tp.moves[i:i0], out)
@@ -10393,7 +10853,8 @@ class Post:
                 if m.z is not None and (pos[2] is None or abs(m.z - pos[2]) > 1e-9):
                     words.append(f"Z{self.n(m.z)}")
                     pos[2] = m.z
-                words += [f"I{self.n(m.i)}", f"J{self.n(m.j)}"]
+                i_s, j_s = self._centre(pos[0], pos[1], m)
+                words += [f"I{i_s}", f"J{j_s}"]
                 if m.f != last_f:
                     words.append(f"F{self.n(m.f)}")
                     last_f = m.f
@@ -25229,6 +25690,13 @@ function cheeseHost(post) {
         return { k: sg.k, t: sg.t, p: a };
       });
       post({ type: "result", id: m.id, ms: performance.now() - t0, result: r }, transfer);
+    } else if (m.type === "check") {   // the scanner on finished G-code, for the export guard: only what it found
+      let issues = null;
+      try {
+        const r = GScan.scan(m.text, JSON.parse(m.opts));
+        issues = (r.scan?.issues || []).filter(i => i.sev === "error" && i.n > 0).map(i => ({ id: i.id, title: i.title, n: i.n, line: i.lines?.[0]?.[0] || null }));
+      } catch (err) { issues = null; }
+      post({ type: "checked", id: m.id, issues });
     } else if (m.type === "run") {
       const t0 = performance.now(), transfer = [];
       let r;
@@ -25263,6 +25731,7 @@ function bootFailed(msg) {
 function onHost(m) {
   if (m.type === "alive") { alive = true; return; }
   if (m.type === "split") return splitDone(m.result);
+  if (m.type === "checked") { const f = checkWait[m.id]; if (f) { delete checkWait[m.id]; f(m.issues); } return; }
   if (m.type === "ready") {
     const meta = JSON.parse(m.meta);
     OPS = meta.ops; POSTS = meta.posts;
@@ -26763,13 +27232,51 @@ function showCode(lines) {
   if (b < lines.length) out.push(`<span class="c">(… ${lines.length - b} more lines in the download)</span>`);
   g.innerHTML = out.join("\n");
 }
+/* ---------- Export guard ---------- */
+// Nothing leaves the page as a finished file when the job is incomplete (steps left out because they
+// couldn't be cut) or when the G-code scanner finds errors a controller would stop on. The operator
+// is shown what, and has to say yes for each export; the answer is never remembered. An incomplete
+// file also says so in its first lines and in its file name.
+let checkSeq = 0;
+const checkWait = {};
+function checkGcode(text) {   // the scanner's errors in this G-code (null when it couldn't run)
+  return new Promise(resolve => {
+    if (!worker || !text) return resolve(null);
+    const id = ++checkSeq;
+    checkWait[id] = resolve;
+    setTimeout(() => { if (checkWait[id]) { delete checkWait[id]; resolve(null); } }, 20000);
+    worker.postMessage({ type: "check", id, text, opts: JSON.stringify({ post: job.post || "grbl", z0: "top", stock_t: +job.stock_t || 0,
+      safe_z: job.safe_z ?? 5, clear: job.clearance ?? 1, max_feed: job.rapid_rate || 3000, job_tools: job.tools }) });
+  });
+}
+function incompleteList(r) { return (r?.incomplete || []).map(e => `• ${e.error}`); }
+async function exportOk(what, text, incomplete) {
+  if (scanOn) return true;   // the scanner page works on files made elsewhere
+  const lines = incomplete ? incompleteList({ incomplete }) : incompleteList(result);
+  const found = [];
+  for (const t of [].concat(text ?? result?.gcode)) found.push(...((await checkGcode(t)) || []));   // each file on its own
+  const where = i => i.n > 1 ? ` (${i.n} places${i.line ? `, first at line ${i.line}` : ""})` : i.line ? ` (line ${i.line})` : "";
+  const scanned = found.map(i => `• ${i.title}${where(i)}`);
+  if (!lines.length && !scanned.length) return true;
+  const msg = (lines.length ? `This job is INCOMPLETE. These steps are NOT in the G-code:\n${lines.join("\n")}\n\n` : "") +
+    (scanned.length ? `The G-code scanner found errors a machine would stop on:\n${scanned.join("\n")}\n\n` : "") +
+    `${what} anyway? ${lines.length ? "The file is marked incomplete in its first lines and in its name." : ""}`;
+  return confirm(msg);
+}
+const markIncomplete = (name, incomplete) => (incomplete ?? result?.incomplete)?.length ? name.replace(/(\.[A-Za-z0-9]+)$/, "_INCOMPLETE$1") : name;
+
 $("#send").addEventListener("click", () => sendFluid());
 $("#resume").addEventListener("click", () => resumeJob());
 $("#perbit").addEventListener("click", () => perBit());
 $("#sheet").addEventListener("click", () => setupSheet());
-$("#dl").addEventListener("click", () => result?.ok && (scanOn ? scanSave() : download(fileName("nc"), result.gcode, "text/plain")));
+$("#dl").addEventListener("click", async () => {
+  if (!result?.ok) return;
+  if (scanOn) return scanSave();
+  if (await exportOk("Save it")) download(markIncomplete(fileName("nc")), result.gcode, "text/plain");
+});
 $("#copy").addEventListener("click", async () => {
   if (!result?.ok) return;
+  if (!scanOn && !(await exportOk("Copy it"))) return;
   const c = $("#copy");
   try { await navigator.clipboard.writeText(result.gcode); c.title = "Copied"; }
   catch (e) { const r = document.createRange(); r.selectNodeContents($("#gcode")); getSelection().removeAllRanges(); getSelection().addRange(r); c.title = "Selected"; }
@@ -27145,12 +27652,14 @@ function perBit() {
   if (!api || !result?.ok || scanOn) return;
   worker.postMessage({ type: "split", job: JSON.stringify(job), post: job.post || "grbl" });
 }
-function splitDone(r) {
+async function splitDone(r) {
   if (!r.ok) return OutputFolder.toast("Couldn't make the files: " + r.error);
   if (r.files.length < 2) return OutputFolder.toast("This job uses one bit: the .nc button saves it");
+  const inc = r.files.flatMap(f => f.incomplete || []);
+  if (!await exportOk("Save the files", r.files.map(f => f.gcode), inc)) return;
   const base = fileName("zip").replace(/\.zip$/, ""), enc = new TextEncoder();
-  const files = r.files.map(f => ({ name: `${base}_${f.part}-T${f.tool}-${slugify(f.tool_name, 14) || "bit"}.nc`, data: enc.encode(f.gcode) }));
-  download(base + ".zip", zipFiles(files), "application/zip");
+  const files = r.files.map(f => ({ name: markIncomplete(`${base}_${f.part}-T${f.tool}-${slugify(f.tool_name, 14) || "bit"}.nc`, f.incomplete), data: enc.encode(f.gcode) }));
+  download(markIncomplete(base + ".zip", inc), zipFiles(files), "application/zip");
 }
 
 /* ---------- Send to FluidNC ---------- */
@@ -27158,13 +27667,14 @@ function splitDone(r) {
 // read from another site's page, so the SD card's list is asked for afterwards to check.
 async function sendFluid(over) {
   if (!over && !result?.ok) return;
+  if (!over && !(await exportOk("Send it"))) return;
   const host = String(job.fluid_host || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
   if (!host) {
     if (scanOn) setScan(false);
     section = "setup"; renderJob(); showTab("job"); $('[data-path="fluid_host"]')?.focus();
     return OutputFolder.toast("Type the machine's address in Machine (FluidNC address), then Send");
   }
-  const name = over ? over.name : scanOn ? scanName() : fileName("nc"), text = over ? over.text : result.gcode;
+  const name = over ? over.name : scanOn ? scanName() : markIncomplete(fileName("nc")), text = over ? over.text : result.gcode;
   if (location.protocol === "https:") {   // an https page may not call a plain-http address on your network
     await download(name, text, "text/plain");
     window.open("http://" + host + "/", "_blank");
@@ -27193,6 +27703,7 @@ async function sendFluid(over) {
 async function resumeJob() {
   const text = result?.ok && result.gcode ? result.gcode : scanOn ? scanFile?.text || "" : "";
   if (!text) return OutputFolder.toast("Nothing to resume: make the G-code first");
+  if (!scanOn && !(await exportOk("Make the resume file"))) return;
   const spec = prompt("Resume from where it stopped:\n  a line number (1234)\n  a step (s3)\n  or FluidNC's progress (47.5%: from its screen or web page, backed up 20 lines)", "");
   if (spec == null || !spec.trim()) return;
   const w = Resume.where(text, spec);
@@ -27201,7 +27712,7 @@ async function resumeJob() {
   const base = (scanOn ? scanName() : fileName("nc")).replace(/\.(nc|gcode|ngc|tap|txt)$/i, "");
   const r = Resume.from(text, w.line, { name: job.name || base, plunge: scanOn ? 0 : +t.plunge || 0, spinup: +job.spinup || 3 });
   if (r.error) return OutputFolder.toast(r.error);
-  const name = `${base}_resume-L${r.line}.nc`;
+  const name = markIncomplete(`${base}_resume-L${r.line}.nc`);
   await download(name, r.text, "text/plain");
   const host = String(job.fluid_host || "").trim();
   if (host && location.protocol !== "https:") await sendFluid({ name, text: r.text });

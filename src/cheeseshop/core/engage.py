@@ -5,7 +5,23 @@ ring of a pocket, a profile groove, the way into a corner) runs at `pct` of it, 
 line between them for anything from half width to full width. Long moves whose engagement
 changes are split where it does; arcs take the feed of their worst point. Ramps and plunges
 keep their own feed. The model starts from untouched stock at the step's top, so each step is
-judged on its own."""
+judged on its own.
+
+What the model is, and is not (read before trusting it):
+- It only ever slows the feed: never above the programmed one, never below `pct` of it (the page
+  limits pct to 20-100 %; 100 = off, and off is the default). A wrong estimate costs time or a
+  little finish, it can't speed a cut up.
+- Engagement is the share of the bit's width that has wood above the cut floor, from a grid of
+  heights about a sixth of the bit's radius per cell (0.1 mm at the finest), measured over the last
+  bit radius of travel. Resolution is therefore about 1/6 of the radius; tiny bits are limited by
+  the 0.1 mm floor on the cell size, and a bit smaller than a cell reads as one cell.
+- The bit is a flat disc whatever its shape, so ball nose and V-bits are judged by the width at the
+  floor, not by their real cutting width at a depth. The job applies it to flat and ball only.
+- It knows only this step's own earlier moves, not what earlier steps cut (a rest-machined or
+  re-cut area reads as full wood and is slowed more than it needs to be: safe, not optimal).
+- Depth of cut is not measured, only width. A deep pass at light width keeps its feed.
+- Arcs take the slowest feed of any point along them. Ramps and plunges keep their own feed.
+- A step too large for the grid (about 6 million cells) is left alone; the job says so."""
 from __future__ import annotations
 import math
 from .ir import Toolpath, Feed, Arc

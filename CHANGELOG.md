@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.16.0 (2026-12-20)
+
+Safety and correctness work on the CAM engine. No operation changed what it cuts; the engine now
+refuses, says so, or checks more where it used to pass things through.
+
+- **Incomplete jobs can't leave by accident.** When a step is left out (it couldn't be cut), saving
+  the .nc, copying it, sending it to FluidNC, the one-file-per-bit zip and Resume all stop and list
+  what is missing with each error message; you have to say yes, each time (nothing is remembered).
+  The file says `INCOMPLETE JOB` in its first lines, names the steps left out, and the file name
+  gets `_INCOMPLETE`. The command line (`cheeseshop run`) writes nothing for an incomplete job unless
+  `--allow-incomplete`; `api.require_complete(result)` is the same guard for code.
+- **G-code scanner at export.** The same scanner as the Scan page runs on the G-code at the moment of
+  export; any error a controller would stop on is listed in the same question.
+- **NaN and infinity are refused everywhere** (job files, settings, points, tools, machine limits, the
+  API). They used to pass every "must be positive / at most" test, because both comparisons are false
+  for NaN, and could reach the G-code as `XNaN`. One module (`core/numeric.py`) decides.
+- **Toolpath validation before posting.** Every step's moves are checked: finite numbers, positive
+  feeds, arcs that start somewhere, have a real centre and end on their circle to the controller's own
+  limit (GRBL / FluidNC refuse the move if the end is more than 0.005 mm and 0.1 % of the radius off),
+  non-negative dwells. A step that fails is left out and listed like any other. The whole job is
+  checked for tool and spindle order (no cut before a tool is loaded, none after the spindle stopped).
+- **Arcs after rounding.** The post picks I and J on the output grid so the arc the controller reads
+  (rounded start, rounded end, rounded I J) stays round: arcs written in inches, which round three
+  numbers to 0.0025 mm each, were up to 0.0048 mm off against the 0.005 limit; now at most 0.003.
+- **Overlap warnings follow the real arcs.** The "cuts where step N already cut" check used to join
+  an arc's start to its end with a straight line; it now follows the arc (either way round, full
+  circles, helixes), counts the bit's reach, and grids inch jobs in inches (it used 2 inch cells).
+- **Step cache keys are stable.** The key was Python's `hash()` of text, which changes every run, and
+  it ignored the units. It is now a sha256 of the canonical inputs plus the engine version, with the
+  units included. The G-code parse cache of bridged engines uses a digest too.
+- **Tight nesting is checked on the real geometry.** After the raster places the copies, the cut
+  lines of different copies are measured against each other (arcs included): they must stay 2 x bit
+  radius + the gap apart, with the check's own sampling error taken off. A placement that fails is
+  tried again with more margin, then falls back to the plain grid.
+- **Full-width feed easing** says when it skipped a step too large to model, and its limits are
+  written at the top of `core/engage.py`.
+- Tests: `tests/t_core.py` (no extra dependencies; randomised checks use fixed seeds) runs in
+  `build.py --test`: non-finite numbers, validation rules, the incomplete-job guard, cache keys and
+  invalidation (tool, units, stock, direction, arc fitting, full-width feed, steps before a rest
+  step), determinism of three old jobs (`tests/fixtures/jobs`), arc overlap cells, nesting of stars,
+  L shapes, discs and a crescent, engagement easing at the grid's edge and for tiny bits, and a
+  round trip of the posted G-code against the toolpath for three posts.
+
 ## 0.15.1 (2026-12-20)
 
 - **Uncut wood in the Sim view.** Sim now shows the whole stock block when the stock has a size:

@@ -1,5 +1,13 @@
 """Post-processor base: walks the IR and emits G-code with modal suppression."""
 from __future__ import annotations
+import math
+
+# An arc is checked by the controller with the numbers as written: it takes the previous written point
+# as the start, the centre as start + I J, and refuses the arc when the end is further from the centre
+# than the start by more than 0.005 mm (and 0.1 % of the radius). Rounding three numbers to the output
+# precision (0.0001 in is 0.0025 mm each) can use up most of that, so I and J are picked on the output
+# grid to keep the written arc as round as it can be.
+ARC_SAFE_MM = 0.002   # a plain rounding that is already this good is left alone
 
 
 class Post:
@@ -104,12 +112,42 @@ class Post:
     def dwell(self, m):
         return [f"G4 P{self.n(m.seconds)}"]
 
+    def _centre(self, sx, sy, m):
+        """I and J as written. The plain rounding of the centre offset, unless the arc as the controller
+        reads it (rounded start, rounded end, rounded I J) would be off its circle by more than
+        ARC_SAFE_MM: then the nearest I J on the output grid that makes it roundest."""
+        i, j = self.n(m.i), self.n(m.j)
+        if sx is None or sy is None:
+            return i, j
+        unit = 1.0 if self.units == "mm" else 25.4
+        sxr, syr = float(self.n(sx)), float(self.n(sy))
+        exr, eyr = float(self.n(m.x)), float(self.n(m.y))
+
+        def err(ii, jj):
+            return abs(math.hypot(ii, jj) - math.hypot(exr - (sxr + ii), eyr - (syr + jj)))
+
+        if err(float(i), float(j)) * unit <= ARC_SAFE_MM:
+            return i, j
+        step = 10.0 ** -self.dec
+        # the exact centre, measured from the start the controller will see
+        i0, j0 = (sx + m.i) - sxr, (sy + m.j) - syr
+        bi, bj = round(i0 / step), round(j0 / step)
+        best = None
+        for a in (-1, 0, 1):
+            for b in (-1, 0, 1):
+                ii, jj = (bi + a) * step, (bj + b) * step
+                key = (round(err(ii, jj) * unit, 9), math.hypot(ii - i0, jj - j0))
+                if best is None or key < best[0]:
+                    best = (key, ii, jj)
+        return self.n(best[1]), self.n(best[2])
+
     # -- main --
-    def emit(self, tp, title="cheeseshop", cache=None):
+    def emit(self, tp, title="cheeseshop", cache=None, banner=()):
         """G-code for the whole toolpath. With a cache dict and tp.spans (from the job builder),
         each step is written from a fresh modal state - so its text doesn't depend on what came
-        before it - and kept for the next run."""
-        out = self.header(title)
+        before it - and kept for the next run. banner: lines of warning put in comments at the very
+        top (an incomplete job says so in the file itself, which outlives any message on screen)."""
+        out = [self.comment(" ".join(str(b).split())[:200]) for b in banner] + self.header(title)
         i = 0
         for key, i0, i1 in (getattr(tp, "spans", None) or []) if cache is not None else []:
             self._moves(tp.moves[i:i0], out)
@@ -149,7 +187,8 @@ class Post:
                 if m.z is not None and (pos[2] is None or abs(m.z - pos[2]) > 1e-9):
                     words.append(f"Z{self.n(m.z)}")
                     pos[2] = m.z
-                words += [f"I{self.n(m.i)}", f"J{self.n(m.j)}"]
+                i_s, j_s = self._centre(pos[0], pos[1], m)
+                words += [f"I{i_s}", f"J{j_s}"]
                 if m.f != last_f:
                     words.append(f"F{self.n(m.f)}")
                     last_f = m.f

@@ -1,12 +1,15 @@
 """A job = machine settings + tool table + ordered op steps."""
 from __future__ import annotations
+import hashlib
 import json
+import math
 from dataclasses import replace
-from .ir import Toolpath
+from .ir import Toolpath, validate as validate_moves
 from .context import Ctx, Tool
 from .schema import validate, ParamError
+from .numeric import check_job, NumericError
 from . import arcfit, engage, nest, stock
-from .. import ops
+from .. import ops, __version__
 
 
 class JobError(ValueError):
@@ -88,24 +91,65 @@ def replicate(sub, nx, ny, px, py, safe_z):
 
 
 CELL = 2.0   # mm, grid for the overlap check
-_STEPS = {}  # generated steps, by everything that shapes them (see build)
+MAX_DILATE = 3   # cells: the bit's reach is added to the footprint up to this far (6 mm radius; wider bits are capped)
+_STEPS = {}  # generated steps, by everything that shapes them (see step_key)
 
 
-def cut_cells(tp, top):
-    """Grid cells the toolpath's cutting moves pass over (below the stock top)."""
-    cells, x, y, z = set(), None, None, None
+def _digest(*parts):
+    """A stable key for the things that shape a step: the same in every run of the program and
+    every browser session (Python's own hash() of text changes from one run to the next, so it is
+    no use for a key that is kept or compared between sessions), and it changes with the engine
+    version, so a new release never reuses a step an old one made."""
+    def canon(o):
+        if isinstance(o, (set, frozenset)):
+            return sorted(o, key=repr)
+        return repr(o)
+    blob = json.dumps([__version__, 2, *parts], sort_keys=True, separators=(",", ":"), default=canon, allow_nan=False)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _arc_samples(x, y, m, step):
+    """Points along an arc that starts at (x, y): clockwise or anticlockwise, a full circle when it
+    ends where it began, at most `step` apart (and never a chord further than step / 2 from the arc)."""
+    cx, cy = x + m.i, y + m.j
+    r = math.hypot(m.i, m.j)
+    a0 = math.atan2(y - cy, x - cx)
+    a1 = math.atan2(m.y - cy, m.x - cx)
+    sweep = -((a0 - a1) % (2 * math.pi)) if m.cw else (a1 - a0) % (2 * math.pi)
+    if abs(sweep) < 1e-9:   # same start and end: a full circle
+        sweep = -2 * math.pi if m.cw else 2 * math.pi
+    n = max(2, math.ceil(abs(sweep) * r / step))
+    return [(cx + r * math.cos(a0 + sweep * k / n), cy + r * math.sin(a0 + sweep * k / n), k / n) for k in range(n + 1)]
+
+
+def cut_cells(tp, top, radius=0.0, cell=CELL):
+    """Grid cells the toolpath's cutting moves pass over (below the stock top), as (column, row).
+    Lines are walked; arcs (either way round, full circles and helixes) are sampled along their
+    real curve, not between their end points. radius (the bit's, in the toolpath's units) widens
+    every cell by the bit's reach, so two cuts side by side count as overlapping when the bits
+    would meet, not only when the paths cross."""
+    centres, x, y, z = set(), None, None, None
+    tol = 0.05 * cell / CELL   # in the job's units
     for m in tp.moves:
         if m.kind not in ("rapid", "feed", "arc"):
             continue
         nx = x if m.x is None else m.x
         ny = y if m.y is None else m.y
         nz = z if m.z is None else m.z
-        if m.kind != "rapid" and None not in (x, y, nx, ny, nz) and min(z if z is not None else nz, nz) < top - 0.05:
-            n = max(1, int(max(abs(nx - x), abs(ny - y)) / CELL))
-            for k in range(n + 1):
-                cells.add((int((x + (nx - x) * k / n) // CELL), int((y + (ny - y) * k / n) // CELL)))
+        if m.kind != "rapid" and None not in (x, y, nx, ny, nz) and min(z if z is not None else nz, nz) < top - tol:
+            if m.kind == "arc":
+                for px, py, _ in _arc_samples(x, y, m, cell * 0.5):
+                    centres.add((int(px // cell), int(py // cell)))
+            else:
+                n = max(1, int(max(abs(nx - x), abs(ny - y)) / cell))
+                for k in range(n + 1):
+                    centres.add((int((x + (nx - x) * k / n) // cell), int((y + (ny - y) * k / n) // cell)))
         x, y, z = nx, ny, nz
-    return cells
+    rc = min(MAX_DILATE, radius / cell) if radius > 0 else 0
+    if rc < 0.5:
+        return centres
+    offs = [(i, j) for i in range(-int(rc), int(rc) + 1) for j in range(-int(rc), int(rc) + 1) if i * i + j * j <= rc * rc]
+    return {(cx + i, cy + j) for cx, cy in centres for i, j in offs}
 
 
 def cut_box(tp, r):
@@ -134,6 +178,10 @@ def build(job: dict):
     """Returns (Toolpath, warnings). A step that can't be cut is left out and listed in
     tp.step_errors ({step, error, fix}); the rest still make G-code. Raises JobError only when no
     step can be cut, or the job itself is wrong."""
+    try:
+        check_job(job)   # NaN and infinity pass every range check, so they are refused up front
+    except NumericError as e:
+        raise JobError(str(e))
     units = job.get("units", "mm")
     safe_z = float(job.get("safe_z", 5))
     clearance = float(job.get("clearance", 1))
@@ -169,7 +217,7 @@ def build(job: dict):
         try:
             mod = ops.get(step["op"])
         except KeyError as e:
-            step_errors.append({"step": idx, "error": f"step {idx}: {e.args[0]}", "fix": None})
+            step_errors.append({"step": idx, "name": str(step.get("op")), "error": f"step {idx}: {e.args[0]}", "fix": None})
             continue
         label = f"step {idx} ({mod.META['name']})"
         try:
@@ -177,7 +225,7 @@ def build(job: dict):
                         stock_t, areas, warnings, notes, occupied, spans, stock_wd, arc_tol, slot, targets)
         except (ValueError, KeyError, TypeError) as e:   # ParamError is a ValueError
             msg = e.args[0] if e.args else e
-            step_errors.append({"step": idx, "error": f"{label}: {msg}", "fix": getattr(e, "fix", None)})
+            step_errors.append({"step": idx, "name": mod.META["name"], "error": f"{label}: {msg}", "fix": getattr(e, "fix", None)})
             tp.comment(f"{idx}: {mod.META['name']} LEFT OUT - {msg}")
             continue
         cur = cut
@@ -213,12 +261,12 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
     if params.get("rest_prev"):
         earlier_moves = list(tp.moves)
         ctx.earlier = lambda z, tol, cell: stock.cleared(earlier_moves, tools, ctx.top, z, tol, cell)
-    # an unchanged step (same op, settings, tool, heights - and the steps above, for an op that
+    # an unchanged step (same op, settings, tool, units, heights - and the steps above, for an op that
     # fits itself round them) is not generated again: editing one step reruns only that step
-    key = hash(json.dumps([mod.META["id"], params, vars(tool), safe_z, clearance, direction,
-                           areas if getattr(mod, "USES_PREV", False) else None,
-                           stock_wd if params.get("fill") else None, arc_tol, slot,
-                           [k for k, *_ in spans] if params.get("rest_prev") else None], sort_keys=True, default=str))
+    key = _digest(mod.META["id"], params, vars(tool), units, safe_z, clearance, direction,
+                  areas if getattr(mod, "USES_PREV", False) else None,
+                  stock_wd if params.get("fill") else None, arc_tol, slot,
+                  [k for k, *_ in spans] if params.get("rest_prev") else None)
     hit = _STEPS.get(key)
     if hit is None:
         sub = mod.generate(params, ctx)   # before anything goes into tp, so a failing step leaves no trace
@@ -260,11 +308,18 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
         if arc_tol:
             sub = arcfit.fit(sub, arc_tol, 1.0 if units == "mm" else 1 / 25.4)
         if slot < 0.999 and tool.kind in ("flat", "ball"):
-            sub = engage.ease(sub, tool.radius, ctx.top, slot, 1.0 if units == "mm" else 1 / 25.4)
+            eased = engage.ease(sub, tool.radius, ctx.top, slot, 1.0 if units == "mm" else 1 / 25.4)
+            if eased is sub and sub.moves:   # the model gave up (a step too large for its grid): say so
+                ctx.warn("full-width feed easing was skipped: this step is too large to model, so it keeps its feed")
+            sub = eased
+        problems = validate_moves(sub.moves, unit=1.0 if units == "mm" else 25.4)
+        if problems:   # a bad toolpath is left out like any step that can't be cut (and is never kept in the cache)
+            more = f" (and {len(problems) - 1} more)" if len(problems) > 1 else ""
+            raise ParamError(f"the toolpath it made can't be cut safely: {problems[0]['msg']}{more}")
         aims = [{"z": t["z"], "polys": [[_turn(x + mx, y + my, q, dx, dy) for x, y in poly] for poly in t["polys"]]}
                 for t in ctx.targets for q, dx, dy in copies]
         hit = (list(sub.moves), (sub.x, sub.y, sub.z), list(ctx.warnings), list(ctx.notes),
-               cut_cells(sub, ctx.top), cut_box(sub, tool.radius), aims)
+               cut_cells(sub, ctx.top, tool.radius, CELL if units == "mm" else CELL / 25.4), cut_box(sub, tool.radius), aims)
         if len(_STEPS) >= 48:
             _STEPS.pop(next(iter(_STEPS)))
         _STEPS[key] = hit
@@ -319,6 +374,10 @@ def _turn(x, y, q, dx, dy):
 
 def _finish(job, tp, notes, spans, areas, step_errors, targets=()):
     tp.spindle(0)
+    # the whole job once more, with the tool and spindle order: a fault here is the engine's, not a setting
+    problems = validate_moves(tp.moves, unit=1.0 if job.get("units", "mm") == "mm" else 25.4, check_state=True)
+    if problems:
+        raise JobError(f"internal check failed: {problems[0]['msg']}")
     # work zero: with a stock size, the machine can be zeroed on its centre or another corner
     zero = job.get("zero", "front-left")
     sw, sd = float(job.get("stock_w") or 0), float(job.get("stock_d") or 0)

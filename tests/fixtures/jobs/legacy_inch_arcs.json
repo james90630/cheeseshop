@@ -1,0 +1,49 @@
+{
+  "name": "inch arcs",
+  "units": "in",
+  "safe_z": 0.3,
+  "clearance": 0.05,
+  "rapid_rate": 120,
+  "arc_fit": true,
+  "slot_feed": 60,
+  "stock_w": 6,
+  "stock_d": 4,
+  "stock_t": 0.75,
+  "zero": "centre",
+  "tools": {
+    "1": {
+      "name": "End mill",
+      "diameter": 0.25,
+      "rpm": 18000,
+      "type": "flat",
+      "feed": 40,
+      "plunge": 12
+    }
+  },
+  "steps": [
+    {
+      "op": "pocket.circle",
+      "tool": 1,
+      "enabled": true,
+      "params": {
+        "cx": 0,
+        "cy": 0,
+        "diameter": 1.5,
+        "depth": 0.2
+      }
+    },
+    {
+      "op": "path.arc",
+      "tool": 1,
+      "enabled": true,
+      "params": {
+        "cx": 1.5,
+        "cy": 0.5,
+        "diameter": 1,
+        "start": 20,
+        "sweep": 200,
+        "depth": 0.1
+      }
+    }
+  ]
+}

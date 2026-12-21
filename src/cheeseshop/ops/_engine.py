@@ -8,6 +8,7 @@ files with Node.js (set CHEESESHOP_ENGINES to the folder holding them; default: 
 toolpath moves, so previews, posts, tool changes and time estimates work as for any op.
 """
 from __future__ import annotations
+import hashlib
 import json
 import math
 import os
@@ -102,7 +103,7 @@ def to_toolpath(text, ctx, dx=0.0, dy=0.0, safe_above=None):
     """Read G0/G1/G2/G3 moves (absolute mm, Z0 = stock top) into a Toolpath shifted by dx, dy.
     Spindle, tool, dwell, unit and mode words are left to the job. Rapids at or above
     `safe_above` (the engine's own safe height) go to the job's safe Z instead."""
-    key = (hash(text), len(text), ctx.safe_z, ctx.top, dx, dy, safe_above)
+    key = (hashlib.sha1(text.encode("utf-8")).hexdigest(), len(text), ctx.safe_z, ctx.top, dx, dy, safe_above)
     hit = _PARSED.get(key)
     if hit is None:
         hit = _parse(text, ctx, dx, dy, safe_above)

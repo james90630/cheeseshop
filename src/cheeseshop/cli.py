@@ -16,6 +16,8 @@ def main(argv=None):
     r.add_argument("job")
     r.add_argument("--post", default=None)
     r.add_argument("-o", "--out")
+    r.add_argument("--allow-incomplete", action="store_true",
+                   help="write the file even when steps were left out (the file says so in its first lines)")
     a = ap.parse_args(argv)
 
     if a.cmd == "ops":
@@ -40,6 +42,10 @@ def main(argv=None):
             return 1
         for w in res["warnings"]:
             print("warning:", w, file=sys.stderr)
+        if res["incomplete"] and not a.allow_incomplete:
+            print("error: " + res["export_notice"] + " (nothing written; fix the steps, or use --allow-incomplete)",
+                  file=sys.stderr)
+            return 2
         if a.out:
             with open(a.out, "w") as f:
                 f.write(res["gcode"])

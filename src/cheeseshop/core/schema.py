@@ -1,5 +1,6 @@
 """Parameter schema. Ops declare PARAMS; the UI builds forms from it."""
 from __future__ import annotations
+import math
 
 NUMERIC = {"length", "feed", "rpm", "number", "percent", "angle", "time"}
 TYPES = NUMERIC | {"int", "bool", "choice", "points", "text", "longtext", "file", "image", "font"}
@@ -44,6 +45,8 @@ def parse_points(v):
             pts.append((float(parts[0]), float(parts[1])))
     if not pts:
         raise ParamError("at least one point is required")
+    if not all(math.isfinite(c) for p in pts for c in p):
+        raise ParamError("a point is not a finite number (NaN and infinity are not allowed)")
     return pts
 
 
@@ -80,8 +83,13 @@ def _coerce(name, spec, v):
     try:
         if t in NUMERIC:
             v = float(v)
+            if not math.isfinite(v):
+                raise ParamError(f"{label}: '{v}' is not a finite number (NaN and infinity are not allowed)")
         elif t == "int":
-            v = int(float(v))
+            f = float(v)
+            if not math.isfinite(f):
+                raise ParamError(f"{label}: '{v}' is not a finite number (NaN and infinity are not allowed)")
+            v = int(f)
         elif t == "bool":
             v = v in (True, 1, "1", "true", "True", "on", "yes")
         elif t == "choice":
@@ -98,7 +106,7 @@ def _coerce(name, spec, v):
             v = _font(label, v)
     except ParamError:
         raise
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ParamError(f"{label}: '{v}' is not a valid {t}")
     if t in NUMERIC or t == "int":
         lo, hi = spec.get("min"), spec.get("max")

@@ -6,6 +6,31 @@ from .core.job import build, JobError
 from .sim.analyze import analyze
 
 
+class IncompleteJob(Exception):
+    """A job with steps left out was asked for as a normal export. `omitted` lists them."""
+    def __init__(self, omitted):
+        self.omitted = omitted
+        super().__init__(incomplete_notice(omitted))
+
+
+def incomplete_notice(omitted):
+    """What the operator is told before a job with steps left out is exported."""
+    n = len(omitted)
+    return (f"{n} step{'s' if n != 1 else ''} could not be made and {'are' if n != 1 else 'is'} NOT in this G-code: "
+            + "; ".join(e["error"] for e in omitted))
+
+
+def require_complete(result, acknowledge=False):
+    """The G-code of a run_job result, for saving or sending. A result with steps left out is
+    refused (IncompleteJob) unless the caller says, in so many words, that the operator has
+    acknowledged it: acknowledge=True. Direct API users get the same guard as the page."""
+    if not result.get("ok"):
+        raise ValueError(result.get("error") or "the job made no G-code")
+    if result.get("incomplete") and not acknowledge:
+        raise IncompleteJob(result["incomplete"])
+    return result["gcode"]
+
+
 def list_ops():
     out = []
     for oid, mod in sorted(ops.registry().items(), key=lambda kv: (kv[1].META["category"], kv[0])):
@@ -90,7 +115,10 @@ def run_job(job: dict, post_name: str = "grbl"):
     try:
         tp, warnings = build(job)
         P = post_for(job, post_name)
-        gcode = P.emit(tp, title=job.get("name") or "cheeseshop job", cache=_POST)   # tool changes and probing sit between the cached steps
+        omitted = [{"step": e["step"], "name": e.get("name", ""), "error": e["error"]} for e in getattr(tp, "step_errors", [])]
+        banner = (["INCOMPLETE JOB - NOT EVERYTHING WAS MADE. DO NOT RUN THIS FILE AS THE FINISHED PART."]
+                  + [f"left out: {e['error']}" for e in omitted]) if omitted else []
+        gcode = P.emit(tp, title=job.get("name") or "cheeseshop job", cache=_POST, banner=banner)   # tool changes and probing sit between the cached steps
         a = analyze(tp, rapid_rate=float(job.get("rapid_rate", 3000)), cache=_ANALYSIS)
         mx = job.get("machine")
         if mx and a["bounds"]:
@@ -102,7 +130,8 @@ def run_job(job: dict, post_name: str = "grbl"):
         warnings += stock_warnings(job, a.get("cut_bounds"))
         return {"ok": True, "gcode": gcode, "lines": gcode.count("\n"),
                 "warnings": warnings, "notes": getattr(tp, "notes", []),
-                "step_errors": getattr(tp, "step_errors", []), "step_boxes": getattr(tp, "step_boxes", []),
+                "step_errors": getattr(tp, "step_errors", []), "incomplete": omitted,
+                "export_notice": incomplete_notice(omitted) if omitted else "", "step_boxes": getattr(tp, "step_boxes", []),
                 "targets": getattr(tp, "targets", []),
                 "step_times": step_times(tp, float(job.get("rapid_rate", 3000))), **a}
     except (JobError, KeyError, ValueError) as e:
@@ -127,7 +156,8 @@ def split_job(job: dict, post_name: str = "grbl"):
         if not r.get("ok"):
             return {"ok": False, "error": f"part {k} (T{tn}): {r.get('error')}"}
         t = (job.get("tools") or {}).get(str(tn), {})
-        files.append({"part": k, "tool": tn, "tool_name": t.get("name", f"T{tn}"), "gcode": r["gcode"], "time_s": r["time_s"]})
+        files.append({"part": k, "tool": tn, "tool_name": t.get("name", f"T{tn}"), "gcode": r["gcode"], "time_s": r["time_s"],
+                      "incomplete": r["incomplete"]})
     return {"ok": True, "files": files}
 
 

@@ -1872,6 +1872,13 @@ function cheeseHost(post) {
         return { k: sg.k, t: sg.t, p: a };
       });
       post({ type: "result", id: m.id, ms: performance.now() - t0, result: r }, transfer);
+    } else if (m.type === "check") {   // the scanner on finished G-code, for the export guard: only what it found
+      let issues = null;
+      try {
+        const r = GScan.scan(m.text, JSON.parse(m.opts));
+        issues = (r.scan?.issues || []).filter(i => i.sev === "error" && i.n > 0).map(i => ({ id: i.id, title: i.title, n: i.n, line: i.lines?.[0]?.[0] || null }));
+      } catch (err) { issues = null; }
+      post({ type: "checked", id: m.id, issues });
     } else if (m.type === "run") {
       const t0 = performance.now(), transfer = [];
       let r;
@@ -1906,6 +1913,7 @@ function bootFailed(msg) {
 function onHost(m) {
   if (m.type === "alive") { alive = true; return; }
   if (m.type === "split") return splitDone(m.result);
+  if (m.type === "checked") { const f = checkWait[m.id]; if (f) { delete checkWait[m.id]; f(m.issues); } return; }
   if (m.type === "ready") {
     const meta = JSON.parse(m.meta);
     OPS = meta.ops; POSTS = meta.posts;
@@ -3418,13 +3426,51 @@ function showCode(lines) {
   if (b < lines.length) out.push(`<span class="c">(… ${lines.length - b} more lines in the download)</span>`);
   g.innerHTML = out.join("\n");
 }
+/* ---------- Export guard ---------- */
+// Nothing leaves the page as a finished file when the job is incomplete (steps left out because they
+// couldn't be cut) or when the G-code scanner finds errors a controller would stop on. The operator
+// is shown what, and has to say yes for each export; the answer is never remembered. An incomplete
+// file also says so in its first lines and in its file name.
+let checkSeq = 0;
+const checkWait = {};
+function checkGcode(text) {   // the scanner's errors in this G-code (null when it couldn't run)
+  return new Promise(resolve => {
+    if (!worker || !text) return resolve(null);
+    const id = ++checkSeq;
+    checkWait[id] = resolve;
+    setTimeout(() => { if (checkWait[id]) { delete checkWait[id]; resolve(null); } }, 20000);
+    worker.postMessage({ type: "check", id, text, opts: JSON.stringify({ post: job.post || "grbl", z0: "top", stock_t: +job.stock_t || 0,
+      safe_z: job.safe_z ?? 5, clear: job.clearance ?? 1, max_feed: job.rapid_rate || 3000, job_tools: job.tools }) });
+  });
+}
+function incompleteList(r) { return (r?.incomplete || []).map(e => `• ${e.error}`); }
+async function exportOk(what, text, incomplete) {
+  if (scanOn) return true;   // the scanner page works on files made elsewhere
+  const lines = incomplete ? incompleteList({ incomplete }) : incompleteList(result);
+  const found = [];
+  for (const t of [].concat(text ?? result?.gcode)) found.push(...((await checkGcode(t)) || []));   // each file on its own
+  const where = i => i.n > 1 ? ` (${i.n} places${i.line ? `, first at line ${i.line}` : ""})` : i.line ? ` (line ${i.line})` : "";
+  const scanned = found.map(i => `• ${i.title}${where(i)}`);
+  if (!lines.length && !scanned.length) return true;
+  const msg = (lines.length ? `This job is INCOMPLETE. These steps are NOT in the G-code:\n${lines.join("\n")}\n\n` : "") +
+    (scanned.length ? `The G-code scanner found errors a machine would stop on:\n${scanned.join("\n")}\n\n` : "") +
+    `${what} anyway? ${lines.length ? "The file is marked incomplete in its first lines and in its name." : ""}`;
+  return confirm(msg);
+}
+const markIncomplete = (name, incomplete) => (incomplete ?? result?.incomplete)?.length ? name.replace(/(\.[A-Za-z0-9]+)$/, "_INCOMPLETE$1") : name;
+
 $("#send").addEventListener("click", () => sendFluid());
 $("#resume").addEventListener("click", () => resumeJob());
 $("#perbit").addEventListener("click", () => perBit());
 $("#sheet").addEventListener("click", () => setupSheet());
-$("#dl").addEventListener("click", () => result?.ok && (scanOn ? scanSave() : download(fileName("nc"), result.gcode, "text/plain")));
+$("#dl").addEventListener("click", async () => {
+  if (!result?.ok) return;
+  if (scanOn) return scanSave();
+  if (await exportOk("Save it")) download(markIncomplete(fileName("nc")), result.gcode, "text/plain");
+});
 $("#copy").addEventListener("click", async () => {
   if (!result?.ok) return;
+  if (!scanOn && !(await exportOk("Copy it"))) return;
   const c = $("#copy");
   try { await navigator.clipboard.writeText(result.gcode); c.title = "Copied"; }
   catch (e) { const r = document.createRange(); r.selectNodeContents($("#gcode")); getSelection().removeAllRanges(); getSelection().addRange(r); c.title = "Selected"; }
@@ -3800,12 +3846,14 @@ function perBit() {
   if (!api || !result?.ok || scanOn) return;
   worker.postMessage({ type: "split", job: JSON.stringify(job), post: job.post || "grbl" });
 }
-function splitDone(r) {
+async function splitDone(r) {
   if (!r.ok) return OutputFolder.toast("Couldn't make the files: " + r.error);
   if (r.files.length < 2) return OutputFolder.toast("This job uses one bit: the .nc button saves it");
+  const inc = r.files.flatMap(f => f.incomplete || []);
+  if (!await exportOk("Save the files", r.files.map(f => f.gcode), inc)) return;
   const base = fileName("zip").replace(/\.zip$/, ""), enc = new TextEncoder();
-  const files = r.files.map(f => ({ name: `${base}_${f.part}-T${f.tool}-${slugify(f.tool_name, 14) || "bit"}.nc`, data: enc.encode(f.gcode) }));
-  download(base + ".zip", zipFiles(files), "application/zip");
+  const files = r.files.map(f => ({ name: markIncomplete(`${base}_${f.part}-T${f.tool}-${slugify(f.tool_name, 14) || "bit"}.nc`, f.incomplete), data: enc.encode(f.gcode) }));
+  download(markIncomplete(base + ".zip", inc), zipFiles(files), "application/zip");
 }
 
 /* ---------- Send to FluidNC ---------- */
@@ -3813,13 +3861,14 @@ function splitDone(r) {
 // read from another site's page, so the SD card's list is asked for afterwards to check.
 async function sendFluid(over) {
   if (!over && !result?.ok) return;
+  if (!over && !(await exportOk("Send it"))) return;
   const host = String(job.fluid_host || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
   if (!host) {
     if (scanOn) setScan(false);
     section = "setup"; renderJob(); showTab("job"); $('[data-path="fluid_host"]')?.focus();
     return OutputFolder.toast("Type the machine's address in Machine (FluidNC address), then Send");
   }
-  const name = over ? over.name : scanOn ? scanName() : fileName("nc"), text = over ? over.text : result.gcode;
+  const name = over ? over.name : scanOn ? scanName() : markIncomplete(fileName("nc")), text = over ? over.text : result.gcode;
   if (location.protocol === "https:") {   // an https page may not call a plain-http address on your network
     await download(name, text, "text/plain");
     window.open("http://" + host + "/", "_blank");
@@ -3848,6 +3897,7 @@ async function sendFluid(over) {
 async function resumeJob() {
   const text = result?.ok && result.gcode ? result.gcode : scanOn ? scanFile?.text || "" : "";
   if (!text) return OutputFolder.toast("Nothing to resume: make the G-code first");
+  if (!scanOn && !(await exportOk("Make the resume file"))) return;
   const spec = prompt("Resume from where it stopped:\n  a line number (1234)\n  a step (s3)\n  or FluidNC's progress (47.5%: from its screen or web page, backed up 20 lines)", "");
   if (spec == null || !spec.trim()) return;
   const w = Resume.where(text, spec);
@@ -3856,7 +3906,7 @@ async function resumeJob() {
   const base = (scanOn ? scanName() : fileName("nc")).replace(/\.(nc|gcode|ngc|tap|txt)$/i, "");
   const r = Resume.from(text, w.line, { name: job.name || base, plunge: scanOn ? 0 : +t.plunge || 0, spinup: +job.spinup || 3 });
   if (r.error) return OutputFolder.toast(r.error);
-  const name = `${base}_resume-L${r.line}.nc`;
+  const name = markIncomplete(`${base}_resume-L${r.line}.nc`);
   await download(name, r.text, "text/plain");
   const host = String(job.fluid_host || "").trim();
   if (host && location.protocol !== "https:") await sendFluid({ name, text: r.text });
