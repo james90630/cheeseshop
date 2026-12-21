@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+- **Cheese Shop Lite** (`lite.html`, about 290 KB, one file, no Python): type what you want in plain
+  English ("set up my Shapeoko 4 XXL", "make a box 8 x 6 x 4 inch, 1/2 plywood", "drill 4 holes
+  1/4 inch, 1 inch in from the corners") and Lite opens the right operation with the settings from
+  your words filled in and marked; the rest are defaults you can see and change. Works offline: the
+  page carries everything, and a small service worker (`lite-sw.js`) keeps it on a phone or PC.
+  - **11 operations** ported to JavaScript: facing, drill points / grid / bolt circle, circle pocket,
+    counterbore, rectangle pocket, rectangle cut-out, slot, arc, box panels. Their G-code is byte for
+    byte the Python engine's (`tests/t_lite.py` runs thousands of fixed and random jobs through both;
+    run with CPython's sin/cos values, since browsers round the last bit differently).
+  - **Machine profiles**: Generic Sim, GRBL, FluidNC, TinyBee, Shapeoko 4 / 4 XL / 4 XXL, Shapeoko 5
+    Pro sizes, HDM, LongMill, Onefinity, X-Carve, 3018, 4040. A profile sets the post, units, work
+    area, top feeds, spindle (router dial settings for the Carbide Compact Router and Makita), safe Z
+    and probing; your own profiles are kept in the browser.
+  - **Plain-English reader** works with no internet (`tests/t_lite_say.js`: 149 of 150 requests read
+    right, never a wrong value). When it isn't sure it asks, with choices.
+  - **Claude, optional**: with your own Anthropic API key (Settings), requests the offline reader
+    can't place go to Claude Haiku 5.5, which answers with settings only, never G-code; the answer is
+    checked like a typed form and anything that doesn't fit is dropped and shown.
+  - Preview (top and side), the same export check as the full page (the G-code scanner, incomplete
+    jobs refused), Save .nc, Copy, and **Open in full Cheese Shop** for everything Lite leaves out.
+  - Box panels in an inch job: Lite converts to mm for the box generator and back. (The full page
+    hands the generator inch numbers as they are, so an inch box there fails with mm-sized limits.)
+
 ## 0.17.0 (2026-12-20)
 
 - **Last Supper relief** (Surface group): Leonardo da Vinci's Last Supper as a 3D relief at any

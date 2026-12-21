@@ -160,7 +160,13 @@
   Filler.prototype.holeSize = function () {   // a hole's size: the bit that drills it
     var t = this.t, l = near(t, ["holes?", "hole", "drill", "dia", "diameter", "bit"], true);
     var after = l ? t.slice(l.end, l.end + 14) : "";
-    if (l && l.n > 0 && (l.u ? !/^\s*(apart|deep|in\b|from|spac|long|circle|bolt)/.test(after) : /^\s*(dia|diameter|drill|bit)\b/.test(after))) {
+    var ok = l && l.n > 0 && (l.u ? !/^\s*(apart|deep|in\b|from|spac|long|circle|bolt)/.test(after) : /^\s*(dia|diameter|drill|bit)\b/.test(after));
+    if (!ok) {   // "4 holes 1/4 inch through": the length with a unit right after the word holes
+      var h = !/\b(circle|bolt|pcd)/.test(t) && /\bholes?\s+(?:of\s+|at\s+)?/.exec(t);
+      l = h && lengths(t).filter(function (x) { return x.u && x.i === h.index + h[0].length && !/^\s*(apart|deep|in\b|from|spac|long)/.test(t.slice(x.end, x.end + 14)); })[0];
+      ok = !!(l && l.n > 0);
+    }
+    if (ok) {
       var d = this.L(l);
       if (d > 0) { this.tool = {type: "drill", diameter: d}; this.notes.push("a " + d + (this.units === "mm" ? " mm" : " in") + " drill bit"); }
     }

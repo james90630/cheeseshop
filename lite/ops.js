@@ -504,8 +504,8 @@
     for (var i = 0; i < files.length; i++) if (files[i].name.indexOf(key) >= 0) return files[i];
     throw ParamError("the generator made no '" + key + "' file with these settings (it made: " + (files.map(function (f) { return f.name; }).join(", ") || "nothing") + ")");
   }
-  function toToolpath(text, ctx, dx, dy, safeAbove) {
-    var tp = new T(), g = 0, f = null, x = null, y = null, z = null;
+  function toToolpath(text, ctx, dx, dy, safeAbove, scale) {
+    var tp = new T(), g = 0, f = null, x = null, y = null, z = null, k = scale || 1;
     tp.rapid(null, null, ctx.safe_z);
     text.split(/\r\n|[\n\r]/).forEach(function (raw) {
       var line = raw.replace(/\(.*?\)|;.*$/g, "").trim().toUpperCase();
@@ -517,11 +517,13 @@
         if (gv === 0 || gv === 1 || gv === 2 || gv === 3) g = gv;
         else if (gv === 20) throw ParamError("the generator wrote inches (G20); Cheese Shop expects mm from it");
       });
+      var zRaw = w.Z;
+      if (k !== 1) ["X", "Y", "Z", "I", "J", "F"].forEach(function (a) { if (a in w) w[a] = C.pyRound(w[a] * k, 6); });
       if ("F" in w) f = w.F;
       if (!("X" in w || "Y" in w || "Z" in w)) return;
       var nx = "X" in w ? w.X + dx : x, ny = "Y" in w ? w.Y + dy : y, nz = "Z" in w ? w.Z + ctx.top : z;
       if (g === 0) {
-        if (safeAbove != null && "Z" in w && w.Z >= safeAbove - 1e-9) nz = ctx.safe_z;
+        if (safeAbove != null && "Z" in w && zRaw >= safeAbove - 1e-9) nz = ctx.safe_z;
         tp.rapid(nx, ny, nz);
       } else if (g === 1) tp.feed(nx, ny, nz, f || 100);
       else {
@@ -533,9 +535,9 @@
     tp.rapid(null, null, ctx.safe_z);
     return tp;
   }
-  function engineFinish(r, ctx, file, dx, dy, safeAbove) {
+  function engineFinish(r, ctx, file, dx, dy, safeAbove, scale) {
     (r.warnings || []).forEach(function (w) { ctx.warn(w); });
-    var tp = toToolpath(file.text, ctx, dx, dy, safeAbove);
+    var tp = toToolpath(file.text, ctx, dx, dy, safeAbove, scale);
     if (r.notes) {
       var t = r.notes.replace(/[()\n]+/g, " ").trim();
       tp.moves.unshift({kind: "comment", text: t.slice(0, 240)});
@@ -623,12 +625,19 @@
       if (cut === "everything") { Object.assign(q, {toolDia: d, rbToolOn: false, rbToolDia: d}); key = null; }
       else if (cut.indexOf("rabbets") === 0) { Object.assign(q, {toolDia: p.profileBit, rbToolOn: true, rbToolDia: d}); key = "_1_rabbets"; }
       else { Object.assign(q, {toolDia: d, rbToolOn: true, rbToolDia: p.rabbetBit}); key = "_2_profile"; }
+      // The box generator works in mm. The Python op hands it inch numbers as they are, so an inch
+      // box fails there; Lite turns them into mm for the generator and the result back into inches.
+      var inch = ctx.units === "in";
+      if (inch) Object.keys(q).forEach(function (k2) {
+        var t = (BOX[k2] || {}).type;
+        if (t === "length" || t === "feed" || ["plungeFeed", "toolDia", "rbToolDia"].indexOf(k2) >= 0) q[k2] = C.pyRound(q[k2] * 25.4, 4);
+      });
       var r = engineCall("boxpanels", q);
       if (key && r.files.length === 1) {
         if (key === "_1_rabbets") throw ParamError("none of the panels picked has a rabbet - this step has nothing to cut");
         key = null;
       }
-      var tp = engineFinish(r, ctx, pick(r, key), p.x, p.y, 5);
+      var tp = engineFinish(r, ctx, pick(r, key), p.x, p.y, 5, inch ? 1 / 25.4 : 1);
       return climb(p, ctx) ? tp : reverseLoops(tp, p.plunge, ctx.top);
     }
   };
