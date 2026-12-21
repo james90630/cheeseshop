@@ -1,0 +1,6 @@
+# tools/mk_lastsupper.py only (the page and tests don't need these)
+torch
+transformers
+pillow
+numpy
+scipy

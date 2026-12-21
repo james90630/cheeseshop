@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.17.0 (2026-12-20)
+
+- **Last Supper relief** (Surface group): Leonardo da Vinci's Last Supper as a 3D relief at any
+  size, the CNC world's test carving. Set the width (the height follows, 0.514 × width) and the
+  depth; rough with a flat end mill in one step and finish with a ball nose in another, like Image
+  relief, whose engine it uses. The heightmap is built into the page (960 × 493 px, about 300 KB),
+  so it works offline and isn't stored in saved jobs. It was made from the public-domain painting
+  (Wikimedia Commons scan) with the Depth Anything V2 Small depth model (Apache-2.0): the figures and
+  table come forward, the room is pressed back, and the painting's own light and shade is added as
+  fine detail with the cracked plaster cleaned out. `tools/mk_lastsupper.py` makes it again
+  (`tools/requirements-lastsupper.txt`); the picture is also in `reliefs/last-supper.png`.
+
 ## 0.16.0 (2026-12-20)
 
 Safety and correctness work on the CAM engine. No operation changed what it cuts; the engine now
