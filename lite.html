@@ -4533,7 +4533,11 @@ if (typeof module !== "undefined") module.exports = CSL;
     yesNo((lines.length ? "This job is INCOMPLETE. These steps are NOT in the G-code:\n" + lines.join("\n") + "\n\n" : "") +
           (found.length ? "The G-code scanner found errors a machine would stop on:\n" + found.join("\n") + "\n\n" : "") + what + " anyway?", what + " anyway", done);
   }
+  // inside a claude.ai page, files are saved through its downloads helper (plain links do nothing there)
+  var saver = null;
+  if (window.claude && typeof window.claude.use === "function") window.claude.use("downloads").then(function (d) { saver = d; }, function () {});
   function download(name, text, type) {
+    if (saver) { saver.save({filename: name, data: text}).then(function () { toast("Saved " + name); }, function () { toast("Not saved: use Copy or Show"); }); return; }
     var a = document.createElement("a"), url = URL.createObjectURL(new Blob([text], {type: type}));
     a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
