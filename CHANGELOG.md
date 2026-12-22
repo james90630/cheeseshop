@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.18.0 (2026-12-21)
+
+- **Boat Shop** group: wooden sailboat parts, the first three of a planned wing. Each op notes the
+  lumber in board feet (parts, and about what to buy with 30% waste).
+  - **Grate (cockpit / shower)**: strips with square openings in a solid frame, from a glued-up slab.
+    One side: openings pocketed through, flat on top. Two sides: side 1 cuts channels along Y half
+    way down and drills two flip pins; flip the slab left to right onto dowels; side 2 cuts channels
+    across X half way up (they meet in square holes, the classic half-lap look) and cuts the grate
+    out. The strips are spread evenly (the openings come out near the size you set), so the layout
+    is the same both ways round.
+  - **Drop-board set (companionway)**: washboards sized from the opening (top and bottom width,
+    height, number of boards, side clearance), laid out one above the other in the order they go in.
+    Ship-lap joints that shed water outward: side 1, front up, rabbets the top edges, cuts vent slots
+    in the top board and drills flip pins; side 2, back up, rabbets the bottom edges and cuts the
+    boards out. Square edges: one side.
+  - **Companionway ladder**: two mirror-image stringers with housed dadoes for level treads at the
+    ladder's angle (stopped inside the stringer, or run out of both edges when the treads are deeper
+    than the stringer is wide on the slant, with a warning), ends cut level, and the treads with grip
+    grooves; rise split into equal steps.
+- The op picker has a Boat Shop group (open by default).
+
 ## 0.17.0 (2026-12-20)
 
 - **Last Supper relief** (Surface group): Leonardo da Vinci's Last Supper as a 3D relief at any
