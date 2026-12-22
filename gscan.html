@@ -2936,14 +2936,15 @@ function renderJob() {
 // Ops marked hidden (replaced by another, kept so old jobs still open) are left out.
 const GROUPS = [["cut", "Cut out", ["Profiles", "Slots"]], ["holes", "Pockets & holes", ["Pockets", "Holes"]], ["joinery", "Joinery", ["Joinery"]],
                 ["carve", "Carve & engrave", ["Engraving"]], ["surface", "Surface", ["Facing", "Surfacing"]],
-                ["projects", "Projects", ["Projects"]], ["test", "Test", ["Testing"]]];
+                ["projects", "Projects", ["Projects"]], ["boat", "Boat Shop", ["Boat Shop"]], ["test", "Test", ["Testing"]]];
 const OP_ORDER = ["profile.cut", "edge.profile", "slot.line", "path.arc", "pocket.shape", "pocket.rect", "pocket.circle", "drill.points", "drill.grid",
   "drill.boltcircle", "drill.cabinet", "drill.grill", "pocket.counterbore", "thread.mill", "hang.keyhole", "joint.cut", "text.lettering", "vcarve.design", "vcarve.inlay", "frame.scroll",
   "engrave.ruler", "engrave.bezel", "facing.zigzag", "surface.flutes", "surface.texture", "surface.dome", "relief.image", "relief.lastsupper"];
 const GROUP_KEY = "cheeseshop.groups.v1";
 let groupOpen = (() => { try { return JSON.parse(localStorage.getItem(GROUP_KEY) || "null"); } catch (e) { return null; } })()
-  || { cut: true, holes: true, joinery: true, carve: true, surface: true, projects: false, test: false };
+  || { cut: true, holes: true, joinery: true, carve: true, surface: true, projects: false, boat: true, test: false };
 if (groupOpen.joinery === undefined) groupOpen.joinery = true;
+if (groupOpen.boat === undefined) groupOpen.boat = true;
 let pickerOpen = false, opQuery = "";
 const moreOpen = new Set();   // steps whose More settings are open
 function opGroups() {

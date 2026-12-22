@@ -1612,5 +1612,43 @@ tn = api.run_job(dict(job("pocket.shape", {"shape": "star", "depth": 3, "fill": 
 nn = re.search(r"(\d+) copies nested", " ".join(tn.get("notes", [])))
 check(tn["ok"] and nn and len(tn["targets"]) == int(nn.group(1)), f"targets: one per nested copy ({len(tn.get('targets', []))}, {tn.get('notes')})")
 
+# ---- 0.18.0: Boat Shop (grate, drop boards, ladder) ----
+from cheeseshop.ops import ladder as _ld     # noqa: E402
+gr = run("grate, one side", "marine.grate", {})
+if gr["ok"]:
+    check(abs(gr["cut_bounds"]["min"][2] + 28.5) < 1e-6, f"grate: openings and cut-out through the 28 slab + 0.5 ({gr['cut_bounds']['min'][2]})")
+    check("160 openings through" in " ".join(gr["notes"]), "grate: 9 x 15 strips leave 10 x 16 = 160 openings")
+cx = 30 + 600 / 2
+g1 = api.run_job(job("marine.grate", {"method": "side 1: channels along Y, pins"}))
+g2 = api.run_job(job("marine.grate", {"method": "side 2 (flipped): channels across X, cut out"}))
+check(g1["ok"] and abs(g1["cut_bounds"]["min"][0] + g1["cut_bounds"]["max"][0] - 2 * cx) < 1e-6,
+      f"grate side 1: channels and pins symmetric about the centre, so the left-right flip lines up ({g1.get('cut_bounds')})")
+check(g1["ok"] and abs(g1["cut_bounds"]["min"][2] + 34) < 1e-6, "grate side 1: flip pins through the slab + 6 into the spoilboard")
+check(g2["ok"] and "14.50 deep" in " ".join(g2["notes"]), "grate side 2: channels half the slab + 0.5 overlap, so they meet side 1's")
+gn = api.run_job(job("marine.grate", {"gap": 4}))
+check(not gn["ok"] and "narrower than the 6.35 bit" in gn["error"], "grate: openings narrower than the bit refused")
+db1 = api.run_job(job("marine.dropboards", {"pins": False}))
+db2 = api.run_job(job("marine.dropboards", {"side": "side 2 (flipped): back up, cut out"}))
+check(db1["ok"] and abs(db1["cut_bounds"]["min"][2] + 22.5) < 1e-6, "drop boards side 1: vents through the 22 board + 0.5")
+check(db2["ok"] and "3 shapes cut outside" in " ".join(db2["notes"]), "drop boards side 2: three boards cut out")
+cxd = 30 + (610 - 3) / 2
+check(db2["ok"] and abs(db2["cut_bounds"]["min"][0] + db2["cut_bounds"]["max"][0] - 2 * cxd) < 1e-6,
+      "drop boards: the layout is symmetric about its centre line, so each board flips onto itself")
+dq = api.run_job(job("marine.dropboards", {"joint": "square edges"}))
+check(dq["ok"] and "square edges" in " ".join(dq["notes"]) and "flip" not in " ".join(dq["notes"]), "drop boards: square edges, one side, no flip")
+dl = api.run_job(job("marine.dropboards", {"lap": 200}))
+check(not dl["ok"] and "lap" in dl["error"], "drop boards: a lap of more than half a board refused")
+la = run("ladder", "marine.ladder", {})
+P = validate(_ld.PARAMS, {})
+ol, dd, umin, L, ld, thr = _ld.geometry(P)
+a = math.radians(P["angle"])
+tops = [max(u * math.sin(a) + v * math.cos(a) for u, v in d) for d in dd]
+check(all(abs(t - (i + 1) * 1500 / 6) < 1e-6 for i, t in enumerate(tops)), f"ladder: tread tops at equal rises of 250 ({[round(t, 2) for t in tops]})")
+check(not thr and all(abs(v) < 75 for d in dd for _, v in d), "ladder: 125 treads in stopped dadoes inside the 150 stringer")
+lt = api.run_job(job("marine.ladder", {"tread_d": 200}))
+check(lt["ok"] and any("run out of both edges" in w for w in lt["warnings"]), "ladder: treads deeper than the stringer on the slant: through dadoes, warned")
+lx = api.run_job(job("marine.ladder", {"dado_d": 15}))
+check(not lx["ok"] and "half" in lx["error"], "ladder: dadoes half the stringer or deeper refused")
+
 print("\n" + (f"{fails} FAILED" if fails else "all passed"))
 sys.exit(1 if fails else 0)

@@ -41,7 +41,7 @@ in the full page with one tap.
    The Stock step's **Material** sets every bit's feeds and rpm from the chip load (under the
    Machine's fastest feed).
 3. **Operations**: pick a step from the list (grouped: Cut out, Pockets & holes, Carve & engrave,
-   Surface, Projects, Test; type in the box to find one), set its fields, reorder, skip, duplicate
+   Surface, Projects, Boat Shop, Test; type in the box to find one), set its fields, reorder, skip, duplicate
    or delete (✕ deletes at once). A closed step is one line: name, tool, depth and ✓ or ! from the
    last run. The G-code updates as you type.
 4. New steps start in the middle of the stock. Each step shows the fields that shape the cut;
@@ -77,6 +77,7 @@ converts every number.
 | Carve & engrave | Lettering (font library, text along curves), V-carve (SVG / DXF / built-in ornaments), V-carve inlay (pocket + plug), Scroll frame, Ruler scale, Dial ticks |
 | Surface | Facing, Dome / dish, Flutes / reeds, Texture fill (dimples, hammered, waves, basket weave, strokes), Image relief (picture → 3D carving), **Last Supper relief** (built in, any size) |
 | Projects | Cutting / cheese board (juice groove, handle slots, hanging hole), Parts tray / sign blank, Box panels, Box: V-bit mitre, Phone stand, Phone stand: landscape, Speaker box, Rudder sensor housing (AS5600), Electric guitar (body, neck, fretboard) |
+| Boat Shop | **Grate** (cockpit / shower: openings through, or two sides with flip pins for the half-lap look), **Drop-board set** (companionway washboards from the opening's sizes, ship-lap joints, vents), **Companionway ladder** (stringers with housed dadoes at the ladder's angle, treads with grip grooves) |
 | Test | Test pattern |
 
 **Profile cut** cuts out (outside the line), cuts a hole (inside) or follows the line, to a depth
@@ -222,3 +223,29 @@ MIT (see [LICENSE](LICENSE)). `vendor/vcarve-studio/js/clipper.js` is Angus John
 under the Boost Software License (see [vendor/README.md](vendor/README.md)). The font catalogue, the built-in
 single-line fonts and the fonts fetched for lettering keep their own licences (OFL, Apache, UFL,
 the Hershey fonts' terms): see [fonts/README.md](fonts/README.md).
+
+## Support this project
+
+Cheese Shop is free and stays free: every operation, post-processor and machine setting works with
+no account, no ads and no sponsor. If it saves you time or a ruined board, you can help keep it going
+with the **Sponsor** button at the top of this page ([GitHub Sponsors](https://github.com/sponsors/james90630),
+no fee taken from personal sponsors).
+
+What support pays for: test bits and scrap stock for new operations, test machines for new
+machine settings, and time spent on fixes and docs.
+
+How sponsorship works here:
+
+- Sponsors buy thanks and placement, never features. Nothing is ever locked behind a sponsor.
+- Anything sponsored, such as a machine's setup profile, is labelled as sponsored in the app.
+- Affiliate links, if any are added to the bit library, are marked as affiliate links. Your price
+  doesn't change, and every bit stays editable.
+
+Tool and machine makers who want to talk about a sponsored machine profile or bundling Cheese Shop
+with their machines can open an issue titled "Sponsorship", or email
+[sailcccccccs@gmail.com](mailto:sailcccccccs@gmail.com).
+
+## Contact
+
+- Email: [sailcccccccs@gmail.com](mailto:sailcccccccs@gmail.com)
+- Bugs and feature requests: [GitHub issues](https://github.com/james90630/cheeseshop/issues)
