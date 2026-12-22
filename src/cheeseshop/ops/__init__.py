@@ -51,6 +51,14 @@ def advanced(key, spec):
     return spec
 
 
+# Ops this version offers and builds (1.8.0): the 0.8 set and the Boat Shop parts. The other op
+# modules stay in the source (some are helpers of these ops, and any can come back by being taken
+# off this list); a saved job step that uses one is left out of the G-code with a note.
+OFF = {"profile.cut", "pocket.shape", "edge.profile", "joint.cut", "hang.keyhole", "thread.mill",
+       "project.tray", "project.board", "surface.flutes", "surface.texture", "drill.cabinet",
+       "relief.lastsupper"}
+
+
 def _discover():
     for info in pkgutil.iter_modules(__path__):
         if info.name.startswith("_"):
@@ -58,10 +66,12 @@ def _discover():
         mod = importlib.import_module(f"{__name__}.{info.name}")
         if hasattr(mod, "META") and hasattr(mod, "generate"):
             oid = mod.META["id"]
+            if oid in OFF:
+                continue
             if oid in _REGISTRY:
                 raise RuntimeError(f"duplicate op id {oid}")
-            mod.PARAMS = {k: advanced(k, v) for k, v in {**PLACE, **{k: tool_feed(k, v) for k, v in mod.PARAMS.items()},
-                                                          **COPIES}.items()}
+            # (COPIES isn't added: 1.8.0 keeps 0.8's fields; the job still reads copies when a step has them)
+            mod.PARAMS = {k: advanced(k, v) for k, v in {**PLACE, **{k: tool_feed(k, v) for k, v in mod.PARAMS.items()}}.items()}
             _REGISTRY[oid] = mod
 
 
@@ -81,6 +91,8 @@ def registry():
 
 def get(op_id):
     reg = registry()
+    if op_id in OFF:
+        raise KeyError(f"'{op_id}' is not in this version of Cheese Shop")
     if op_id not in reg:
         raise KeyError(f"unknown operation '{op_id}'")
     return reg[op_id]

@@ -14,7 +14,6 @@
 <div class="shell">
   <header class="bar">
     <div class="brand">Cheese Shop</div>
-    <div class="dro" id="dro" aria-label="Job summary"></div>
     <div class="acts" id="proj">
       <button class="ib" data-act="scan" id="scanbtn" title="Scan a G-code file: find and fix mistakes, check feeds and speeds" aria-label="Scan G-code"><svg viewBox="0 0 24 24"><path d="M4 6h9M4 10h6M4 14h4"/><circle cx="15.5" cy="14.5" r="4"/><path d="M18.5 17.5L22 21"/></svg>Scan</button>
       <button class="ib" data-act="new" title="New job" aria-label="New job"><svg viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM14 3v4h4M12 11v6M9 14h6"/></svg></button>
@@ -38,7 +37,7 @@
       <div class="tb">
         <span class="title">Preview</span>
         <div class="seg" id="viewmode">
-          <button data-v="top" aria-pressed="true">Top</button><button data-v="side" aria-pressed="false">Side</button><button data-v="sim" aria-pressed="false" title="Simulated cut: the toolpaths replayed on the stock block, each with its tool&#39;s shape; untouched stock shows as the top surface, blue = wood left standing where a pocket should be cleared, red = a rapid through uncut material">Sim</button><button data-v="load" aria-pressed="false" title="Load on the bit: the cut coloured by how much of the bit's width is in wood (green = a light side cut, red = buried full width)">Load</button>
+          <button data-v="top" aria-pressed="true">Top</button><button data-v="side" aria-pressed="false">Side</button><button data-v="sim" aria-pressed="false" title="Simulated cut: the toolpaths replayed on a block, each with its tool's shape; red = a rapid through uncut material">Sim</button>
         </div>
         <span class="spacer"></span>
         <button class="ib" id="zout" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
@@ -54,12 +53,9 @@
       <div class="tb">
         <span class="title">G-code</span>
         <span class="spacer"></span>
-        <button class="ib" id="sheet" title="Setup sheet: stock, zero, bits in order, times and cost, to print" aria-label="Setup sheet"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 7h3"/></svg>Sheet</button>
-        <button class="ib" id="perbit" title="One file per bit (a .zip): each run of steps on one bit as its own G-code" aria-label="One file per bit"><svg viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5z"/><path d="M10 3v3h2v2h-2v2h2v2h-2"/></svg>Per bit</button>
-        <button class="ib" id="send" title="Send the G-code to FluidNC's SD card over WiFi (address in Machine)" aria-label="Send to FluidNC"><svg viewBox="0 0 24 24"><path d="M3 11l18-8-8 18-2-8z"/></svg>Send</button>
-        <button class="ib" id="resume" title="Resume after a stop: a file that starts part-way (from a line, a step, or FluidNC's % done), with a safe way back down" aria-label="Resume after a stop"><svg viewBox="0 0 24 24"><path d="M6 4v16M10 5l9 7-9 7z"/></svg>Resume</button>
+        <button class="ib" id="resume" title="Resume after a stop: a file that starts part-way (from a line, a step, or FluidNC's % done), with a safe way back down" aria-label="Resume after a stop"><svg viewBox="0 0 24 24"><path d="M6 4v16M10 5l9 7-9 7z"/></svg></button>
         <button class="ib" id="copy" title="Copy G-code" aria-label="Copy"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/></svg></button>
-        <button class="ib solid" id="dl" title="Save the G-code (.nc), named for the job with the date and time"><svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 15V4M7 10l5 5 5-5"/></svg>.nc</button>
+        <button class="ib solid" id="dl" title="Save the G-code (.nc)"><svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 15V4M7 10l5 5 5-5"/></svg>.nc</button>
       </div>
       <pre class="g" id="gcode"></pre>
     </section>

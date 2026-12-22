@@ -26,7 +26,7 @@ from . import _guitar as G
 from . import _guitarbody as GB
 from . import _guitarshapes as GS
 
-META = {"id": "guitar.electric", "name": "Electric guitar", "category": "Projects",
+META = {"id": "guitar.electric", "name": "Electric guitar (body, neck, fretboard)", "category": "Projects",
         "blurb": "Body, neck and fretboard for a bolt-on guitar",
         "description": "A solid electric guitar body for a bolt-on neck, the neck and its fretboard, each on its "
                        "own blank. Work picks what this step cuts: body top (neck pocket, neck screw holes, "

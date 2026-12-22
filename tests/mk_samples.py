@@ -9,7 +9,7 @@ import os
 import sys
 
 sys.path.insert(0, sys.argv[1])
-from cheeseshop import api   # noqa: E402
+from cheeseshop import api, ops   # noqa: E402
 
 out = sys.argv[2]
 sys.stdout.reconfigure(encoding="utf-8")
@@ -94,6 +94,9 @@ if HB:
                 ("lettering-inlay-plug", "vcarve.inlay", {"source": "lettering", "font": LETTER_FONT, "text": "Ahoy", "height": 25,
                                                           "part": "plug"}, 6.35, "vbit")]
 for name, opid, params, dia, kind in LETTERS:
+    if opid in getattr(ops, "OFF", ()):
+        print("skip", name, f"({opid} is not in this version)")
+        continue
     tool = {"name": "t1", "diameter": dia, "rpm": 18000, "type": kind, "feed": 1000, "plunge": 300}
     if kind == "vbit":
         tool["angle"] = 60
@@ -142,7 +145,19 @@ NEW = [("pocket-star-dogbone", "pocket.shape", {"shape": "star", "dogbone": "dog
        ("texture-strokes", "surface.texture", {"pattern": "strokes", "shape": "star"}, BALL, {})]
 NEW += [(f"joint-{j.split(':')[0].replace(' ', '-')}{'-b' if j.endswith('B') else ''}", "joint.cut", {"joint": j}, FLAT, {})
         for j in ("finger joint: board A", "finger joint: board B", "half lap", "tenon", "mortise", "bow-tie pocket", "bow-tie key")]
+# 1.8.0: arcs and full-width feed on the ops this version ships too (the ones above use ops it leaves out)
+NEW += [("arcs-pocket-circle", "pocket.circle", {"diameter": 40}, FLAT, {"arc_fit": True}),
+        ("arcs-cutout-plate", "profile.shape", {"through": True, "file": {"name": "plate.dxf", "text": PLATE}}, FLAT, {"arc_fit": True, "stock_t": 12}),
+        ("arcs-grate", "marine.grate", {}, FLAT, {"arc_fit": True}),
+        ("arcs-dropboards", "marine.dropboards", {}, FLAT, {"arc_fit": True}),
+        ("arcs-ladder", "marine.ladder", {}, FLAT, {"arc_fit": True}),
+        ("slotfeed-pocket-rect", "pocket.rect", {}, FLAT, {"slot_feed": 60}),
+        ("slotfeed-arcs-pocket-circle", "pocket.circle", {"diameter": 40}, FLAT, {"slot_feed": 60, "arc_fit": True})]
+OFF = set(getattr(ops, "OFF", ()))   # ops this version doesn't ship: their samples are skipped
 for name, opid, params, (dia, kind, ang), extra in NEW:
+    if opid in OFF:
+        print("skip", name, f"({opid} is not in this version)")
+        continue
     tool = {"name": "t1", "diameter": dia, "rpm": 18000, "type": kind, "angle": ang, "feed": 1000, "plunge": 300}
     for post in ("grbl", "fluidnc", "linuxcnc"):
         job = dict({"name": name, "units": "mm", "safe_z": 5, "clearance": 1, "rapid_rate": 3000, "post": post,

@@ -6,7 +6,7 @@ from ..core.schema import ParamError
 from . import _common as c
 from ._contour import circle, ellipse, rrect, cut_loop, ring_pocket, peck
 
-META = {"id": "box.speaker", "name": "Speaker box", "category": "Projects",
+META = {"id": "box.speaker", "name": "Speaker enclosure", "category": "Projects",
         "blurb": "Designs and cuts a sealed or ported speaker box",
         "description": "Designs a sealed or ported box for a driver size and type (typical "
                        "Thiele-Small values, or enter your driver's), works out the port tube "

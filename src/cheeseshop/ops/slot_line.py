@@ -2,7 +2,7 @@ from ..core.ir import Toolpath
 from ..core.paths import z_levels, approach, ramp_entry
 from . import _common as c
 
-META = {"id": "slot.line", "name": "Slot: straight", "category": "Slots",
+META = {"id": "slot.line", "name": "Straight slot", "category": "Slots",
         "blurb": "A tool-width slot from one point to another",
         "description": "Tool center runs from start to end, back and forth for each depth pass. "
                        "Slot width = tool diameter. Ramp entry slopes in along the slot."}

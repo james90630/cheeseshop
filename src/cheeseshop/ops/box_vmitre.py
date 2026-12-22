@@ -1,6 +1,6 @@
 from . import _engine as E
 
-META = {"id": "box.vmitre", "name": "Box: V-bit mitre", "category": "Projects",
+META = {"id": "box.vmitre", "name": "V-bit mitre box", "category": "Projects",
         "blurb": "Box panels with mitred edges, cut by V-bit",
         "description": "Box panels with a 45° mitre on every edge, cut round each panel with a 90° "
                        "V-bit from the sheet's top (inside) face. A bit smaller than the groove steps "

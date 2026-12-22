@@ -3,6 +3,12 @@
 For each bridged op: the job builds, every engine motion line becomes exactly one move at the
 same coordinates (shifted by the step's origin), the job's G-code has no NaN, its deepest cut
 equals the engine's, and the cutting stays inside the expected footprint."""
+import os
+import sys
+if __name__ == "__main__":   # section by section: ops this version doesn't ship are skipped (tests/sections.py)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import sections
+    sys.exit(sections.run(os.path.abspath(__file__)))
 import base64
 import json
 import math
@@ -726,20 +732,22 @@ r = api.run_job(job("profile.rect", {"tabs_per_side": 1}))
 check(r["ok"], "an old job's rectangle profile still builds")
 
 # ---- 0.12: a step that can't be cut is left out; errors carry a fix; inch defaults; More settings ----
+P_RECT_NAME = ops.get("pocket.rect").META["name"]
 j2 = job("pocket.circle", {"cx": 50, "cy": 50, "diameter": 4})
 j2["steps"].append({"op": "pocket.rect", "tool": 1, "params": {}})
 r = api.run_job(j2)
 se = r.get("step_errors") or []
-check(r["ok"] and len(se) == 1 and se[0]["step"] == 1 and se[0]["fix"] == {"bit_under": 4.0} and "Pocket: rectangle" in r["gcode"]
+check(r["ok"] and len(se) == 1 and se[0]["step"] == 1 and se[0]["fix"] == {"bit_under": 4.0} and P_RECT_NAME in r["gcode"]
       and "LEFT OUT" in r["gcode"], f"one bad step is left out, the rest still make G-code ({se})")
 check(len(r.get("step_boxes") or []) == 1 and r["step_boxes"][0]["step"] == 2, "each cut step reports its area for the preview")
 r = api.run_job(job("pocket.circle", {"cx": 50, "cy": 50, "diameter": 4}))
 check(not r["ok"] and r.get("step") == 1 and r.get("fix") == {"bit_under": 4.0}, "a job with nothing to cut fails with the step and its fix")
 r = api.run_job(job("pocket.rect", {"depth": -2}))
 check(not r["ok"] and r.get("fix") == {"set": {"depth": 5}}, f"a number out of range offers its default back ({r.get('fix')})")
-r = api.run_job(job("profile.cut", {"shape": "rounded rectangle", "corner_r": 40}))
-check(not r["ok"] and r.get("fix") == {"set": {"corner_r": 25.0}}, f"a corner radius too big offers half the side ({r.get('fix')})")
-r = api.run_job(job("profile.cut", {"through": True}))
+if "profile.cut" not in getattr(ops, "OFF", ()):
+    r = api.run_job(job("profile.cut", {"shape": "rounded rectangle", "corner_r": 40}))
+    check(not r["ok"] and r.get("fix") == {"set": {"corner_r": 25.0}}, f"a corner radius too big offers half the side ({r.get('fix')})")
+r = api.run_job(job("profile.rect", {"through": True}))
 check(not r["ok"] and r.get("fix") == {"goto": "stock"} and "Stock step" in r["error"], "Through without a stock thickness points to the Stock step")
 ji = job("pocket.rect", {})
 ji["units"] = "in"
@@ -1384,28 +1392,6 @@ _f2 = arcfit.fit(_t2, 0.01)
 check(len([m for m in _f2.moves if m.kind == "feed"]) == 1, "arc fit: a run of straight bits within the tolerance becomes one line")
 
 
-def fitted(op, params, tool=6.35, **extra):
-    j = dict(job(op, params, tool), **extra)
-    a = api.run_job(j)
-    b = api.run_job(dict(j, arc_fit=True))
-    return a, b
-
-
-for lab, op, prm, tool in (("pocket any shape (oval)", "pocket.shape", {"shape": "oval", "cx": 100, "cy": 100, "depth": 6}, 6.35),
-                           ("profile cut (circle)", "profile.cut", {"shape": "circle", "cx": 100, "cy": 100, "diameter": 50, "depth": 3, "tabs": 0}, 6.35),
-                           ("trochoidal pocket", "pocket.shape", {"shape": "circle", "cx": 100, "cy": 100, "diameter": 40, "depth": 6,
-                                                                   "pattern": TRO, "adaptive_stepdown": 6}, 6.35),
-                           ("guitar body", "guitar.electric", {}, 6.35)):
-    a, b = fitted(op, prm, tool)
-    same = a["ok"] and b["ok"] and all(abs(a["cut_bounds"][k][i] - b["cut_bounds"][k][i]) < 0.02 for k in ("min", "max") for i in range(3))
-    check(same and b["lines"] < a["lines"] * {"trochoidal pocket": 0.95, "guitar body": 0.6}.get(lab, 0.5) and abs(b["time_s"] - a["time_s"]) < 0.05 * a["time_s"] + 2,
-          f"arc fit: {lab}: {a.get('lines')} -> {b.get('lines')} lines, same cut ({a.get('cut_bounds')} / {b.get('cut_bounds')}), "
-          f"time {a.get('time_s')} -> {b.get('time_s')} s {b.get('error', '')}")
-# the fitted path stays on the original: every original point within the tolerance of a densely sampled fitted path
-a, b = fitted("profile.cut", {"shape": "oval", "cx": 100, "cy": 100, "size_x": 80, "size_y": 40, "depth": 3, "tabs": 0})
-orig = [(m[1], m[2]) for m in motions(a["gcode"]) if m[0] == 1 and m[3] is not None and abs(m[3] + 3) < 1e-6]
-
-
 def dense(g, zc, h=0.02):
     out, x, y, z, mode = [], None, None, None, 0
     for raw in g.splitlines():
@@ -1428,6 +1414,28 @@ def dense(g, zc, h=0.02):
                 out += [(cx + rr * math.cos(a0 + sw * k / n), cy + rr * math.sin(a0 + sw * k / n)) for k in range(n + 1)]
         x, y, z = nx, ny, nz
     return out
+
+
+def fitted(op, params, tool=6.35, **extra):
+    j = dict(job(op, params, tool), **extra)
+    a = api.run_job(j)
+    b = api.run_job(dict(j, arc_fit=True))
+    return a, b
+
+
+for lab, op, prm, tool in (("pocket any shape (oval)", "pocket.shape", {"shape": "oval", "cx": 100, "cy": 100, "depth": 6}, 6.35),
+                           ("profile cut (circle)", "profile.cut", {"shape": "circle", "cx": 100, "cy": 100, "diameter": 50, "depth": 3, "tabs": 0}, 6.35),
+                           ("trochoidal pocket", "pocket.shape", {"shape": "circle", "cx": 100, "cy": 100, "diameter": 40, "depth": 6,
+                                                                   "pattern": TRO, "adaptive_stepdown": 6}, 6.35),
+                           ("guitar body", "guitar.electric", {}, 6.35)):
+    a, b = fitted(op, prm, tool)
+    same = a["ok"] and b["ok"] and all(abs(a["cut_bounds"][k][i] - b["cut_bounds"][k][i]) < 0.02 for k in ("min", "max") for i in range(3))
+    check(same and b["lines"] < a["lines"] * {"trochoidal pocket": 0.95, "guitar body": 0.6}.get(lab, 0.5) and abs(b["time_s"] - a["time_s"]) < 0.05 * a["time_s"] + 2,
+          f"arc fit: {lab}: {a.get('lines')} -> {b.get('lines')} lines, same cut ({a.get('cut_bounds')} / {b.get('cut_bounds')}), "
+          f"time {a.get('time_s')} -> {b.get('time_s')} s {b.get('error', '')}")
+# the fitted path stays on the original: every original point within the tolerance of a densely sampled fitted path
+a, b = fitted("profile.cut", {"shape": "oval", "cx": 100, "cy": 100, "size_x": 80, "size_y": 40, "depth": 3, "tabs": 0})
+orig = [(m[1], m[2]) for m in motions(a["gcode"]) if m[0] == 1 and m[3] is not None and abs(m[3] + 3) < 1e-6]
 
 
 cells = {}
@@ -1650,5 +1658,43 @@ check(lt["ok"] and any("run out of both edges" in w for w in lt["warnings"]), "l
 lx = api.run_job(job("marine.ladder", {"dado_d": 15}))
 check(not lx["ok"] and "half" in lx["error"], "ladder: dadoes half the stringer or deeper refused")
 
-print("\n" + (f"{fails} FAILED" if fails else "all passed"))
-sys.exit(1 if fails else 0)
+
+# ---- 1.8.0: arcs and full-width feed on the ops this version ships (the checks above use ops it leaves out) ----
+def fitted18(op, params, tool=6.35, **extra):
+    j = dict(job(op, params, tool), **extra)
+    return api.run_job(j), api.run_job(dict(j, arc_fit=True))
+
+
+for lab, op, prm, lim in (("guitar body", "guitar.electric", {}, 0.6),):
+    a, b = fitted18(op, prm)
+    same = a["ok"] and b["ok"] and all(abs(a["cut_bounds"][k][i] - b["cut_bounds"][k][i]) < 0.02 for k in ("min", "max") for i in range(3))
+    check(same and b["lines"] < a["lines"] * lim and abs(b["time_s"] - a["time_s"]) < 0.05 * a["time_s"] + 2,
+          f"arc fit: {lab}: {a.get('lines')} -> {b.get('lines')} lines, same cut, time {a.get('time_s')} -> {b.get('time_s')} s {b.get('error', '')}")
+CIRC = dxf_of(dcircle(100, 100, 40))
+a, b = fitted18("profile.shape", {"file": {"name": "c.dxf", "text": CIRC}, "depth": 3, "tabs": 0, "side": "on"})
+orig = [(m[1], m[2]) for m in motions(a["gcode"]) if m[0] == 1 and m[3] is not None and abs(m[3] + 3) < 1e-6]
+cells = {}
+for q in dense(b["gcode"], -3):
+    cells.setdefault((int(q[0]), int(q[1])), []).append(q)
+worst = max(min(math.hypot(q[0] - p[0], q[1] - p[1]) for i in (-1, 0, 1) for j in (-1, 0, 1)
+                for q in cells.get((int(p[0]) + i, int(p[1]) + j), [(1e9, 1e9)])) for p in orig) if orig else 1e9
+check(b["ok"] and ("G2" in b["gcode"] or "G3" in b["gcode"]) and b["lines"] < a["lines"] and worst < 0.012 + 0.02,
+      f"arc fit: a shape cutout circle becomes arcs within 0.01 mm of the original points ({a.get('lines')} -> {b.get('lines')} lines, worst {worst:.4f})")
+a, b = fitted18("profile.shape", {"file": {"name": "c.dxf", "text": dxf_of(dcircle(2, 2, 1))}, "depth": 0.1, "tabs": 0, "side": "on"}, tool=0.125, units="in")
+check(b["ok"] and ("G3" in b["gcode"] or "G2" in b["gcode"]) and b["lines"] <= a["lines"] and b["cut_bounds"] == a["cut_bounds"],
+      f"arc fit: works in inches ({a.get('lines')} -> {b.get('lines')} lines) {b.get('error', '')}")
+for op in ("marine.grate", "marine.dropboards", "marine.ladder", "marine.rudder_sensor"):
+    a, b = fitted18(op, {}, tool=3.175 if op == "marine.rudder_sensor" else 6.35)
+    check(a["ok"] and b["ok"] and b["lines"] <= a["lines"] and all(abs(a["cut_bounds"][k][i] - b["cut_bounds"][k][i]) < 0.02 for k in ("min", "max") for i in range(3)),
+          f"arc fit: {op}: same cut ({a.get('lines')} -> {b.get('lines')} lines) {a.get('error', '')}{b.get('error', '')}")
+
+po = api.run_job(dict(job("pocket.rect", {"x": 60, "y": 75, "width": 80, "length": 50, "depth": 5}), slot_feed=60))
+off = api.run_job(job("pocket.rect", {"x": 60, "y": 75, "width": 80, "length": 50, "depth": 5}))
+fs = sorted({float(v) for v in re.findall(r"F([\d.]+)", po.get("gcode", ""))})
+share = feed_share(po.get("gcode", ""), 1000)
+check(po["ok"] and min(f for f in fs if f > 300) <= 700 and 1000 in fs and 0.01 < share < 0.75,
+      f"full-width feed: a rectangular pocket eases where the bit is buried, the side cuts keep the feed ({share:.0%} slower, feeds {fs[:8]})")
+check(po["time_s"] > off["time_s"] and po["cut_bounds"] == off["cut_bounds"], f"full-width feed: same cut, a little longer ({off['time_s']} -> {po['time_s']} s)")
+pg = api.run_job(dict(job("profile.shape", {"file": {"name": "c.dxf", "text": CIRC}, "depth": 3, "tabs": 0, "side": "on"}), slot_feed=60))
+share = feed_share(pg.get("gcode", ""), 1000)
+check(pg["ok"] and share > 0.9, f"full-width feed: a groove on the line is full width nearly all the way ({share:.0%} at the eased feed)")
