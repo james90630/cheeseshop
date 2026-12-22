@@ -17,6 +17,14 @@ Scan to open on a phone or another computer. Printable cards with the name and a
 code: [`qr/gscan-qr-card.png`](qr/gscan-qr-card.png), [`qr/cheeseshop-qr-card.png`](qr/cheeseshop-qr-card.png)
 (`python tools/mk_qr.py` makes them again).
 
+**Cheese Shop Lite:** [`lite.html`](lite.html) ([online](https://james90630.github.io/cheeseshop/lite.html)) is the
+small version, about 290 KB: say what you want in plain English ("set up my Shapeoko 4 XXL", "make a
+box 8 x 6 x 4 inch, 1/2 plywood", "drill 4 holes 1/4 inch, 1 inch in from the corners") and it opens
+the operation with your numbers filled in. 11 common operations, machine profiles, the same G-code
+as the full page for them, and no internet needed after the first visit. An Anthropic API key in
+Settings lets Claude read the requests the built-in reader can't (optional). Anything bigger opens
+in the full page with one tap.
+
 > Want to build your own from scratch instead? **[Cheese for All](https://github.com/james90630/cheese-for-all)**
 > is a single prompt that has any recent Claude rebuild the whole app.
 
@@ -174,7 +182,7 @@ The page is generated from the files here; it needs Python 3 (and Node.js for th
 ```sh
 python build.py              # -> out/cheeseshop.html
 python build.py --test       # + end-to-end op tests (Node.js runs the bundled JS engines)
-python build.py --release    # + copies the build to ./cheeseshop.html
+python build.py --release    # + copies the build to ./cheeseshop.html (and Lite to ./lite.html)
 python tests/ui_flow.py out/cheeseshop.html   # browser check (pip install playwright; uses Edge)
 python tests/ui_lettering.py out/cheeseshop.html   # lettering and the font picker in the browser
 ```
@@ -182,6 +190,7 @@ python tests/ui_lettering.py out/cheeseshop.html   # lettering and the font pick
 | Folder | Holds |
 | --- | --- |
 | `src/page/` | The page: `index.html` (the shell), `style.css`, `app.js` (the interface), `output-folder.js`. Edit these directly. |
+| `lite/` | Cheese Shop Lite: `core.js`, `job.js`, `ops.js` (the JavaScript engine), `machines.js` (profiles), `say.js` (plain-English reader), `ask.js` (optional Claude), `app.js` + `index.html` + `style.css` (the page), `lite-sw.js` and `lite.webmanifest`. `tools/mk_lite.py` makes `out/lite.html`. |
 | `src/cheeseshop/` | The whole Python `cheeseshop` package (ops, core, post, sim); the version is in `__init__.py`. |
 | `adapters/` | JavaScript glue for the bundled generators (`scrollframe.js` is the scroll-frame generator, `horncarve.js` the stand's 3D horn carving, `csengine.js` the engine registry, `gscan.js` the G-code scanner, `fontlib.js` + `lettering.js` fonts and lettering). |
 | `vendor/` | The generator engines the page bundles (box panels, V-bit box, phone stand, image carve, V-Carve Studio). Refresh with `python tools/sync_vendor.py [projects folder]`. |
@@ -197,6 +206,9 @@ drawn as one path per depth band.
 ### Checks
 
 - `python tests/t_ops.py out/extracted` after `python build.py --test`.
+- Lite: `python tests/t_lite.py out/engines 3000` (same G-code as Python), `node tests/t_lite_say.js`
+  (plain English), `node tests/t_lite_ask.js` (Claude helper, no network), `node tests/ui_lite.js
+  out/lite.html` (the page flow; needs jsdom).
 - `python tests/diagnose.py out/extracted [op ...] [--detail]`: per op, feed in the air, slow
   plunges from high up, back-to-back rapids, lift-and-return moves, feed that removes no wood.
 - `node tests/vc_dupes.js out/engines`: V-carve / frame retracing.

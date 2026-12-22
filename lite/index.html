@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#050505">
+<title>Cheese Shop Lite</title>
+<meta name="claude:search" content="Cheese Shop Lite is a small CNC CAM page: type a job in plain English, such as a box, holes or a pocket, and it fills in the operation and makes G-code for GRBL, FluidNC or LinuxCNC. Machine profiles, a top and side preview and a G-code check before export. Dark page with gold accents.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M6 44 L36 14 L58 44 Z' fill='%23d4a84a'/%3E%3Ccircle cx='30' cy='36' r='4' fill='%23050505'/%3E%3Ccircle cx='44' cy='38' r='3' fill='%23050505'/%3E%3C/svg%3E">
+<!--LITE:manifest-->
+<style>/*LITE:css*/</style>
+</head>
+<body>
+<header>
+  <div><h1>Cheese Shop Lite</h1><small>works offline · <span id="ver"></span></small></div>
+  <div class="row">
+    <button class="pill" id="machineBtn" aria-label="Machine">Machine</button>
+    <button class="icon" id="settingsBtn" aria-label="Settings">&#9881;</button>
+  </div>
+</header>
+<main>
+  <div class="col">
+    <section id="guide" class="guide" hidden></section>
+    <section>
+      <label for="ask" class="hint">Tell me what to make or set up</label>
+      <div class="ask" style="margin-top:6px">
+        <input id="ask" autocomplete="off" enterkeyhint="go" placeholder="make a box 8 x 6 x 4 in, 1/2 ply">
+        <button class="go" id="go">Go</button>
+      </div>
+      <div class="hint" id="askState" style="margin-top:6px"></div>
+      <div class="chips" id="examples"></div>
+    </section>
+    <div id="drafts" class="col" style="flex:0 0 auto;gap:14px"></div>
+    <section>
+      <h2>Stock</h2>
+      <div class="grid3" id="stock"></div>
+      <div class="hint" style="margin-top:6px">Work zero: <span id="zeroTxt"></span>, Z0 on the stock top.</div>
+    </section>
+    <section>
+      <h2>Bits</h2>
+      <div class="steps" id="tools"></div>
+      <div class="row" style="margin-top:8px"><button class="btn ghost" id="addTool">Add a bit</button></div>
+    </section>
+    <section>
+      <h2>Job steps</h2>
+      <div class="steps" id="steps"></div>
+      <details style="margin-top:8px"><summary>Add a step by hand</summary><div class="chips" id="byHand"></div></details>
+    </section>
+  </div>
+  <div class="col">
+    <section>
+      <div class="tabs"><button class="tab on" data-v="top">Top</button><button class="tab" data-v="side">Side</button></div>
+      <canvas id="view" height="420"></canvas>
+      <div class="hint" id="summary" style="margin-top:8px"></div>
+      <div id="msgs"></div>
+    </section>
+    <section>
+      <h2>G-code</h2>
+      <div id="exportBox"></div>
+    </section>
+  </div>
+</main>
+<dialog id="machineDlg"></dialog>
+<dialog id="settingsDlg"></dialog>
+<dialog id="askDlg"></dialog>
+<script>/*LITE:js*/</script>
+</body>
+</html>

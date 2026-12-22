@@ -3,6 +3,7 @@
     python build.py            -> out/cheeseshop.html
     python build.py --test     -> also runs the op tests against the built page (needs Node.js)
     python build.py --release  -> also copies it to ./cheeseshop.html (the ready-to-open page in the repo)
+                                  (and lite.html, lite-sw.js, lite.webmanifest: Cheese Shop Lite)
     python build.py --install  -> also copies it and gscan.html next to this folder (the old one goes to
                                   out/previous.html); tools/desktop_icons.ps1 puts icons for them on the desktop
 
@@ -75,7 +76,30 @@ def main():
         subprocess.run(["node", os.path.join(HERE, "tests", "t_resume.js"), smp], check=True)
     # the scanner on its own: a page for GitHub Pages and the Claude artifact
     step(os.path.join(HERE, "tools", "mk_scanner.py"), page, os.path.join(OUT, "gscan.html"), os.path.join(OUT, "gscan-artifact.html"))
+    # Cheese Shop Lite: the small plain-English page, one file, no Python (works offline)
+    lite = os.path.join(OUT, "lite.html")
+    step(os.path.join(HERE, "tools", "mk_lite.py"), os.path.join(HERE, "lite"), ENG, lite)
+    size = os.path.getsize(lite)
+    if size > 320_000:
+        raise SystemExit(f"lite.html is {size:,} bytes: keep it under 320 KB")
+    if shutil.which("node"):
+        subprocess.run(["node", os.path.join(HERE, "tests", "check_page.js"), lite], check=True)
+    if "--test" in sys.argv:
+        # Lite's engine against the Python one (same G-code, byte for byte), its plain-English reader,
+        # the Claude helper with a stand-in for Anthropic, and the page flow when jsdom is installed
+        subprocess.run([sys.executable, os.path.join(HERE, "tests", "t_lite.py"), ENG, "1500"], check=True)
+        subprocess.run(["node", os.path.join(HERE, "tests", "t_lite_say.js"), ENG, os.path.join(HERE, "lite")], check=True)
+        subprocess.run(["node", os.path.join(HERE, "tests", "t_lite_ask.js"), ENG, os.path.join(HERE, "lite")], check=True)
+        jsd = os.environ.get("JSDOM")
+        if jsd or subprocess.run(["node", "-e", "require('jsdom')"], capture_output=True).returncode == 0:
+            subprocess.run(["node", os.path.join(HERE, "tests", "ui_lite.js"), lite], check=True)
+            subprocess.run(["node", os.path.join(HERE, "tests", "ui_lite_guide.js"), lite], check=True)
+        else:
+            print("note: jsdom is not installed, so the Lite page flow is not tested (npm install --prefix out jsdom, then set JSDOM=out/node_modules/jsdom)")
     if "--release" in sys.argv:
+        for f, src in (("lite.html", lite), ("lite-sw.js", os.path.join(HERE, "lite", "lite-sw.js")),
+                       ("lite.webmanifest", os.path.join(HERE, "lite", "lite.webmanifest"))):
+            shutil.copy2(src, os.path.join(HERE, f))
         shutil.copy2(page, os.path.join(HERE, "cheeseshop.html"))
         shutil.copy2(os.path.join(OUT, "gscan.html"), os.path.join(HERE, "gscan.html"))
         print("released", os.path.join(HERE, "cheeseshop.html"), "and gscan.html")
