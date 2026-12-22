@@ -42,6 +42,11 @@ PARAMS = {
 ORN = [x for x in PATTERNS]
 WHEN = {"file": {"source": ["file"]}, "size": {"source": ORN}, "weight": {"source": ORN}, "curl": {"source": ORN},
         "count": {"source": ["acanthus", "rosette"]}, "clearStepover": {"flatClear": [True]}}
+# show what applies: engraving runs the bit along the lines at the line engrave depth, so the V-carve
+# settings (tip flat, max depth, clearing, resolution) are not used then
+VCARVING = {"mode": ["auto", "vcarve"]}
+WHEN.update({k: VCARVING for k in ("tipDia", "maxDepth", "flatClear", "res")})
+WHEN["clearStepover"] = {**VCARVING, "flatClear": [True]}
 for _k, _w in WHEN.items():
     PARAMS[_k]["when"] = _w
 

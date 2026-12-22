@@ -44,6 +44,14 @@ PARAMS = {
     "plunge": {"type": "feed", "label": "Plunge feed", "default": 400, "min": 1},
 }
 
+# show what applies: engraving runs the bit along lines at the line engrave depth, so the V-carve
+# settings (tip flat, max depth, clearing) are not used then
+VCARVING = {"mode": ["auto", "vcarve"]}
+for _k in ("tipDia", "maxDepth", "flatClear"):
+    PARAMS[_k] = {**PARAMS[_k], "when": VCARVING}
+PARAMS["clearStepover"] = {**PARAMS["clearStepover"], "when": {**VCARVING, "flatClear": [True]}}
+
+
 VKEYS = ("mode", "tipDia", "maxDepth", "passDepth", "grooveDepth", "flatClear", "clearStepover", "feed", "plunge")
 
 

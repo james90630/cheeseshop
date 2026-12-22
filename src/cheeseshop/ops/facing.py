@@ -23,6 +23,10 @@ PARAMS = {
 }
 
 
+# show what applies: the cut direction only steers one-way rows (zigzag cuts both ways)
+PARAMS["direction"] = {**PARAMS["direction"], "when": {"pattern": ["one-way"]}}
+
+
 def generate(p, ctx):
     tp = Toolpath()
     r = ctx.tool.radius

@@ -61,6 +61,11 @@ def spread(inner, strip, gap):
     return n, (inner - n * strip) / (n + 1)
 
 
+# show what applies: the corner radius and breakthrough belong to the cut-out (not side 1's channels)
+for _k in ("corner_r", "breakthrough"):
+    PARAMS[_k] = {**PARAMS[_k], "when": CUTS}
+
+
 def generate(p, ctx):
     W, L, T = p["width"], p["length"], p["thickness"]
     fw, s = p["frame"], p["strip"]

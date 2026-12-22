@@ -29,6 +29,10 @@ def _ticks(lo, span, s):
     return [lo + s * k for k in range(n + 1)]
 
 
+# show what applies: spokes are the spider web's
+PARAMS["spokes"] = {**PARAMS["spokes"], "when": {"pattern": ["spider"]}}
+
+
 def generate(p, ctx):
     tp = Toolpath()
     x0, y0, W, H, s = p["x"], p["y"], p["width"], p["length"], p["spacing"]

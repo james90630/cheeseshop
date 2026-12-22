@@ -276,7 +276,8 @@ check(not r["ok"] or r["ok"], f"narrow frame handled: {r.get('error', 'ok')[:80]
 VCs = ops.get("vcarve.design").PARAMS
 check("frameW" not in VCs and "frame" not in VCs["source"]["options"] and "border" not in VCs["source"]["options"],
       "V-carve no longer offers frame / border (the scroll frame op does)")
-check(all("when" not in s or all(k in ops.get(o).PARAMS for k in s["when"]) for o in ops.registry() for s in ops.get(o).PARAMS.values()),
+check(all(k in ops.get(o).PARAMS for o in ops.registry() for s in ops.get(o).PARAMS.values()
+          for w in ([s.get("when", {})] if isinstance(s.get("when", {}), dict) else s["when"]) for k in w),
       "every 'when' rule names a real field of its op")
 
 # ---- speaker enclosure ----
@@ -1698,3 +1699,46 @@ check(po["time_s"] > off["time_s"] and po["cut_bounds"] == off["cut_bounds"], f"
 pg = api.run_job(dict(job("profile.shape", {"file": {"name": "c.dxf", "text": CIRC}, "depth": 3, "tabs": 0, "side": "on"}), slot_feed=60))
 share = feed_share(pg.get("gcode", ""), 1000)
 check(pg["ok"] and share > 0.9, f"full-width feed: a groove on the line is full width nearly all the way ({share:.0%} at the eased feed)")
+
+# ---- 1.8.1: a field the page hides (its "when" doesn't hold) changes nothing in the G-code ----
+def _moves(r):
+    return "\n".join(l for l in (re.sub(r"\(.*?\)|;.*$", "", x).strip() for x in r.get("gcode", "").splitlines()) if l)
+
+
+def _shown(spec, vals, params):   # the page's rule (app.js shown)
+    w = spec.get("when")
+    if isinstance(w, list):
+        return any(_shown({"when": x}, vals, params) for x in w)
+    return not w or all(any((o == ">0" and float(vals.get(k, params[k].get("default")) or 0) > 0) or
+                            str(o) == str(vals.get(k, params[k].get("default"))) for o in ok) for k, ok in w.items())
+
+
+HIDDEN = [("drill.grill", {"shape": "circle"}, "length", 55), ("drill.grill", {"place": "bottom-left"}, "cx", 70),
+          ("facing.zigzag", {"pattern": "zigzag"}, "direction", "conventional"), ("test.grid", {"pattern": "rings"}, "spokes", 12),
+          ("profile.rect", {"side": "on", "finish": 0.5}, "finish", 1), ("profile.rect", {"tabs_per_side": 0}, "tab_width", 12),
+          ("profile.rect", {"tabs_per_side": 0}, "tab_height", 3), ("profile.rect", {"entry": "plunge"}, "ramp_angle", 9),
+          ("pocket.rect", {"entry": "plunge"}, "ramp_angle", 9), ("pocket.circle", {"entry": "plunge", "diameter": 30}, "ramp_angle", 9),
+          ("slot.line", {"entry": "plunge"}, "ramp_angle", 9), ("pocket.rect", {"place": "centre"}, "length", 40),
+          ("box.speaker", {"panels": "top, bottom, sides"}, "terminal", 70), ("box.speaker", {"panels": "top, bottom, sides"}, "pilots", "drill"),
+          ("box.speaker", {"panels": "front only"}, "gap", 20), ("box.speaker", {"rebate": 0}, "stepover", 60),
+          ("box.panels", {"cut": "everything"}, "rbFeed", 900), ("box.panels", {"cut": "rabbets (bit 1)"}, "passDepth", 1.5),
+          ("box.panels", {"cut": "profiles (bit 2)"}, "rbStepover", 70),
+          ("marine.grate", {"method": "side 1: channels along Y, pins"}, "corner_r", 30),
+          ("marine.dropboards", {"side": "side 1: front up"}, "tabs", 6),
+          ("marine.dropboards", {"side": "side 2 (flipped): back up, cut out"}, "vents", 2)]
+for op, ctx, key, val in HIDDEN:
+    P = ops.get(op).PARAMS
+    if key == "length" and op == "pocket.rect":   # a control: a field the choice does use is still shown
+        check(_shown(P[key], ctx, P), "hidden fields: pocket length stays in view with Origin centre (it sizes the cut)")
+        continue
+    a, b = api.run_job(job(op, ctx)), api.run_job(job(op, {**ctx, key: val}))
+    check(not _shown(P[key], ctx, P) and a["ok"] and b["ok"] and (_moves(a) == _moves(b) or key in ("cx", "cy", "x", "y")),
+          f"hidden fields: {op} {key} hidden with {ctx}, G-code unchanged {a.get('error', '')}{b.get('error', '')}")
+# a position field hidden by Origin can move holes by rounding (0.001 mm) or reorder them, never what is cut
+a = api.run_job(job("drill.grill", {"place": "bottom-left"}))
+b = api.run_job(job("drill.grill", {"place": "bottom-left", "cx": 70}))
+check(a["ok"] and b["ok"] and a["lines"] == b["lines"] and
+      all(abs(a["cut_bounds"][k][i] - b["cut_bounds"][k][i]) < 0.002 for k in ("min", "max") for i in range(3)),
+      "hidden fields: with Origin set, Center X moves no hole (rounding only)")
+check(all(_shown(s, {}, P) or "when" in s for o in ops.registry() for P in [ops.get(o).PARAMS] for s in P.values()),
+      "hidden fields: every field shows by default unless it has a rule")

@@ -60,6 +60,15 @@ RB = {"rabbetOn": [True]}
 WHEN = {"rabbetWidth": RB, "rbStepover": RB, "finOn": RB, "finAllow": {"finOn": [True]}, "finPass": {"finOn": [True]},
         "rbPassDepth": RB, "rbFeed": RB, "rbPlunge": RB, "tabWidth": {"tabsOn": [True]}, "tabHeight": {"tabsOn": [True]},
         "profileBit": {"cut": ["rabbets (bit 1)"]}, "rabbetBit": {"cut": ["profiles (bit 2)"]}}
+# show what applies, by what this step cuts: the rabbet bit's own feeds and depth per pass only in a
+# rabbets step (in "everything" the one bit cuts the rabbets with the profile settings); the profile
+# settings and the shoulder finish (a profile-bit pass) not in a rabbets step; the rabbet stepover and
+# finish allowance not in a profiles step
+RBONLY, NOTRB, NOTPR = ["rabbets (bit 1)"], ["everything", "profiles (bit 2)"], ["everything", "rabbets (bit 1)"]
+WHEN.update({"rbPassDepth": {**RB, "cut": RBONLY}, "rbFeed": {**RB, "cut": RBONLY}, "rbPlunge": {**RB, "cut": RBONLY},
+             "feed": {"cut": NOTRB}, "plunge": {"cut": NOTRB}, "passDepth": {"cut": NOTRB}, "cutThrough": {"cut": NOTRB},
+             "finPass": {"finOn": [True], "cut": NOTRB}, "finAllow": {"finOn": [True], "cut": NOTPR},
+             "rbStepover": {**RB, "cut": NOTPR}})
 for _k, _w in WHEN.items():
     PARAMS[_k]["when"] = _w
 

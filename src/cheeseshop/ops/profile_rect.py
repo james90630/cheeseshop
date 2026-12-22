@@ -31,6 +31,12 @@ PARAMS = {
 }
 
 
+# show what applies: the finish allowance needs an outside or inside profile; tab sizes need tabs
+PARAMS["finish"] = {**PARAMS["finish"], "when": {"side": ["outside", "inside"]}}
+for _k in ("tab_width", "tab_height"):
+    PARAMS[_k] = {**PARAMS[_k], "when": {"tabs_per_side": [">0"]}}
+
+
 def _tab_spans(E, n, half):
     spans = []
     for i in range(n):

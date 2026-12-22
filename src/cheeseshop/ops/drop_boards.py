@@ -87,6 +87,13 @@ def layout(p):
     return cx, out
 
 
+# show what applies: vents are cut with the front up (side 1, or square edges); the boards are cut
+# out, on their tabs, with the back up (side 2, or square edges)
+for _k in ("vents", "vent_w", "vent_h"):
+    PARAMS[_k] = {**PARAMS[_k], "when": [{"joint": [SQUARE]}, {"side": [FRONT]}]}
+PARAMS["tabs"] = {**PARAMS["tabs"], "when": [{"joint": [SQUARE]}, {"side": [BACK]}]}
+
+
 def generate(p, ctx):
     T, n = p["thickness"], p["boards"]
     r = ctx.tool.radius
