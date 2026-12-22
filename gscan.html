@@ -2230,7 +2230,7 @@ function convertParams(op, params, f, dp) {        // a step's (or remembered) s
   return params;
 }
 function convertUnits(to) {   // every size, depth and feed of the job (and of remembered settings) into the other units
-  const f = to === "in" ? 1 / 25.4 : 25.4, dp = to === "in" ? 4 : 3;
+  const f = to === "in" ? 1 / 25.4 : 25.4, dp = to === "in" ? 5 : 3;   // 5 places: mm -> in -> mm comes back exact
   const cv = v => v === "" || v == null || isNaN(+v) ? v : +(+v * f).toFixed(dp);
   for (const k of ["stock_w", "stock_d", "stock_t", "safe_z", "clearance", "rapid_rate"]) if (job[k] != null) job[k] = cv(job[k]);
   for (const t of Object.values(job.tools)) for (const k of ["diameter", "feed", "plunge"]) if (t[k] != null) t[k] = cv(t[k]);
