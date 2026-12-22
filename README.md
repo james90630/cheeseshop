@@ -33,7 +33,7 @@ code: [`qr/gscan-qr-card.png`](qr/gscan-qr-card.png), [`qr/cheeseshop-qr-card.pn
    The Stock step's **Material** sets every bit's feeds and rpm from the chip load (under the
    Machine's fastest feed).
 3. **Operations**: pick a step from the list (grouped: Cut out, Pockets & holes, Carve & engrave,
-   Surface, Projects, Test; type in the box to find one), set its fields, reorder, skip, duplicate
+   Surface, Projects, Boat Shop, Test; type in the box to find one), set its fields, reorder, skip, duplicate
    or delete (✕ deletes at once). A closed step is one line: name, tool, depth and ✓ or ! from the
    last run. The G-code updates as you type.
 4. New steps start in the middle of the stock. Each step shows the fields that shape the cut;
@@ -69,6 +69,7 @@ converts every number.
 | Carve & engrave | Lettering (font library, text along curves), V-carve (SVG / DXF / built-in ornaments), V-carve inlay (pocket + plug), Scroll frame, Ruler scale, Dial ticks |
 | Surface | Facing, Dome / dish, Flutes / reeds, Texture fill (dimples, hammered, waves, basket weave, strokes), Image relief (picture → 3D carving), **Last Supper relief** (built in, any size) |
 | Projects | Cutting / cheese board (juice groove, handle slots, hanging hole), Parts tray / sign blank, Box panels, Box: V-bit mitre, Phone stand, Phone stand: landscape, Speaker box, Rudder sensor housing (AS5600), Electric guitar (body, neck, fretboard) |
+| Boat Shop | **Grate** (cockpit / shower: openings through, or two sides with flip pins for the half-lap look), **Drop-board set** (companionway washboards from the opening's sizes, ship-lap joints, vents), **Companionway ladder** (stringers with housed dadoes at the ladder's angle, treads with grip grooves) |
 | Test | Test pattern |
 
 **Profile cut** cuts out (outside the line), cuts a hole (inside) or follows the line, to a depth
