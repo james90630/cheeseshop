@@ -251,8 +251,8 @@ var GScan = (function () {
     ["stock_t", "safe_z", "clear", "dwell", "rpm_min", "rpm_max", "max_feed"].forEach(function (k) { r[k] = +r[k] || 0; });
     r.safe_z = Math.max(r.safe_z, 0.5); r.clear = Math.max(0.2, Math.min(r.clear, r.safe_z));
     r.max_feed = r.max_feed > 0 ? r.max_feed : 3000; r.rpm_max = Math.max(r.rpm_max, r.rpm_min + 1);
-    r.grblLike = r.post !== "linuxcnc";
-    r.manualTc = r.post === "grbl" || r.post === "fluidnc";   // tool changes by hand: Z is re-zeroed
+    r.grblLike = r.post !== "linuxcnc" && r.post !== "mach";   // Mach3 / Mach4 read the full G-code set too
+    r.manualTc = r.post === "grbl" || r.post === "fluidnc" || r.post === "mach";   // tool changes by hand: Z is re-zeroed
     return r;
   }
   function fixOn(o, id) { var c = CHECKS[id]; return !!(c && c[3] && (o.fix[id] !== undefined ? o.fix[id] : c[4])); }

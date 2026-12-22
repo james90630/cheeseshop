@@ -65,6 +65,30 @@ def stock_warnings(job, cb):
     return out
 
 
+def machine_warnings(job, b):
+    """The picked machine (Machine tab) against the job: a job that spans more than the machine's travel
+    (rapids included, so it can't fit wherever the zero is), and a tool speed outside its spindle's range.
+    Silent while the travel or the spindle range isn't known (Custom with nothing set)."""
+    out = []
+    u = "in" if job.get("units") == "in" else "mm"
+    mid = job.get("machine_id") or ""
+    name = mid if mid and mid != "Custom" else "the machine"
+    if b:
+        for i, ax in enumerate("XYZ"):
+            lim = float(job.get("travel_" + ax.lower()) or 0)
+            span = b["max"][i] - b["min"][i]
+            if lim > 0 and span > lim + 1e-6:
+                out.append(f"the job spans {span:.1f} {u} in {ax}, more than {name + "'s" if name != "the machine" else "the machine's"} {lim:g} {u} of {ax} travel - it can't fit on the machine")
+    lo, hi = float(job.get("spindle_min") or 0), float(job.get("spindle_max") or 0)
+    if hi > 0:
+        used = {str(s.get("tool")) for s in job.get("steps") or [] if s.get("enabled", True)}
+        for n, t in sorted((job.get("tools") or {}).items()):
+            rpm = float(t.get("rpm") or 0)
+            if str(n) in used and rpm > 0 and (rpm > hi * 1.001 or rpm < lo * 0.999):
+                out.append(f"T{n} is set to {rpm:g} rpm; {name + "'s" if name != "the machine" else "the machine's"} spindle runs {f"{lo:g} to " if lo > 0 else "up to "}{hi:g} rpm - change the tool's rpm")
+    return out
+
+
 def corner(job):
     """Where the stock's front-left corner is in work coordinates (the work zero may be elsewhere)."""
     sw, sd = float(job.get("stock_w") or 0), float(job.get("stock_d") or 0)
@@ -128,6 +152,7 @@ def run_job(job: dict, post_name: str = "grbl"):
                     warnings.append(f"{ax} travel {a['bounds']['min'][i]:g} to "
                                     f"{a['bounds']['max'][i]:g} exceeds machine limits {lim}")
         warnings += stock_warnings(job, a.get("cut_bounds"))
+        warnings += machine_warnings(job, a.get("bounds"))
         return {"ok": True, "gcode": gcode, "lines": gcode.count("\n"),
                 "warnings": warnings, "notes": getattr(tp, "notes", []),
                 "step_errors": getattr(tp, "step_errors", []), "incomplete": omitted,

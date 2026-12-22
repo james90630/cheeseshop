@@ -75,6 +75,13 @@ input::placeholder,textarea::placeholder{color:#555}
 .opbar .ib svg{width:22px;height:22px;stroke-width:1.5;color:var(--gold)}
 .opbar .ib.grp.on{border-color:var(--gold)}
 .opbar.sub{margin-top:-4px;padding:6px 0 0 8px;border-left:2px solid var(--gold)}
+.opbar.mach .ib{min-height:34px;font-size:12.5px}
+.opbar.mach .ib .ms{font:500 10.5px var(--label);color:var(--muted)}
+.mach-cur{justify-content:flex-start;gap:8px;padding:0 10px;height:36px;margin-top:2px}
+.mach-cur .mn{color:var(--gold-hi);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.mach-cur .mp{color:var(--muted)}
+.mach-cur .mc{margin-left:auto;color:var(--gold)}
+.mach-info{margin:3px 0 8px}
 input:hover,select:hover,textarea:hover{border-color:#333}
 input:focus,select:focus,textarea:focus{border-color:var(--gold);outline:none}
 input[type=checkbox]{width:auto;accent-color:var(--gold)}

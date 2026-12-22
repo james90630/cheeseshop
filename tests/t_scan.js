@@ -154,7 +154,7 @@ check(I.g92 && I.dwell_long, "G92 and G4 P1000 noted");
 const dir = process.argv[2];
 if (dir && fs.existsSync(dir)) for (const f of fs.readdirSync(dir).filter(f => /\.(nc|gcode|tap|ngc)$/i.test(f))) {
   const text = fs.readFileSync(path.join(dir, f), "utf8"), t0 = Date.now();
-  const post = /fluidnc/i.test(f) ? "fluidnc" : /linuxcnc/i.test(f) ? "linuxcnc" : "grbl";
+  const post = /fluidnc/i.test(f) ? "fluidnc" : /linuxcnc/i.test(f) ? "linuxcnc" : /-mach\./i.test(f) ? "mach" : "grbl";
   r = run(text, { post });
   // Cheese Shop's posts leave the spin-up wait to the controller (FluidNC's spinup_ms), so
   // its files get the spin-up warning; everything else must be clean

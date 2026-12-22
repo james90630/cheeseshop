@@ -669,7 +669,7 @@ def round_trip(label, jb, post="grbl"):
 
 for f in sorted(glob.glob(os.path.join(HERE, "fixtures", "jobs", "*.json"))):
     jj = json.load(open(f))
-    for post in ("grbl", "fluidnc", "linuxcnc"):
+    for post in ("grbl", "fluidnc", "linuxcnc", "mach"):
         round_trip(os.path.basename(f), jj, post)
 
 # arcs after the coordinates are rounded: tiny arcs, near-full circles, big ones, in mm and inches

@@ -35,7 +35,7 @@ for op in api.list_ops():
         params = {"part": "plug", "file": {"name": "plate.dxf", "text": PLATE}}
     if op["id"] == "text.lettering":   # the page fetches the default font; here a font that's at hand
         params = {"font": LETTER_FONT}
-    for post in ("grbl", "fluidnc", "linuxcnc"):
+    for post in ("grbl", "fluidnc", "linuxcnc", "mach"):
         job = {"name": op["id"], "units": "mm", "safe_z": 5, "clearance": 1, "rapid_rate": 3000, "post": post,
                "tools": {"1": tool}, "steps": [{"op": op["id"], "tool": 1, "params": params}]}
         if params.get("through"):
@@ -62,7 +62,7 @@ for work in ("body top", "body back", "body outline", "body back carve rough", "
         params.update(relief=RING, reliefW=60, reliefD=3)
     tool = {"name": "t1", "diameter": d, "rpm": 18000, "type": kind, "feed": 1500 if d > 1 else 400,
             "plunge": 400 if d > 1 else 50}
-    for post in ("grbl", "fluidnc", "linuxcnc"):
+    for post in ("grbl", "fluidnc", "linuxcnc", "mach"):
         job = {"name": work, "units": "mm", "safe_z": 5, "clearance": 1, "rapid_rate": 3000, "post": post,
                "tools": {"1": tool}, "steps": [{"op": "guitar.electric", "tool": 1, "params": params}]}
         r = api.run_job(job, post)
@@ -77,7 +77,7 @@ for key in GS.ORDER[1:]:
         d, kind = GUITAR.get(work, (6.35, "flat"))
         tool = {"name": "t1", "diameter": d, "rpm": 18000, "type": kind, "feed": 1500, "plunge": 400}
         params = {"work": work, "bodyShape": GS.SHAPES[key]["label"]}
-        for post in ("grbl", "fluidnc", "linuxcnc"):
+        for post in ("grbl", "fluidnc", "linuxcnc", "mach"):
             job = {"name": work, "units": "mm", "safe_z": 5, "clearance": 1, "rapid_rate": 3000, "post": post,
                    "tools": {"1": tool}, "steps": [{"op": "guitar.electric", "tool": 1, "params": params}]}
             r = api.run_job(job, post)
@@ -100,7 +100,7 @@ for name, opid, params, dia, kind in LETTERS:
     tool = {"name": "t1", "diameter": dia, "rpm": 18000, "type": kind, "feed": 1000, "plunge": 300}
     if kind == "vbit":
         tool["angle"] = 60
-    for post in ("grbl", "fluidnc", "linuxcnc"):
+    for post in ("grbl", "fluidnc", "linuxcnc", "mach"):
         job = {"name": name, "units": "mm", "safe_z": 5, "clearance": 1, "rapid_rate": 3000, "post": post,
                "tools": {"1": tool}, "steps": [{"op": opid, "tool": 1, "params": params}]}
         r = api.run_job(job, post)
@@ -159,7 +159,7 @@ for name, opid, params, (dia, kind, ang), extra in NEW:
         print("skip", name, f"({opid} is not in this version)")
         continue
     tool = {"name": "t1", "diameter": dia, "rpm": 18000, "type": kind, "angle": ang, "feed": 1000, "plunge": 300}
-    for post in ("grbl", "fluidnc", "linuxcnc"):
+    for post in ("grbl", "fluidnc", "linuxcnc", "mach"):
         job = dict({"name": name, "units": "mm", "safe_z": 5, "clearance": 1, "rapid_rate": 3000, "post": post,
                     "tools": {"1": tool}, "steps": [{"op": opid, "tool": 1, "params": params}]}, **extra)
         r = api.run_job(job, post)

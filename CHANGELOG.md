@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.9.0 (2026-12-22)
+
+Pick your machine by make and model. The Machine tab opens to a row of makes; tap one and its models
+open under it, the same way Boat Shop opens to its parts. Picking a model sets the controller, the
+machine's travel and its spindle range, and the picker folds down to one line (tap it to change).
+
+- **31 machines:** Carbide 3D (Shapeoko 4, Shapeoko 5 Pro, Nomad 3), Genmitsu (3018-PROVer V2,
+  PROVerXL 4030 V2, 4040-PRO), Lunyee (3018 Pro Max, 3018 Pro Ultra), Sienci Labs (LongMill MK2.5,
+  LongMill MK3, AltMill), Inventables (X-Carve Pro), OpenBuilds (LEAD 1010 and 1515), FoxAlien
+  (Masuter Pro), Two Trees (TTC450 Pro), BobsCNC (E4, KL744), V1 Engineering (LowRider 4, MPCNC),
+  and Generic 3018 (most brands) and 6040 (Mach3). Travel and spindle numbers are from the makers'
+  spec pages; the generic rows are typical sizes.
+- **Custom:** the controller buttons as before, plus the machine's travel and spindle range (0 = not
+  set). Picking Custom after a model keeps that model's numbers to start from. A job saved before
+  1.9.0 opens as Custom, unchanged.
+- **Mach3 / Mach4:** a new controller. Arc centres are written incremental and the file says so
+  (G91.1); dwell is in seconds (a header line says to leave Mach3's milliseconds setting off); tool
+  changes pause with M0; the touch plate is Mach's own (the program pauses for Auto Tool Zero instead
+  of probing with G38.2 / G10 L20, which Mach reads differently). Ends with M30. The scanner knows it.
+- **Machine checks:** a warning when the job spans more than the machine's travel in X, Y or Z
+  (rapids included), and when a tool's rpm is outside the spindle's range. Warnings only: the
+  G-code is the same.
+- New job keeps the machine. GRBL, FluidNC and LinuxCNC output is byte for byte the same as 1.8.2.
+
 ## 1.8.2 (2026-12-22)
 
 The Machine tab stands out until you pick a machine. A new visitor lands on Stock, and until now

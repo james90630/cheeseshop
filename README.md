@@ -22,8 +22,8 @@ code: [`qr/gscan-qr-card.png`](qr/gscan-qr-card.png), [`qr/cheeseshop-qr-card.pn
 
 ## Using it
 
-Version 1.8.2 is the 0.8 layout (the one with the best feel) with the later safety and machine
-work underneath. Each step shows only the fields its current choices use, and the Machine tab stays lit until you pick your machine. Older pages stay in [`archive/`](archive/): 0.8.0, 0.9.0 and 0.18.0.
+Version 1.9.0 is the 0.8 layout (the one with the best feel) with the later safety and machine
+work underneath. Each step shows only the fields its current choices use, the Machine tab stays lit until you pick your machine, and you pick it by make and model (31 machines, or Custom). Older pages stay in [`archive/`](archive/): 0.8.0, 0.9.0 and 0.18.0.
 
 1. **Stock**: the block you are cutting (width, depth, thickness) and where X0 Y0 is on it (Z0 is
    its top). The preview draws it, every op that needs a thickness uses it, and a cut that runs
