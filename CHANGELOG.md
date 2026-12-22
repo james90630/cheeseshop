@@ -1,6 +1,43 @@
 # Changelog
 
-## Unreleased
+## 1.8.0 (2026-12-22)
+
+Back to the 0.8 layout, which has the best feel, with the safety and machine work since then
+underneath. The page is 0.8's: its header, its tabs (Stock, Tools, Operations, Machine), the op
+buttons, each step's fields all in view, its colours and type. The version shows next to the name.
+
+- **Boat Shop** is one button in the op row, like the other op buttons; it opens to its parts:
+  Grate, Drop-board set, Companionway ladder, Rudder sensor housing. Other groups of related ops
+  can go the same way.
+- **Kept from 0.12 to 0.18 (works the 0.8 way, no new panels, nothing hidden):**
+  - 0.16 safety: a job with a step left out, or with errors the G-code scanner finds, is not saved
+    or copied without a yes (asked every time); NaN and infinity refused; toolpath and arc checks
+    against GRBL's limits; stable cache keys; overlap checks on the real arcs.
+  - 0.15: curves written as G2 / G3 arcs (Machine: Curves as), Resume from a line, a step or
+    FluidNC's % done (▶ in the G-code bar), full-width feed easing (Machine).
+  - 0.12: a step that can't be cut is left out (marked red with the reason) and the rest still
+    build; switching mm / inches converts every number of the job; inch jobs get the op defaults in
+    inches.
+  - 0.13: dogbone corners on Rectangular pocket, finish pass and lead arcs on Shape cutout.
+  - 0.9: the guitar body shape list.
+- **Left out of the page** (their source stays in the repo, and `archive/cheeseshop-0.18.0.html`
+  still has them): Profile cut, Pocket: any shape, Edge chamfer / round-over, Joinery, Keyhole
+  hanger, Thread mill, Tray / sign blank, Cutting board, Flutes / reeds, Texture fill, Hinge cups /
+  shelf pins, Last Supper relief; copies and tight nesting; the grouped op picker, the DRO strip,
+  one-line steps, More settings, Change bit and Undo, material feeds, Sheet, Per bit, Send, probing,
+  templates, the Load view, time-stamped file names. A saved job with one of those ops opens with
+  that step marked "not in this version" and left out of the G-code. Rectangle profile and Shape
+  cutout are back in the list.
+- 0.8's op names are back (Rectangular pocket, Circular pocket / bore, Straight slot…).
+- `archive/cheeseshop-0.18.0.html`: the 0.18 page, as it was.
+- Cheese Shop Lite is set aside: no longer linked from the site or the README (`lite/` and
+  `lite.html` stay in the repo and are still built and tested).
+- The page is 1.46 MB (0.18.0: 1.92 MB).
+- Tests: op checks whose op isn't in this version are skipped and listed (`tests/sections.py`);
+  new arc and full-width feed checks on the ops this version has; the Lite comparison puts back
+  Lite's op names and skips jobs with copies.
+
+## Cheese Shop Lite (set aside, not released)
 
 - **Cheese Shop Lite** (`lite.html`, about 290 KB, one file, no Python): type what you want in plain
   English ("set up my Shapeoko 4 XXL", "make a box 8 x 6 x 4 inch, 1/2 plywood", "drill 4 holes

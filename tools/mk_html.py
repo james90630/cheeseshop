@@ -30,6 +30,10 @@ def fill(s, marker, text):
 
 
 s = read(PAGE, "index.html")
+import re   # noqa: E402
+VERSION = re.search(r'__version__ = "([^"]+)"', read(src, "cheeseshop", "__init__.py")).group(1)
+s = fill(s, "<title>Cheese Shop: CNC operations</title>", f"<title>Cheese Shop {VERSION}: CNC operations</title>")
+s = fill(s, "<!--@version-->", VERSION)   # shown in the header, next to the name
 for f in ("style.css", "output-folder.js", "resume.js", "app.js"):
     code = read(PAGE, f)
     assert "</script" not in code.lower() and "</style" not in code.lower(), f

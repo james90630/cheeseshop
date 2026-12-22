@@ -17,6 +17,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .bar{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:1px solid var(--line)}
 .brand{font:700 26px/1 var(--label);letter-spacing:.01em;background:var(--gold-grad);-webkit-background-clip:text;background-clip:text;color:transparent}
 .tag{color:var(--muted);font-size:13px}
+.ver{color:var(--muted);font:500 13px/1 var(--mono);margin-left:-8px;align-self:flex-end;padding-bottom:2px;white-space:nowrap}
 .status{margin-left:auto;display:flex;align-items:center;gap:8px;font:600 14px var(--label);letter-spacing:.03em;color:var(--gold)}
 .status::before{content:"";width:9px;height:9px;border-radius:50%;background:currentColor}
 .status[data-state=loading]::before{animation:pulse 1.2s infinite}

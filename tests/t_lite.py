@@ -19,6 +19,20 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 ENG = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "out", "engines")
+# Cheese Shop 1.8.0 went back to 0.8's op names; Lite (set aside) keeps the 0.18 names. Only the names
+# in the step comments and messages differ, so the Python side's names are put back before comparing.
+LITE_NAMES = {"Rectangular pocket": "Pocket: rectangle", "Circular pocket / bore": "Pocket: circle / bore",
+              "Rectangle profile": "Rectangle profile (old)", "Straight slot": "Slot: straight",
+              "Arc / circle groove": "Groove: arc / circle"}
+
+
+def as_lite(res):
+    res = dict(res)
+    for k in ("gcode", "error"):
+        if isinstance(res.get(k), str):
+            for new, old in LITE_NAMES.items():
+                res[k] = res[k].replace(new, old if k == "error" else old.replace("(", "[").replace(")", "]"))
+    return res
 COUNT = int(sys.argv[2]) if len(sys.argv) > 2 else 400
 os.environ.setdefault("CHEESESHOP_ENGINES", ENG)
 sys.path.insert(0, os.path.join(ROOT, "src"))
@@ -188,12 +202,18 @@ def main():
                 trig[fn][k] = x ** 0.5 if fn == "sqrt" else getattr(math, fn)(x)
         js = json.load(open(outp, encoding="utf-8"))
     fails = 0
-    same_ok = same_err = inch_box = 0
+    same_ok = same_err = inch_box = copies = 0
     for n, ((jb, post), a, b) in enumerate(zip(cases, py, js)):
         if jb.get("units") == "in" and any(s.get("op") == "box.panels" for s in jb.get("steps", [])):
             # on purpose different: the Python op hands the mm-only box generator inch numbers, Lite converts
             inch_box += 1
             continue
+        if any(s.get("params", {}).get("fill") is True or (s.get("params", {}).get(k) or 1) != 1
+               for s in jb.get("steps", []) for k in ("copies_x", "copies_y")):
+            # on purpose different: Cheese Shop 1.8.0 went back to 0.8's fields, with no copies; Lite (set aside) keeps them
+            copies += 1
+            continue
+        a = as_lite(a)
         if a["ok"] != b["ok"]:
             fails += 1
             print(f"FAIL case {n} ({post}): python {'ok' if a['ok'] else 'error: ' + a['error']} / lite {'ok' if b['ok'] else 'error: ' + b['error']}")
@@ -219,7 +239,7 @@ def main():
             else:
                 same_err += 1
     print(f"lite engine: {same_ok} jobs gave identical G-code, {same_err} gave the same error, {fails} differ, "
-          f"{inch_box} inch box jobs skipped ({len(cases)} cases)")
+          f"{inch_box} inch box jobs and {copies} jobs with copies skipped ({len(cases)} cases)")
     sys.exit(1 if fails else 0)
 
 
