@@ -83,6 +83,10 @@ def _start_near(pts, x, y):
     return pts[k:] + pts[:k]
 
 
+# show what applies: a finish allowance is ignored when the tool runs on the line
+PARAMS["finish"] = {**PARAMS["finish"], "when": {"side": ["auto", "outside", "inside"]}}
+
+
 def generate(p, ctx):
     _through.note(p, ctx)
     q = {k: p[k] for k in ("file", "cx", "cy", "fitWidth", "fitHeight", "rotate", "mirror", "side")}

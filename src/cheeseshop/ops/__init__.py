@@ -41,6 +41,39 @@ COPIES = {
 }
 PLACE_KEYS = set(PLACE) | set(COPIES)
 
+# The fields that only say where an op's cut goes (its corner or centre). With Origin set to anything
+# but "as set" the cut is moved so that point of its outline lands on Place X / Place Y, and these
+# fields stop mattering: the page hides them then (their values are kept, the G-code doesn't change).
+POSITION = {
+    "box.panels": ("x", "y"), "box.vmitre": ("x", "y"), "drill.boltcircle": ("cx", "cy"),
+    "drill.grid": ("x", "y"), "drill.grill": ("cx", "cy"), "engrave.bezel": ("cx", "cy"),
+    "engrave.ruler": ("x", "y"), "facing.zigzag": ("x", "y"), "frame.scroll": ("x", "y"),
+    "guitar.electric": ("x", "y"), "marine.dropboards": ("x", "y"), "marine.grate": ("x", "y"),
+    "marine.ladder": ("x", "y"), "marine.rudder_sensor": ("x", "y"), "path.arc": ("cx", "cy"),
+    "pocket.circle": ("cx", "cy"), "pocket.rect": ("x", "y"), "profile.rect": ("x", "y"),
+    "profile.shape": ("cx", "cy"), "relief.image": ("x", "y"), "stand.landscape": ("x", "y"),
+    "stand.phone": ("x", "y"), "surface.dome": ("cx", "cy"), "test.grid": ("x", "y"),
+    "text.lettering": ("cx", "cy"), "vcarve.design": ("cx", "cy"), "vcarve.inlay": ("cx", "cy"),
+}
+
+
+def entry_ramp(params):
+    """An op with an Entry choice uses its ramp angle only for the ramp / helix entries (and auto,
+    which ramps when the bit can't plunge): the angle hides while Entry is plunge."""
+    e, ra = params.get("entry"), params.get("ramp_angle")
+    if e and ra and "plunge" in e["options"] and "when" not in ra:
+        params["ramp_angle"] = {**ra, "when": {"entry": [o for o in e["options"] if o != "plunge"]}}
+    return params
+
+
+def positioned(oid, key, spec):
+    """A position field shows only while Origin is "as set" (on top of any other condition it has)."""
+    if key in POSITION.get(oid, ()):
+        w = spec.get("when", {})
+        w = [{**x, "place": ["as set"]} for x in w] if isinstance(w, list) else {**w, "place": ["as set"]}
+        return {**spec, "when": w}
+    return spec
+
 
 def advanced(key, spec):
     if "adv" in spec:
@@ -71,7 +104,8 @@ def _discover():
             if oid in _REGISTRY:
                 raise RuntimeError(f"duplicate op id {oid}")
             # (COPIES isn't added: 1.8.0 keeps 0.8's fields; the job still reads copies when a step has them)
-            mod.PARAMS = {k: advanced(k, v) for k, v in {**PLACE, **{k: tool_feed(k, v) for k, v in mod.PARAMS.items()}}.items()}
+            mod.PARAMS = entry_ramp({k: positioned(oid, k, advanced(k, v))
+                                     for k, v in {**PLACE, **{k: tool_feed(k, v) for k, v in mod.PARAMS.items()}}.items()})
             _REGISTRY[oid] = mod
 
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Cheese Shop 1.8.0: CNC operations</title>
+<title>Cheese Shop 1.8.1: CNC operations</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧀</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -236,7 +236,7 @@ pre.g .w{color:var(--gold)}
 <body>
 <div class="shell">
   <header class="bar">
-    <div class="brand">Cheese Shop</div><div class="ver" title="Cheese Shop version">1.8.0</div>
+    <div class="brand">Cheese Shop</div><div class="ver" title="Cheese Shop version">1.8.1</div>
     <div class="acts" id="proj">
       <button class="ib" data-act="scan" id="scanbtn" title="Scan a G-code file: find and fix mistakes, check feeds and speeds" aria-label="Scan G-code"><svg viewBox="0 0 24 24"><path d="M4 6h9M4 10h6M4 14h4"/><circle cx="15.5" cy="14.5" r="4"/><path d="M18.5 17.5L22 21"/></svg>Scan</button>
       <button class="ib" data-act="new" title="New job" aria-label="New job"><svg viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM14 3v4h4M12 11v6M9 14h6"/></svg></button>
@@ -295,7 +295,7 @@ pre.g .w{color:var(--gold)}
 
 params -> Operation -> Toolpath IR -> Post-processor -> G-code
 """
-__version__ = "1.8.0"
+__version__ = "1.8.1"
 </script>
 <script type="text/x-python" data-path="cheeseshop/__main__.py">
 import sys
@@ -2539,6 +2539,39 @@ COPIES = {
 }
 PLACE_KEYS = set(PLACE) | set(COPIES)
 
+# The fields that only say where an op's cut goes (its corner or centre). With Origin set to anything
+# but "as set" the cut is moved so that point of its outline lands on Place X / Place Y, and these
+# fields stop mattering: the page hides them then (their values are kept, the G-code doesn't change).
+POSITION = {
+    "box.panels": ("x", "y"), "box.vmitre": ("x", "y"), "drill.boltcircle": ("cx", "cy"),
+    "drill.grid": ("x", "y"), "drill.grill": ("cx", "cy"), "engrave.bezel": ("cx", "cy"),
+    "engrave.ruler": ("x", "y"), "facing.zigzag": ("x", "y"), "frame.scroll": ("x", "y"),
+    "guitar.electric": ("x", "y"), "marine.dropboards": ("x", "y"), "marine.grate": ("x", "y"),
+    "marine.ladder": ("x", "y"), "marine.rudder_sensor": ("x", "y"), "path.arc": ("cx", "cy"),
+    "pocket.circle": ("cx", "cy"), "pocket.rect": ("x", "y"), "profile.rect": ("x", "y"),
+    "profile.shape": ("cx", "cy"), "relief.image": ("x", "y"), "stand.landscape": ("x", "y"),
+    "stand.phone": ("x", "y"), "surface.dome": ("cx", "cy"), "test.grid": ("x", "y"),
+    "text.lettering": ("cx", "cy"), "vcarve.design": ("cx", "cy"), "vcarve.inlay": ("cx", "cy"),
+}
+
+
+def entry_ramp(params):
+    """An op with an Entry choice uses its ramp angle only for the ramp / helix entries (and auto,
+    which ramps when the bit can't plunge): the angle hides while Entry is plunge."""
+    e, ra = params.get("entry"), params.get("ramp_angle")
+    if e and ra and "plunge" in e["options"] and "when" not in ra:
+        params["ramp_angle"] = {**ra, "when": {"entry": [o for o in e["options"] if o != "plunge"]}}
+    return params
+
+
+def positioned(oid, key, spec):
+    """A position field shows only while Origin is "as set" (on top of any other condition it has)."""
+    if key in POSITION.get(oid, ()):
+        w = spec.get("when", {})
+        w = [{**x, "place": ["as set"]} for x in w] if isinstance(w, list) else {**w, "place": ["as set"]}
+        return {**spec, "when": w}
+    return spec
+
 
 def advanced(key, spec):
     if "adv" in spec:
@@ -2569,7 +2602,8 @@ def _discover():
             if oid in _REGISTRY:
                 raise RuntimeError(f"duplicate op id {oid}")
             # (COPIES isn't added: 1.8.0 keeps 0.8's fields; the job still reads copies when a step has them)
-            mod.PARAMS = {k: advanced(k, v) for k, v in {**PLACE, **{k: tool_feed(k, v) for k, v in mod.PARAMS.items()}}.items()}
+            mod.PARAMS = entry_ramp({k: positioned(oid, k, advanced(k, v))
+                                     for k, v in {**PLACE, **{k: tool_feed(k, v) for k, v in mod.PARAMS.items()}}.items()})
             _REGISTRY[oid] = mod
 
 
@@ -5352,6 +5386,15 @@ RB = {"rabbetOn": [True]}
 WHEN = {"rabbetWidth": RB, "rbStepover": RB, "finOn": RB, "finAllow": {"finOn": [True]}, "finPass": {"finOn": [True]},
         "rbPassDepth": RB, "rbFeed": RB, "rbPlunge": RB, "tabWidth": {"tabsOn": [True]}, "tabHeight": {"tabsOn": [True]},
         "profileBit": {"cut": ["rabbets (bit 1)"]}, "rabbetBit": {"cut": ["profiles (bit 2)"]}}
+# show what applies, by what this step cuts: the rabbet bit's own feeds and depth per pass only in a
+# rabbets step (in "everything" the one bit cuts the rabbets with the profile settings); the profile
+# settings and the shoulder finish (a profile-bit pass) not in a rabbets step; the rabbet stepover and
+# finish allowance not in a profiles step
+RBONLY, NOTRB, NOTPR = ["rabbets (bit 1)"], ["everything", "profiles (bit 2)"], ["everything", "rabbets (bit 1)"]
+WHEN.update({"rbPassDepth": {**RB, "cut": RBONLY}, "rbFeed": {**RB, "cut": RBONLY}, "rbPlunge": {**RB, "cut": RBONLY},
+             "feed": {"cut": NOTRB}, "plunge": {"cut": NOTRB}, "passDepth": {"cut": NOTRB}, "cutThrough": {"cut": NOTRB},
+             "finPass": {"finOn": [True], "cut": NOTRB}, "finAllow": {"finOn": [True], "cut": NOTPR},
+             "rbStepover": {**RB, "cut": NOTPR}})
 for _k, _w in WHEN.items():
     PARAMS[_k]["when"] = _w
 
@@ -5868,6 +5911,13 @@ def layout(p):
     return cx, out
 
 
+# show what applies: vents are cut with the front up (side 1, or square edges); the boards are cut
+# out, on their tabs, with the back up (side 2, or square edges)
+for _k in ("vents", "vent_w", "vent_h"):
+    PARAMS[_k] = {**PARAMS[_k], "when": [{"joint": [SQUARE]}, {"side": [FRONT]}]}
+PARAMS["tabs"] = {**PARAMS["tabs"], "when": [{"joint": [SQUARE]}, {"side": [BACK]}]}
+
+
 def generate(p, ctx):
     T, n = p["thickness"], p["boards"]
     r = ctx.tool.radius
@@ -5947,6 +5997,10 @@ PARAMS = {
     **c.stepover(60),
     **c.feeds(1500, 400),
 }
+
+
+# show what applies: the cut direction only steers one-way rows (zigzag cuts both ways)
+PARAMS["direction"] = {**PARAMS["direction"], "when": {"pattern": ["one-way"]}}
 
 
 def generate(p, ctx):
@@ -6048,6 +6102,11 @@ def spread(inner, strip, gap):
     return n, (inner - n * strip) / (n + 1)
 
 
+# show what applies: the corner radius and breakthrough belong to the cut-out (not side 1's channels)
+for _k in ("corner_r", "breakthrough"):
+    PARAMS[_k] = {**PARAMS[_k], "when": CUTS}
+
+
 def generate(p, ctx):
     W, L, T = p["width"], p["length"], p["thickness"]
     fw, s = p["frame"], p["strip"]
@@ -6111,8 +6170,9 @@ PARAMS = {
     "shape": {"type": "choice", "label": "Outline", "default": "circle",
               "options": ["circle", "ellipse", "rectangle"]},
     "width": {"type": "length", "label": "Width (X)", "default": 60, "min": 0.01,
-              "help": "circle uses this as its diameter"},
-    "length": {"type": "length", "label": "Length (Y)", "default": 40, "min": 0.01},
+              "help": "circle uses this as its diameter", "label_when": [[{"shape": ["circle"]}, "Diameter"]]},
+    "length": {"type": "length", "label": "Length (Y)", "default": 40, "min": 0.01,
+               "when": {"shape": ["ellipse", "rectangle"]}},
     "pitch": {"type": "length", "label": "Hole spacing", "default": 6, "min": 0.01,
               "help": "center to center"},
     "layout": {"type": "choice", "label": "Pattern", "default": "rings",
@@ -7546,6 +7606,14 @@ PARAMS = {
     "plunge": {"type": "feed", "label": "Plunge feed", "default": 400, "min": 1},
 }
 
+# show what applies: engraving runs the bit along lines at the line engrave depth, so the V-carve
+# settings (tip flat, max depth, clearing) are not used then
+VCARVING = {"mode": ["auto", "vcarve"]}
+for _k in ("tipDia", "maxDepth", "flatClear"):
+    PARAMS[_k] = {**PARAMS[_k], "when": VCARVING}
+PARAMS["clearStepover"] = {**PARAMS["clearStepover"], "when": {**VCARVING, "flatClear": [True]}}
+
+
 VKEYS = ("mode", "tipDia", "maxDepth", "passDepth", "grooveDepth", "flatClear", "clearStepover", "feed", "plunge")
 
 
@@ -7985,6 +8053,12 @@ PARAMS = {
 }
 
 
+# show what applies: the finish allowance needs an outside or inside profile; tab sizes need tabs
+PARAMS["finish"] = {**PARAMS["finish"], "when": {"side": ["outside", "inside"]}}
+for _k in ("tab_width", "tab_height"):
+    PARAMS[_k] = {**PARAMS[_k], "when": {"tabs_per_side": [">0"]}}
+
+
 def _tab_spans(E, n, half):
     spans = []
     for i in range(n):
@@ -8153,6 +8227,10 @@ def _start_near(pts, x, y):
         return pts
     k = min(range(len(pts)), key=lambda i: (pts[i][0] - x) ** 2 + (pts[i][1] - y) ** 2)
     return pts[k:] + pts[:k]
+
+
+# show what applies: a finish allowance is ignored when the tool runs on the line
+PARAMS["finish"] = {**PARAMS["finish"], "when": {"side": ["auto", "outside", "inside"]}}
 
 
 def generate(p, ctx):
@@ -8900,6 +8978,16 @@ def dimensions(p, d, slot_h=0.0):
     return w, h, dp
 
 
+# show what applies, by the panels this step cuts: the driver cutout (rebate, screw holes) is in the
+# front, the terminal cup in the back, big-cutout tabs in either; the rebate stepover only with a rebate
+_FRONT = ["all six", "front + back", "front only"]
+for _k in ("rebate", "pilots", "holeTabs"):
+    PARAMS[_k] = {**PARAMS[_k], "when": {"panels": _FRONT}}
+PARAMS["terminal"] = {**PARAMS["terminal"], "when": {"panels": ["all six", "front + back"]}}
+PARAMS["stepover"] = {**PARAMS["stepover"], "when": {"panels": _FRONT, "rebate": [">0"]}}
+PARAMS["gap"] = {**PARAMS["gap"], "when": {"panels": ["all six", "front + back", "top, bottom, sides"]}}
+
+
 def generate(p, ctx):
     d = design(p, ctx)
     t, r = p["t"], ctx.tool.radius
@@ -9494,6 +9582,10 @@ def _ticks(lo, span, s):
     return [lo + s * k for k in range(n + 1)]
 
 
+# show what applies: spokes are the spider web's
+PARAMS["spokes"] = {**PARAMS["spokes"], "when": {"pattern": ["spider"]}}
+
+
 def generate(p, ctx):
     tp = Toolpath()
     x0, y0, W, H, s = p["x"], p["y"], p["width"], p["length"], p["spacing"]
@@ -9570,6 +9662,11 @@ PARAMS = {
 ORN = [x for x in PATTERNS]
 WHEN = {"file": {"source": ["file"]}, "size": {"source": ORN}, "weight": {"source": ORN}, "curl": {"source": ORN},
         "count": {"source": ["acanthus", "rosette"]}, "clearStepover": {"flatClear": [True]}}
+# show what applies: engraving runs the bit along the lines at the line engrave depth, so the V-carve
+# settings (tip flat, max depth, clearing, resolution) are not used then
+VCARVING = {"mode": ["auto", "vcarve"]}
+WHEN.update({k: VCARVING for k in ("tipDia", "maxDepth", "flatClear", "res")})
+WHEN["clearStepover"] = {**VCARVING, "flatClear": [True]}
 for _k, _w in WHEN.items():
     PARAMS[_k]["when"] = _w
 
@@ -9678,6 +9775,10 @@ def _angle(p, ctx):
         raise ParamError(f"set the V-bit angle here, or make T{ctx.tool.number} a V-bit with its angle (Tools)",
                          fix={"bit": "v60"})
     return a
+
+
+# show what applies: the saw-off gap is the plug's (the pocket is cut to its own depth)
+PARAMS["sawGap"] = {**PARAMS["sawGap"], "when": {"part": ["plug", "plug clearing"]}}
 
 
 def generate(p, ctx):
@@ -25285,12 +25386,23 @@ function field(spec, key, value, path) {
 }
 
 // a field with "when": {other: [values]} only shows while each other field has one of those values
+// (">0" stands for any number above zero: tab sizes show while there are tabs); a list of such
+// conditions shows the field when any one of them holds. Hidden fields keep their values, and the
+// G-code doesn't change: a field is hidden only when the current choices don't use it.
 function shown(spec, vals, all) {
+  if (Array.isArray(spec.when)) return spec.when.some(w => shown({ when: w }, vals, all));
   return !spec.when || Object.entries(spec.when).every(([k, ok]) => {
     const v = vals[k] ?? all[k]?.default;
-    return ok.some(o => String(o) === String(v));
+    return ok.some(o => o === ">0" ? +v > 0 : String(o) === String(v));
   });
 }
+// the fields another field's "when" looks at: changing one of these redraws the step
+const controls = op => new Set(Object.values(op.params).flatMap(s => [].concat(s.when || []).flatMap(w => Object.keys(w))));
+// a field's label can follow a choice: "label_when": [[{shape: ["circle"]}, "Diameter"], ...]
+const labelFor = (spec, vals, all) => {
+  const hit = (spec.label_when || []).find(([w]) => shown({ when: w }, vals, all));
+  return hit ? Object.assign({}, spec, { label: hit[1] }) : spec;
+};
 
 // a row of buttons that sets job[path]; replaces every <select>
 function seg(path, type, opts, cur) {
@@ -25532,6 +25644,7 @@ function renderJob() {
     const isOpen = open.has(s.id);
     if (!op) return `<div class="step"><div class="step-h"><span class="n">${i + 1}</span><span class="name" style="color:var(--stop)">${esc(NOT_HERE[s.op] || s.op)}: not in this version</span>${ib("del", i, "del", "Delete step", "del")}</div><div class="help" style="padding:0 8px 6px">This step comes from another version of Cheese Shop. It is left out of the G-code; delete it, or open the job in that version.</div></div>`;
     const fields = Object.entries(op.params).filter(([, spec]) => shown(spec, s.params, op.params))
+      .map(([k, spec]) => [k, labelFor(spec, s.params, op.params)])
       .map(([k, spec]) => spec.stock && +job.stock_t > 0
         ? field(Object.assign({}, spec, { label: spec.label + " (Stock)", help: "the job's stock thickness, shared with the Stock step and every operation that uses one" }), k, job.stock_t, "stock_t")
         : field(spec, k, s.params[k], `steps.${i}.params.${k}`)).join("");
@@ -25730,9 +25843,20 @@ $("#pane-job").addEventListener("mouseup", e => {
 $("#pane-job").addEventListener("focusout", e => {
   const el = e.target;
   if (el.dataset.prev === undefined) return;
+  const changed = el.value !== el.dataset.prev;
   if (el.value === "") { el.value = el.dataset.prev; setPath(el.dataset.path, el.value, el.dataset.type, el); schedule(); }
   delete el.dataset.prev;
   if (justFocused === el) justFocused = null;
+  // a number other fields depend on (a tab count, say): redraw the step so they show or hide,
+  // and keep the cursor in the field it moved to
+  const m = changed && /^steps\.(\d+)\.params\.(\w+)$/.exec(el.dataset.path || "");
+  const op = m && OPMAP[job.steps[+m[1]]?.op];
+  if (op && controls(op).has(m[2])) setTimeout(() => {
+    const to = e.relatedTarget?.dataset?.path;
+    renderJob();
+    const f = to && $(`#pane-job [data-path="${to}"]`);
+    if (f) f.focus();
+  });
 });
 $("#pane-job").addEventListener("keydown", e => {
   const el = e.target;

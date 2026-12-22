@@ -90,6 +90,10 @@ def _angle(p, ctx):
     return a
 
 
+# show what applies: the saw-off gap is the plug's (the pocket is cut to its own depth)
+PARAMS["sawGap"] = {**PARAMS["sawGap"], "when": {"part": ["plug", "plug clearing"]}}
+
+
 def generate(p, ctx):
     part = p["part"]
     if part in V_PARTS and ctx.tool.kind != "vbit":

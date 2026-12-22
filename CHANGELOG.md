@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.8.1 (2026-12-22)
+
+Each step shows only the fields its current choices use. Pick a choice and the fields that go with
+it appear; fields the choice doesn't use go away. Nothing is folded away behind a "More settings":
+everything that applies stays in view, the 0.8 way. Hidden fields keep their values, saved jobs open
+unchanged, and the G-code is the same as 1.8.0's for the same job (every op's sample G-code compared
+byte for byte).
+
+- **Origin:** with Origin set to anything but "as set", the step's own corner or centre fields
+  (Center X / Y, Corner X / Y, Sheet corner, Blank corner, Start X / Y) are hidden: Place X / Y says
+  where the cut goes then. With "as set", Place X / Y stay hidden, as before.
+- **Grill / vent holes:** a circle shows one size, labelled Diameter; Length (Y) shows for an ellipse
+  or a rectangle.
+- **Entry:** Ramp angle hides when Entry is plunge (Rectangular and Circular pocket, Counterbore,
+  Rectangle profile, Straight slot).
+- **Rectangle profile:** Finish allowance only for an outside or inside profile; Tab width and
+  height only when Tabs per side is above 0. **Shape cutout:** Finish allowance hides when the tool
+  runs on the line.
+- **Facing:** Cut direction only for one-way rows. **Test pattern:** Spokes only for the spider web.
+- **Lettering, V-carve:** with Cut set to engrave, the V-carve settings (tip flat, max depth, clear
+  flat areas, and V-carve's path resolution) are hidden. **V-carve inlay:** the saw-off gap only
+  for the plug parts.
+- **Box panels:** the rabbet bit's own feeds and depth per pass only in a rabbets step; the profile
+  feeds, depth per pass, cut-through and the shoulder finish depth not in a rabbets step; the rabbet
+  stepover and finish allowance not in a profiles step.
+- **Speaker enclosure:** the flush-mount rebate, screw holes and big-cutout tabs only when the front
+  is cut, the terminal cup only when the back is, the rebate stepover only with a rebate, the part
+  spacing not for the front alone.
+- **Boat Shop:** Grate's corner radius and breakthrough only when the step cuts the grate out (not
+  side 1); Drop boards' vents only on the side that cuts them (side 1, or square edges) and the tabs
+  only on the side that cuts the boards out (side 2, or square edges).
+- A number other fields depend on (a tab count, a rebate depth) updates them when you leave it.
+
 ## 1.8.0 (2026-12-22)
 
 Back to the 0.8 layout, which has the best feel, with the safety and machine work since then

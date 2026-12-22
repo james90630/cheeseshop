@@ -591,12 +591,23 @@ function field(spec, key, value, path) {
 }
 
 // a field with "when": {other: [values]} only shows while each other field has one of those values
+// (">0" stands for any number above zero: tab sizes show while there are tabs); a list of such
+// conditions shows the field when any one of them holds. Hidden fields keep their values, and the
+// G-code doesn't change: a field is hidden only when the current choices don't use it.
 function shown(spec, vals, all) {
+  if (Array.isArray(spec.when)) return spec.when.some(w => shown({ when: w }, vals, all));
   return !spec.when || Object.entries(spec.when).every(([k, ok]) => {
     const v = vals[k] ?? all[k]?.default;
-    return ok.some(o => String(o) === String(v));
+    return ok.some(o => o === ">0" ? +v > 0 : String(o) === String(v));
   });
 }
+// the fields another field's "when" looks at: changing one of these redraws the step
+const controls = op => new Set(Object.values(op.params).flatMap(s => [].concat(s.when || []).flatMap(w => Object.keys(w))));
+// a field's label can follow a choice: "label_when": [[{shape: ["circle"]}, "Diameter"], ...]
+const labelFor = (spec, vals, all) => {
+  const hit = (spec.label_when || []).find(([w]) => shown({ when: w }, vals, all));
+  return hit ? Object.assign({}, spec, { label: hit[1] }) : spec;
+};
 
 // a row of buttons that sets job[path]; replaces every <select>
 function seg(path, type, opts, cur) {
@@ -838,6 +849,7 @@ function renderJob() {
     const isOpen = open.has(s.id);
     if (!op) return `<div class="step"><div class="step-h"><span class="n">${i + 1}</span><span class="name" style="color:var(--stop)">${esc(NOT_HERE[s.op] || s.op)}: not in this version</span>${ib("del", i, "del", "Delete step", "del")}</div><div class="help" style="padding:0 8px 6px">This step comes from another version of Cheese Shop. It is left out of the G-code; delete it, or open the job in that version.</div></div>`;
     const fields = Object.entries(op.params).filter(([, spec]) => shown(spec, s.params, op.params))
+      .map(([k, spec]) => [k, labelFor(spec, s.params, op.params)])
       .map(([k, spec]) => spec.stock && +job.stock_t > 0
         ? field(Object.assign({}, spec, { label: spec.label + " (Stock)", help: "the job's stock thickness, shared with the Stock step and every operation that uses one" }), k, job.stock_t, "stock_t")
         : field(spec, k, s.params[k], `steps.${i}.params.${k}`)).join("");
@@ -1036,9 +1048,20 @@ $("#pane-job").addEventListener("mouseup", e => {
 $("#pane-job").addEventListener("focusout", e => {
   const el = e.target;
   if (el.dataset.prev === undefined) return;
+  const changed = el.value !== el.dataset.prev;
   if (el.value === "") { el.value = el.dataset.prev; setPath(el.dataset.path, el.value, el.dataset.type, el); schedule(); }
   delete el.dataset.prev;
   if (justFocused === el) justFocused = null;
+  // a number other fields depend on (a tab count, say): redraw the step so they show or hide,
+  // and keep the cursor in the field it moved to
+  const m = changed && /^steps\.(\d+)\.params\.(\w+)$/.exec(el.dataset.path || "");
+  const op = m && OPMAP[job.steps[+m[1]]?.op];
+  if (op && controls(op).has(m[2])) setTimeout(() => {
+    const to = e.relatedTarget?.dataset?.path;
+    renderJob();
+    const f = to && $(`#pane-job [data-path="${to}"]`);
+    if (f) f.focus();
+  });
 });
 $("#pane-job").addEventListener("keydown", e => {
   const el = e.target;

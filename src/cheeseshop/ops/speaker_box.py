@@ -237,6 +237,16 @@ def dimensions(p, d, slot_h=0.0):
     return w, h, dp
 
 
+# show what applies, by the panels this step cuts: the driver cutout (rebate, screw holes) is in the
+# front, the terminal cup in the back, big-cutout tabs in either; the rebate stepover only with a rebate
+_FRONT = ["all six", "front + back", "front only"]
+for _k in ("rebate", "pilots", "holeTabs"):
+    PARAMS[_k] = {**PARAMS[_k], "when": {"panels": _FRONT}}
+PARAMS["terminal"] = {**PARAMS["terminal"], "when": {"panels": ["all six", "front + back"]}}
+PARAMS["stepover"] = {**PARAMS["stepover"], "when": {"panels": _FRONT, "rebate": [">0"]}}
+PARAMS["gap"] = {**PARAMS["gap"], "when": {"panels": ["all six", "front + back", "top, bottom, sides"]}}
+
+
 def generate(p, ctx):
     d = design(p, ctx)
     t, r = p["t"], ctx.tool.radius
