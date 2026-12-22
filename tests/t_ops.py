@@ -1364,6 +1364,25 @@ for post in ("linuxcnc", "fluidnc_m6"):
     check(rr["ok"] and rr["gcode"].count("G38.2 Z") == 4, f"probing works with {post}")
 r = api.run_job(job("pocket.rect", {}))
 check("G38" not in r["gcode"] and "G10" not in r["gcode"], "no probing unless asked")
+rm = api.run_job(pj, "mach")
+gm = rm["gcode"]
+check(rm["ok"] and "G38" not in gm and "G10" not in gm and gm.count("Auto Tool Zero") == 2 and "G91.1" in gm.split("G0")[0]
+      and gm.rstrip().endswith("M30"), "Mach3 / Mach4: no G38.2 / G10 L20 (Mach reads them otherwise): pauses for its own touch plate; G91.1 arcs; M30")
+
+# ---- 1.9.0: the picked machine (Machine tab) checks the job against its travel and its spindle
+mj = job("pocket.rect", {})
+mj["tools"]["1"]["rpm"] = 30000
+r0 = api.run_job(mj)
+mj.update(machine_id="Nomad 3", travel_x=40, travel_y=203, travel_z=76, spindle_min=9000, spindle_max=24000)
+r1 = api.run_job(mj)
+w = " | ".join(r1["warnings"])
+check(r1["gcode"] == r0["gcode"] and "more than Nomad 3's 40 mm of X travel" in w and "T1 is set to 30000 rpm; Nomad 3's spindle runs 9000 to 24000 rpm" in w,
+      "machine travel and spindle range: warned, G-code unchanged" + ("" if w else " (no warnings)"))
+mj.update(travel_x=0, spindle_max=0)
+check(not [x for x in api.run_job(mj)["warnings"] if "machine" in x or "spindle" in x], "no machine warnings while its size and spindle aren't set")
+mj.update(machine_id="Custom", travel_x=1.5, units="in")
+mj["tools"]["1"].update(diameter=0.25, rpm=18000)
+check(any("1.5 in of X travel" in x and "the machine's" in x for x in api.run_job(mj)["warnings"]), "Custom machine: travel in the job's units")
 s = api.split_job(pj)
 check(s["ok"] and [f["tool"] for f in s["files"]] == [1, 2] and all("M30" in f["gcode"] or "M2" in f["gcode"] for f in s["files"]),
       "one file per bit: T1's steps, then T2's, each a whole program")

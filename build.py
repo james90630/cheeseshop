@@ -94,6 +94,7 @@ def main():
         if jsd or subprocess.run(["node", "-e", "require('jsdom')"], capture_output=True).returncode == 0:
             subprocess.run(["node", os.path.join(HERE, "tests", "ui_lite.js"), lite], check=True)
             subprocess.run(["node", os.path.join(HERE, "tests", "ui_lite_guide.js"), lite], check=True)
+            subprocess.run(["node", os.path.join(HERE, "tests", "ui_machine.js"), page], check=True, env=dict(os.environ, PYTHON=sys.executable))
         else:
             print("note: jsdom is not installed, so the Lite page flow is not tested (npm install --prefix out jsdom, then set JSDOM=out/node_modules/jsdom)")
     if "--release" in sys.argv:
