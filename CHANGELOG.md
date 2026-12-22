@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.9.1 (2026-12-22)
+
+The machine picker gets a Save button and stops jumping around.
+
+- **Save machine:** tapping makes, models and Custom now only picks. The choice (and Custom's
+  controller, travel and spindle fields) is shown with a **Save machine** button; Save stores it,
+  closes the picker and takes you back to the tab you came from (Stock on a first visit). The
+  Machine tab stays lit until the first Save.
+- **Cancel:** when a machine is already saved, Cancel closes the picker and keeps it. Leaving the
+  tab without saving drops the unsaved pick too.
+- **Less clutter:** while the picker is open, the rest of the Machine tab (units, cut direction,
+  Safe Z...) is hidden; it comes back under the one-line machine summary once you save.
+- Before: a model tap stored and closed at once, Custom stored at once and left its fields mixed in
+  with the other settings, and nothing brought you back to the job. G-code unchanged.
+
 ## 1.9.0 (2026-12-22)
 
 Pick your machine by make and model. The Machine tab opens to a row of makes; tap one and its models
