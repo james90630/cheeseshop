@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Cheese Shop 1.8.1: CNC operations</title>
+<title>Cheese Shop 1.8.2: CNC operations</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧀</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -34,7 +34,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .status[data-state=ready]{color:var(--run)}
 .status[data-state=error]{color:var(--stop)}
 @keyframes pulse{50%{opacity:.25}}
-@media (prefers-reduced-motion:reduce){.status::before{animation:none!important}}
+@media (prefers-reduced-motion:reduce){.status::before,.menu .ib.need{animation:none!important}}
 
 .app{flex:1;min-height:0;display:grid;grid-template-columns:400px 1fr;grid-template-rows:minmax(0,3fr) minmax(0,2fr);grid-template-areas:"job view" "job code"}
 .pane{min-height:0;display:flex;flex-direction:column;border-color:var(--line)}
@@ -66,6 +66,12 @@ input,select,textarea{background:var(--field);border:1px solid #222;border-radiu
 .more{margin-top:6px}
 .menu{display:grid;grid-template-columns:repeat(3,1fr) 40px;gap:4px;margin-bottom:10px}
 .menu .ib{height:34px;font-size:13.5px}
+/* Machine tab until a machine is picked: solid gold with a slow glow, so it can't be missed */
+.menu .ib.need{background:var(--gold-grad);color:#050505;border-color:var(--gold-hi);animation:need 1.6s ease-in-out infinite}
+.menu .ib.need svg{stroke-width:2.2}
+.menu .ib.need:hover{color:#050505;background:var(--gold-grad)}
+@keyframes need{0%,100%{box-shadow:0 0 0 0 rgba(246,224,138,.75)}50%{box-shadow:0 0 0 5px rgba(246,224,138,0)}}
+.help.need-h{color:var(--gold-hi);margin:0 0 6px}
 .seg.pick{display:flex;flex-wrap:wrap;margin-top:2px}
 .seg.pick button{flex:1;padding:5px 8px;font-size:13px;white-space:nowrap}
 .seg.pick button+button{border-left:1px solid #222}
@@ -236,7 +242,7 @@ pre.g .w{color:var(--gold)}
 <body>
 <div class="shell">
   <header class="bar">
-    <div class="brand">Cheese Shop</div><div class="ver" title="Cheese Shop version">1.8.1</div>
+    <div class="brand">Cheese Shop</div><div class="ver" title="Cheese Shop version">1.8.2</div>
     <div class="acts" id="proj">
       <button class="ib" data-act="scan" id="scanbtn" title="Scan a G-code file: find and fix mistakes, check feeds and speeds" aria-label="Scan G-code"><svg viewBox="0 0 24 24"><path d="M4 6h9M4 10h6M4 14h4"/><circle cx="15.5" cy="14.5" r="4"/><path d="M18.5 17.5L22 21"/></svg>Scan</button>
       <button class="ib" data-act="new" title="New job" aria-label="New job"><svg viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM14 3v4h4M12 11v6M9 14h6"/></svg></button>
@@ -295,7 +301,7 @@ pre.g .w{color:var(--gold)}
 
 params -> Operation -> Toolpath IR -> Post-processor -> G-code
 """
-__version__ = "1.8.1"
+__version__ = "1.8.2"
 </script>
 <script type="text/x-python" data-path="cheeseshop/__main__.py">
 import sys
@@ -24810,6 +24816,18 @@ function restoreJob() {
 }
 
 let api = null, OPS = [], OPMAP = {}, POSTS = [], result = null;
+// the Machine tab stands out until a machine is picked (a tap on any machine, the one already lit
+// included). A job saved before 1.8.2 counts as picked: its maker already had the page set up.
+const MACHINE_KEY = "cheeseshop.machine.v1";
+const hadJob = !!restoreJob();
+let machinePicked = (() => {
+  try {
+    let v = localStorage.getItem(MACHINE_KEY);
+    if (v === null) { v = hadJob ? "1" : "0"; localStorage.setItem(MACHINE_KEY, v); }
+    return v === "1";
+  } catch (e) { return hadJob; }
+})();
+function pickMachine() { machinePicked = true; try { localStorage.setItem(MACHINE_KEY, "1"); } catch (e) {} }
 let job = normalize(restoreJob() || blankJob());
 const open = new Set();
 
@@ -25698,6 +25716,7 @@ function renderJob() {
       <div class="help">Z0 = the top of the stock.</div>
       ${next("tools", "Next: tools")}`,
     setup: `
+      ${machinePicked ? "" : `<div class="help need-h">Tap your machine below. Until you do, the G-code is made for GRBL.</div>`}
       <div class="f wide">Machine${seg("post", "text", POSTS.map(p => [p.name, POSTSHORT[p.name] || p.label]), job.post)}</div>
       <div class="f wide" title="Switching converts every size, depth and feed of the job">Units${seg("units", "text", [["mm", "Millimeters"], ["in", "Inches"]], job.units === "in" ? "in" : "mm")}</div>
       <div class="f wide" title="Default for every operation set to auto. Climb: better finish, needs a rigid machine with no backlash. Conventional: safer on belt-driven or loose machines.">Cut direction${seg("direction", "text", [["climb", "Climb"], ["conventional", "Conventional"]], job.direction || "climb")}</div>
@@ -25721,7 +25740,7 @@ function renderJob() {
       <div class="steps">${steps || `<div class="empty">Tap an operation above.</div>`}</div>`,
   };
   $("#pane-job").innerHTML = `
-    <div class="menu">${tabs.map(([k, lab, ic]) => `<button class="ib ${section === k ? "on" : ""}" data-act="sec" data-v="${k}" title="${k === "setup" ? "Machine: post-processor, units, cut direction, heights" : lab}">${SVG(ic)}${k === "setup" ? "" : lab}</button>`).join("")}</div>
+    <div class="menu">${tabs.map(([k, lab, ic]) => `<button class="ib ${section === k ? "on" : ""}${k === "setup" && !machinePicked ? " need" : ""}" data-act="sec" data-v="${k}" title="${k === "setup" ? (machinePicked ? "Machine: post-processor, units, cut direction, heights" : "Pick your machine: the G-code is made for GRBL until you do") : lab}">${SVG(ic)}${k === "setup" ? "" : lab}</button>`).join("")}</div>
     ${body[section]}`;
 }
 
@@ -25795,6 +25814,7 @@ function onAct(e) {
     return schedule();
   }
   if (a === "pick") {
+    if (t.dataset.path === "post") pickMachine();
     const v = t.dataset.type === "bool" ? t.dataset.v === "true" : t.dataset.v;
     if (t.dataset.path === "units") { if (v !== (IN() ? "in" : "mm")) convertUnits(v); }
     else setPath(t.dataset.path, v, t.dataset.type === "bool" ? "text" : t.dataset.type, t);
@@ -25931,7 +25951,7 @@ $("#paramfile").addEventListener("change", async e => {
 });
 $("#importer").addEventListener("change", async e => {
   const f = e.target.files[0]; if (!f) return;
-  try { job = normalize(JSON.parse(await f.text())); open.clear(); section = job.steps.length ? "ops" : "stock"; renderJob(); schedule(); }
+  try { job = normalize(JSON.parse(await f.text())); if (job.post) pickMachine(); open.clear(); section = job.steps.length ? "ops" : "stock"; renderJob(); schedule(); }
   catch (err) { alert("That file isn't a valid job: " + err.message); }
   e.target.value = "";
 });
