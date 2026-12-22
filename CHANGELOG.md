@@ -45,6 +45,7 @@
     than the stringer is wide on the slant, with a warning), ends cut level, and the treads with grip
     grooves; rise split into equal steps.
 - The op picker has a Boat Shop group (open by default).
+- **Rudder sensor housing** (AS5600) moved from Projects to the Boat Shop group; it cuts the same.
 
 
 ## 0.17.0 (2026-12-20)

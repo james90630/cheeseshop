@@ -76,8 +76,8 @@ converts every number.
 | Joinery | Finger joint (boards A / B), Half lap, Mortise, Tenon, Bow-tie key and pocket |
 | Carve & engrave | Lettering (font library, text along curves), V-carve (SVG / DXF / built-in ornaments), V-carve inlay (pocket + plug), Scroll frame, Ruler scale, Dial ticks |
 | Surface | Facing, Dome / dish, Flutes / reeds, Texture fill (dimples, hammered, waves, basket weave, strokes), Image relief (picture → 3D carving), **Last Supper relief** (built in, any size) |
-| Projects | Cutting / cheese board (juice groove, handle slots, hanging hole), Parts tray / sign blank, Box panels, Box: V-bit mitre, Phone stand, Phone stand: landscape, Speaker box, Rudder sensor housing (AS5600), Electric guitar (body, neck, fretboard) |
-| Boat Shop | **Grate** (cockpit / shower: openings through, or two sides with flip pins for the half-lap look), **Drop-board set** (companionway washboards from the opening's sizes, ship-lap joints, vents), **Companionway ladder** (stringers with housed dadoes at the ladder's angle, treads with grip grooves) |
+| Projects | Cutting / cheese board (juice groove, handle slots, hanging hole), Parts tray / sign blank, Box panels, Box: V-bit mitre, Phone stand, Phone stand: landscape, Speaker box, Electric guitar (body, neck, fretboard) |
+| Boat Shop | **Grate** (cockpit / shower: openings through, or two sides with flip pins for the half-lap look), **Drop-board set** (companionway washboards from the opening's sizes, ship-lap joints, vents), **Companionway ladder** (stringers with housed dadoes at the ladder's angle, treads with grip grooves), Rudder sensor housing (AS5600) |
 | Test | Test pattern |
 
 **Profile cut** cuts out (outside the line), cuts a hole (inside) or follows the line, to a depth
