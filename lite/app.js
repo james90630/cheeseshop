@@ -433,7 +433,7 @@
       .map(function (n) { var d = C.machines.dialFor(m, +job.tools[n].rpm); return d ? "T" + n + ": set the router dial to " + d.dial + " (about " + d.rpm.toLocaleString() + " rpm)" : ""; }).filter(Boolean) : [];
     box.innerHTML = st + (bad ? sc.issues.map(function (i) { return '<div class="err">' + esc(i.title) + (i.line ? " (line " + i.line + ")" : "") + "</div>"; }).join("") : "") +
       dial.map(function (d) { return '<div class="warn">' + esc(d) + "</div>"; }).join("") +
-      '<div class="row" style="margin:10px 0"><button class="btn primary" data-x="save">Save .nc</button><button class="btn" data-x="copy">Copy</button><button class="btn ghost" data-x="show">Show</button></div>' +
+      '<div class="row" style="margin:10px 0"><button class="btn primary" data-x="send">Send to machine</button><button class="btn" data-x="save">Save .nc</button><button class="btn" data-x="copy">Copy</button><button class="btn ghost" data-x="show">Show</button></div>' +
       '<div class="row"><button class="btn ghost" data-x="full">Open in full Cheese Shop</button><button class="btn ghost" data-x="savejob">Save job</button><button class="btn ghost" data-x="loadjob">Open job</button><button class="btn ghost danger" data-x="new">New job</button></div>' +
       '<div id="gshow"></div>';
   }
@@ -468,7 +468,8 @@
   $("#exportBox").addEventListener("click", function (e) {
     var b = e.target.closest("[data-x]"); if (!b) return;
     var x = b.dataset.x;
-    if (x === "save") exportOk("Save it", function () { download(fileName(), result.gcode, "text/plain"); });
+    if (x === "send") { if (C.send) C.send.open("send"); }
+    else if (x === "save") exportOk("Save it", function () { download(fileName(), result.gcode, "text/plain"); });
     else if (x === "copy") exportOk("Copy it", function () {
       (navigator.clipboard ? navigator.clipboard.writeText(result.gcode) : Promise.reject()).then(function () { toast("G-code copied"); }, function () { toast("Copy isn't allowed here: use Show and copy the text"); });
     }); else if (x === "show") $("#gshow").innerHTML = '<pre class="g">' + esc(result.gcode) + "</pre>";
@@ -718,5 +719,9 @@
   });
   askState(); byHand(); render(); run();
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("lite-sw.js").catch(function () {});
-  window.CSLite = {job: function () { return job; }, go: go, drafts: function () { return drafts; }};
+  window.CSLite = {job: function () { return job; }, go: go, drafts: function () { return drafts; },
+                   // for the Send sheet (send.js): the finished G-code and the checks every export goes through
+                   ready: function () { return !!(result && result.ok); }, gcode: function () { return result && result.ok ? result.gcode : ""; },
+                   fileName: function () { return result && result.ok ? fileName() : "job.nc"; }, machine: machine,
+                   exportOk: exportOk, yesNo: yesNo, toast: toast, download: download};
 })(CSL);

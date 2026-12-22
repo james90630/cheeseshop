@@ -80,8 +80,8 @@ def main():
     lite = os.path.join(OUT, "lite.html")
     step(os.path.join(HERE, "tools", "mk_lite.py"), os.path.join(HERE, "lite"), ENG, lite)
     size = os.path.getsize(lite)
-    if size > 320_000:
-        raise SystemExit(f"lite.html is {size:,} bytes: keep it under 320 KB")
+    if size > 360_000:
+        raise SystemExit(f"lite.html is {size:,} bytes: keep it under 360 KB")
     if shutil.which("node"):
         subprocess.run(["node", os.path.join(HERE, "tests", "check_page.js"), lite], check=True)
     if "--test" in sys.argv:
@@ -90,6 +90,7 @@ def main():
         subprocess.run([sys.executable, os.path.join(HERE, "tests", "t_lite.py"), ENG, "1500"], check=True)
         subprocess.run(["node", os.path.join(HERE, "tests", "t_lite_say.js"), ENG, os.path.join(HERE, "lite")], check=True)
         subprocess.run(["node", os.path.join(HERE, "tests", "t_lite_ask.js"), ENG, os.path.join(HERE, "lite")], check=True)
+        subprocess.run(["node", os.path.join(HERE, "tests", "t_lite_link.js"), os.path.join(HERE, "lite")], check=True)
         jsd = os.environ.get("JSDOM")
         if jsd or subprocess.run(["node", "-e", "require('jsdom')"], capture_output=True).returncode == 0:
             subprocess.run(["node", os.path.join(HERE, "tests", "ui_lite.js"), lite], check=True)

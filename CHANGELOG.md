@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Lite: Send and Control (work in progress, set aside 2026-12-22, not tried on a machine).** A
+  Send button and a Control sheet that reach the machine by USB cable or paired Bluetooth (Web
+  Serial), Bluetooth LE serial modules, or WiFi to FluidNC (its WebSocket console and SD upload,
+  then `$SD/Run`), plus Save / Share for SD-card and USB-stick controllers. Streaming counts
+  GRBL's 128-byte buffer; Stop is hold then reset. Control: jog steps, home, unlock, zero, go to
+  zero, feed and spindle overrides, console. `tests/t_lite_link.js` runs it against a simulated
+  GRBL and a stand-in FluidNC. Not done: page-flow tests, a version bump, tries on real hardware.
 - **Cheese Shop Lite** (`lite.html`, about 290 KB, one file, no Python): type what you want in plain
   English ("set up my Shapeoko 4 XXL", "make a box 8 x 6 x 4 inch, 1/2 plywood", "drill 4 holes
   1/4 inch, 1 inch in from the corners") and Lite opens the right operation with the settings from

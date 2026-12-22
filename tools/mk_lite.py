@@ -10,7 +10,7 @@ import sys
 LITE, ENG, OUT = sys.argv[1:4]
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = [os.path.join(ENG, "csengine.js"), os.path.join(ENG, "boxpanels.js"), os.path.join(ROOT, "adapters", "gscan.js")] + \
-          [os.path.join(LITE, f) for f in ("core.js", "job.js", "ops.js", "machines.js", "say.js", "ask.js", "app.js")]
+          [os.path.join(LITE, f) for f in ("core.js", "job.js", "ops.js", "machines.js", "link.js", "say.js", "ask.js", "app.js", "send.js")]
 
 
 def read(p):
