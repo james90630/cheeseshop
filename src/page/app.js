@@ -15,6 +15,18 @@ function restoreJob() {
 }
 
 let api = null, OPS = [], OPMAP = {}, POSTS = [], result = null;
+// the Machine tab stands out until a machine is picked (a tap on any machine, the one already lit
+// included). A job saved before 1.8.2 counts as picked: its maker already had the page set up.
+const MACHINE_KEY = "cheeseshop.machine.v1";
+const hadJob = !!restoreJob();
+let machinePicked = (() => {
+  try {
+    let v = localStorage.getItem(MACHINE_KEY);
+    if (v === null) { v = hadJob ? "1" : "0"; localStorage.setItem(MACHINE_KEY, v); }
+    return v === "1";
+  } catch (e) { return hadJob; }
+})();
+function pickMachine() { machinePicked = true; try { localStorage.setItem(MACHINE_KEY, "1"); } catch (e) {} }
 let job = normalize(restoreJob() || blankJob());
 const open = new Set();
 
@@ -903,6 +915,7 @@ function renderJob() {
       <div class="help">Z0 = the top of the stock.</div>
       ${next("tools", "Next: tools")}`,
     setup: `
+      ${machinePicked ? "" : `<div class="help need-h">Tap your machine below. Until you do, the G-code is made for GRBL.</div>`}
       <div class="f wide">Machine${seg("post", "text", POSTS.map(p => [p.name, POSTSHORT[p.name] || p.label]), job.post)}</div>
       <div class="f wide" title="Switching converts every size, depth and feed of the job">Units${seg("units", "text", [["mm", "Millimeters"], ["in", "Inches"]], job.units === "in" ? "in" : "mm")}</div>
       <div class="f wide" title="Default for every operation set to auto. Climb: better finish, needs a rigid machine with no backlash. Conventional: safer on belt-driven or loose machines.">Cut direction${seg("direction", "text", [["climb", "Climb"], ["conventional", "Conventional"]], job.direction || "climb")}</div>
@@ -926,7 +939,7 @@ function renderJob() {
       <div class="steps">${steps || `<div class="empty">Tap an operation above.</div>`}</div>`,
   };
   $("#pane-job").innerHTML = `
-    <div class="menu">${tabs.map(([k, lab, ic]) => `<button class="ib ${section === k ? "on" : ""}" data-act="sec" data-v="${k}" title="${k === "setup" ? "Machine: post-processor, units, cut direction, heights" : lab}">${SVG(ic)}${k === "setup" ? "" : lab}</button>`).join("")}</div>
+    <div class="menu">${tabs.map(([k, lab, ic]) => `<button class="ib ${section === k ? "on" : ""}${k === "setup" && !machinePicked ? " need" : ""}" data-act="sec" data-v="${k}" title="${k === "setup" ? (machinePicked ? "Machine: post-processor, units, cut direction, heights" : "Pick your machine: the G-code is made for GRBL until you do") : lab}">${SVG(ic)}${k === "setup" ? "" : lab}</button>`).join("")}</div>
     ${body[section]}`;
 }
 
@@ -1000,6 +1013,7 @@ function onAct(e) {
     return schedule();
   }
   if (a === "pick") {
+    if (t.dataset.path === "post") pickMachine();
     const v = t.dataset.type === "bool" ? t.dataset.v === "true" : t.dataset.v;
     if (t.dataset.path === "units") { if (v !== (IN() ? "in" : "mm")) convertUnits(v); }
     else setPath(t.dataset.path, v, t.dataset.type === "bool" ? "text" : t.dataset.type, t);
@@ -1136,7 +1150,7 @@ $("#paramfile").addEventListener("change", async e => {
 });
 $("#importer").addEventListener("change", async e => {
   const f = e.target.files[0]; if (!f) return;
-  try { job = normalize(JSON.parse(await f.text())); open.clear(); section = job.steps.length ? "ops" : "stock"; renderJob(); schedule(); }
+  try { job = normalize(JSON.parse(await f.text())); if (job.post) pickMachine(); open.clear(); section = job.steps.length ? "ops" : "stock"; renderJob(); schedule(); }
   catch (err) { alert("That file isn't a valid job: " + err.message); }
   e.target.value = "";
 });

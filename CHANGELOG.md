@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.8.2 (2026-12-22)
+
+The Machine tab stands out until you pick a machine. A new visitor lands on Stock, and until now
+nothing said the job was being made for GRBL in millimeters unless they opened Machine themselves.
+
+- **Machine tab:** solid gold with a slow glow (steady, no glow, when the device asks for less
+  motion) until a machine is picked; its tooltip says the G-code is for GRBL until then. Inside the
+  tab, one gold line above Machine says the same.
+- **Picking:** a tap on any machine counts, the one already lit included, so keeping GRBL is one tap.
+  Importing a job counts too. The tab goes back to normal at once and stays normal on later visits
+  (kept in this browser, `cheeseshop.machine.v1`).
+- **Existing users:** a browser that already had a saved job from an earlier version counts as
+  picked, so the tab doesn't light up for people who set it up before.
+- Nothing else changed: same layout, same fields, same G-code.
+
 ## 1.8.1 (2026-12-22)
 
 Each step shows only the fields its current choices use. Pick a choice and the fields that go with
