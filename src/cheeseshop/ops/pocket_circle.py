@@ -3,7 +3,7 @@ from ..core.paths import relocate, z_levels, approach, full_circle, helix_down, 
 from ..core.schema import ParamError
 from . import _common as c
 
-META = {"id": "pocket.circle", "name": "Pocket: circle / bore", "category": "Pockets",
+META = {"id": "pocket.circle", "name": "Circular pocket / bore", "category": "Pockets",
         "blurb": "Clear a round recess, or bore a hole",
         "description": "Enters at the center, then clears out to the wall. Rings: separate "
                        "circles. Spiral: one smooth continuous path, never stops. Works as a "

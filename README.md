@@ -17,91 +17,54 @@ Scan to open on a phone or another computer. Printable cards with the name and a
 code: [`qr/gscan-qr-card.png`](qr/gscan-qr-card.png), [`qr/cheeseshop-qr-card.png`](qr/cheeseshop-qr-card.png)
 (`python tools/mk_qr.py` makes them again).
 
-**Cheese Shop Lite:** [`lite.html`](lite.html) ([online](https://james90630.github.io/cheeseshop/lite.html)) is the
-small version, about 290 KB: say what you want in plain English ("set up my Shapeoko 4 XXL", "make a
-box 8 x 6 x 4 inch, 1/2 plywood", "drill 4 holes 1/4 inch, 1 inch in from the corners") and it opens
-the operation with your numbers filled in. 11 common operations, machine profiles, the same G-code
-as the full page for them, and no internet needed after the first visit. An Anthropic API key in
-Settings lets Claude read the requests the built-in reader can't (optional). Anything bigger opens
-in the full page with one tap.
-
 > Want to build your own from scratch instead? **[Cheese for All](https://github.com/james90630/cheese-for-all)**
 > is a single prompt that has any recent Claude rebuild the whole app.
 
 ## Using it
 
+Version 1.8.0 is the 0.8 layout (the one with the best feel) with the later safety and machine
+work underneath. Older pages stay in [`archive/`](archive/): 0.8.0, 0.9.0 and 0.18.0.
+
 1. **Stock**: the block you are cutting (width, depth, thickness) and where X0 Y0 is on it (Z0 is
    its top). The preview draws it, every op that needs a thickness uses it, and a cut that runs
    off it is flagged.
-2. **Tools**: the bits: diameter, rpm, type (flat / ball / V-bit / drill), V angle, feeds. **Change
-   bit** swaps a tool for a common bit in one pick, and a tool in use can be deleted (its steps move
-   to another tool). Each new step gets a bit that suits it (a V-bit for lettering, a ball nose for a
-   dome…), added if the job has none; every step also has its own Change bit list.
-   Nothing asks "are you sure": deletes and resets just happen, with **Undo** for 10 s.
-   The Stock step's **Material** sets every bit's feeds and rpm from the chip load (under the
-   Machine's fastest feed).
-3. **Operations**: pick a step from the list (grouped: Cut out, Pockets & holes, Carve & engrave,
-   Surface, Projects, Boat Shop, Test; type in the box to find one), set its fields, reorder, skip, duplicate
-   or delete (✕ deletes at once). A closed step is one line: name, tool, depth and ✓ or ! from the
-   last run. The G-code updates as you type.
-4. New steps start in the middle of the stock. Each step shows the fields that shape the cut;
-   feeds, stepdown, ramps, tabs detail and Origin are under **More settings**. The help for the
-   field you're in shows under it.
-5. The gear holds the machine settings: post-processor, units, climb/conventional, safe Z,
-   clearance, rapid rate, fastest feed and spindle range.
+2. **Tools**: the bits: diameter, rpm, type (flat / ball / V-bit / drill), V angle, feeds.
+3. **Operations**: add steps from the op buttons, set each one's fields (all of them in view),
+   reorder, skip, duplicate or delete (✕ deletes at once). The G-code updates as you type.
+   **Boat Shop** is one button that opens to its parts.
+4. The gear holds the machine settings: post-processor, units (switching converts every number of
+   the job), climb/conventional, safe Z, clearance, rapid rate, **full-width feed** (where the bit is
+   buried full width the feed eases to this %) and **curves as** G2/G3 arcs or lines only.
 
 The **Preview** shows Top, Side and **Sim** (the toolpaths replayed on a block with each tool's
 shape; red marks a rapid through uncut wood). Jobs autosave in the browser; Export/Import moves
-them between machines as `.json`. The strip under the title reads like a DRO (machine, units,
-stock, tools, steps, time, status); click any part to go there.
+them between machines as `.json`.
 
-Saved files get a short name: one word, then month-day and time, e.g. `oval_1219-1432.nc`.
-The word is the job name if you typed one (it starts blank on every launch), otherwise the first step's shape or operation
-(`drill`, `pocket`, `letters`…). The exported job uses the same name (`.json`); a scanner
-fix saves as `<yourfile>-fix_1219-1432.nc`.
-
-A step that can't be cut is left out (red ✕) and the rest still make G-code; its message names
-the step (click to open it) and offers a fix when there is one (a smaller bit, the stock
-thickness, a value that fits). Clicking a cut in the preview opens its step. Switching mm / in
-converts every number.
+**Safety:** a step that can't be cut is left out (marked red, with the reason) and the rest still
+make G-code; the file then says INCOMPLETE in its first lines and its name. Before **.nc** or
+**Copy**, the page asks first when steps are left out or when the G-code scanner finds errors a
+machine would stop on. Numbers that aren't numbers (NaN, infinity) are refused, and every toolpath
+and arc is checked against what GRBL accepts. **Resume** (the ▶ in the G-code bar) makes a file that
+starts where a job stopped: a line number, a step (`s3`) or FluidNC's % done, with a safe way back down.
 
 **Before cutting wood:** read the warnings, look at Sim, and air-cut a new job first.
 
 ### Operations
 
-| Group | Operations |
+| Category | Operations |
 | --- | --- |
-| Cut out | **Profile cut** (rectangle, rounded rectangle, circle, oval, slot, polygon, star, drawing (SVG / DXF), lettering), Edge: chamfer / round-over, Slot: straight, Groove: arc / circle |
-| Pockets & holes | **Pocket: any shape** (islands, adaptive, trochoidal, rest by bit size or from the earlier steps' real cuts, dogbones), Pocket: rectangle, Pocket: circle / bore, Drill holes, Drill grid, Bolt circle, Vent / grill holes, Counterbore, Thread mill / helical bore, Keyhole hanger, Hinge cups / shelf pins |
-| Joinery | Finger joint (boards A / B), Half lap, Mortise, Tenon, Bow-tie key and pocket |
-| Carve & engrave | Lettering (font library, text along curves), V-carve (SVG / DXF / built-in ornaments), V-carve inlay (pocket + plug), Scroll frame, Ruler scale, Dial ticks |
-| Surface | Facing, Dome / dish, Flutes / reeds, Texture fill (dimples, hammered, waves, basket weave, strokes), Image relief (picture → 3D carving), **Last Supper relief** (built in, any size) |
-| Projects | Cutting / cheese board (juice groove, handle slots, hanging hole), Parts tray / sign blank, Box panels, Box: V-bit mitre, Phone stand, Phone stand: landscape, Speaker box, Electric guitar (body, neck, fretboard) |
-| Boat Shop | **Grate** (cockpit / shower: openings through, or two sides with flip pins for the half-lap look), **Drop-board set** (companionway washboards from the opening's sizes, ship-lap joints, vents), **Companionway ladder** (stringers with housed dadoes at the ladder's angle, treads with grip grooves), Rudder sensor housing (AS5600) |
-| Test | Test pattern |
+| Facing / pockets / profiles | Facing, Rectangular pocket, Circular pocket / bore, Rectangle profile, Shape cutout (SVG / DXF) |
+| Holes | Drill holes, Drill grid, Bolt circle, Grill / vent holes, Counterbore |
+| Slots | Straight slot, Arc / circle groove |
+| Engraving | Lettering (font library, text along curves), Dial / bezel ticks, Ruler scale, V-carve (SVG / DXF / built-in ornaments), V-carve inlay (pocket + plug), Scroll frame |
+| Surfacing | Dome / dish, Image relief (picture → 3D carving) |
+| Projects | Box panels (rabbet or butt), V-bit mitre box, Phone stand, Landscape speaker stand, Speaker enclosure, Electric guitar (body, neck, fretboard) |
+| Testing | Test pattern |
+| **Boat Shop** (one button) | **Grate** (cockpit / shower: openings through, or two sides with flip pins for the half-lap look), **Drop-board set** (companionway washboards from the opening's sizes, ship-lap joints, vents), **Companionway ladder** (stringers with housed dadoes at the ladder's angle, treads with grip grooves), Rudder sensor housing (AS5600) |
 
-**Profile cut** cuts out (outside the line), cuts a hole (inside) or follows the line, to a depth
-or through the stock with tabs. Only the size fields for the chosen shape show. Jobs saved with
-the old Rectangle profile or Shape cutout still open and cut the same; those two are just no
-longer in the list.
-
-Every op also has an **Origin** (put the cut's centre, a corner or an edge middle at Place X/Y)
-and **Copies** (a grid of copies, or fill the stock: in boxes, or nested tight by the real outline).
-
-**Pocket: any shape** clears any outline and leaves islands standing. Corners can be dogboned or
-T-boned (also on Pocket: rectangle and Profile cut) so square parts fit. *Adaptive* cuts a narrow
-middle, then thin rings at a deep stepdown; *Trochoidal* runs small G2/G3 loops that creep along at a
-deep stepdown so the bit is never buried; *Rest* cuts only what a bigger, earlier bit left. Profile
-cut's finish allowance adds one pass on the line with lead-in / lead-out arcs.
-
-**Shop features** (G-code toolbar and Machine):
-
-- **Probe**: Z probe at each tool change, and Z or an XYZ corner probe at the start (touch plate).
-- **Per bit**: a zip with one .nc per tool run.
-- **Send**: uploads to a FluidNC controller over WiFi (open the page from a file; from the https
-  site it downloads and opens the controller's WebUI).
-- **Setup sheet**: stock, zero, bits in order, steps, times and cost, ready to print.
-- **Templates**: add a built-in or saved set of steps (cutting board, coasters, sign, box joint…) in one go.
+Every op also has an **Origin** (put the cut's centre, a corner or an edge middle at Place X/Y).
+A job saved in another version with an op that 1.8.0 doesn't have (Profile cut, Pocket: any shape,
+joinery and the like) still opens: that step says so and is left out of the G-code.
 
 ### Lettering
 
@@ -109,7 +72,7 @@ cut's finish allowance adds one pass on the line with lead-in / lead-out arcs.
 Google Fonts (search, filter by Calligraphy, Script, Blackletter, writing system and more, with
 previews in your own words), 18 single-line engraving fonts, or a TTF, OTF or WOFF of your own.
 Text can follow a straight line, circle, ellipse, rounded rectangle, polygon, wave or a line from
-your own SVG or DXF. Outline fonts V-carve; single-line fonts engrave on the line. Profile cut and
+your own SVG or DXF. Outline fonts V-carve; single-line fonts engrave on the line. Shape cutout and
 V-carve inlay can take lettering as their shape too. Fonts are fetched the first time they are used
 and kept in the browser; sources and licences are in [fonts/README.md](fonts/README.md).
 
@@ -190,7 +153,7 @@ python tests/ui_lettering.py out/cheeseshop.html   # lettering and the font pick
 | Folder | Holds |
 | --- | --- |
 | `src/page/` | The page: `index.html` (the shell), `style.css`, `app.js` (the interface), `output-folder.js`. Edit these directly. |
-| `lite/` | Cheese Shop Lite: `core.js`, `job.js`, `ops.js` (the JavaScript engine), `machines.js` (profiles), `say.js` (plain-English reader), `ask.js` (optional Claude), `app.js` + `index.html` + `style.css` (the page), `lite-sw.js` and `lite.webmanifest`. `tools/mk_lite.py` makes `out/lite.html`. |
+| `lite/` | Cheese Shop Lite (set aside: built and tested, not linked from the site): `core.js`, `job.js`, `ops.js` (the JavaScript engine), `machines.js` (profiles), `say.js` (plain-English reader), `ask.js` (optional Claude), `app.js` + `index.html` + `style.css` (the page), `lite-sw.js` and `lite.webmanifest`. `tools/mk_lite.py` makes `out/lite.html`. |
 | `src/cheeseshop/` | The whole Python `cheeseshop` package (ops, core, post, sim); the version is in `__init__.py`. |
 | `adapters/` | JavaScript glue for the bundled generators (`scrollframe.js` is the scroll-frame generator, `horncarve.js` the stand's 3D horn carving, `csengine.js` the engine registry, `gscan.js` the G-code scanner, `fontlib.js` + `lettering.js` fonts and lettering). |
 | `vendor/` | The generator engines the page bundles (box panels, V-bit box, phone stand, image carve, V-Carve Studio). Refresh with `python tools/sync_vendor.py [projects folder]`. |

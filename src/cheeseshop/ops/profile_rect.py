@@ -5,8 +5,8 @@ from ..core.schema import ParamError
 from . import _common as c
 from . import _through
 
-META = {"id": "profile.rect", "name": "Rectangle profile (old)", "category": "Profiles",
-        "blurb": "Cut around a rectangle; use Profile cut", "hidden": True,
+META = {"id": "profile.rect", "name": "Rectangle profile", "category": "Profiles",
+        "blurb": "Cut around a rectangle",
         "description": "Cut around a rectangle: outside (part), inside (hole) or on the line. "
                        "Optional holding tabs on the last passes, and a finishing pass."}
 

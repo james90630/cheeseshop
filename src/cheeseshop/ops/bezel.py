@@ -3,7 +3,7 @@ from ..core.ir import Toolpath
 from ..core.paths import engrave_segments
 from ..core.schema import ParamError
 
-META = {"id": "engrave.bezel", "name": "Dial ticks", "category": "Engraving",
+META = {"id": "engrave.bezel", "name": "Dial / bezel ticks", "category": "Engraving",
         "blurb": "Tick marks around a circle",
         "description": "Radial graduation marks around a center, with long ticks every Nth "
                        "mark. Tool center runs on the lines; use a V-bit or small end mill."}

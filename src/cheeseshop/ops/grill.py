@@ -2,7 +2,7 @@ import math
 from . import drill
 from ..core.schema import ParamError
 
-META = {"id": "drill.grill", "name": "Vent / grill holes", "category": "Holes",
+META = {"id": "drill.grill", "name": "Grill / vent holes", "category": "Holes",
         "blurb": "Fill a circle, oval or rectangle with holes",
         "description": "Fills a circle, ellipse or rectangle with holes. Rings: concentric rows "
                        "that follow the outline. Sunflower: even golden-angle spiral. Hex/square: "

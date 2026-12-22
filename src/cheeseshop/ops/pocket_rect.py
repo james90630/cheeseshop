@@ -5,7 +5,7 @@ from ..core.schema import ParamError
 from . import _common as c
 from ._pocket import DOGBONE
 
-META = {"id": "pocket.rect", "name": "Pocket: rectangle", "category": "Pockets",
+META = {"id": "pocket.rect", "name": "Rectangular pocket", "category": "Pockets",
         "blurb": "Clear a rectangular recess to a depth",
         "description": "Clears a rectangle. Offset: closed loops from the center out. Spiral: "
                        "one continuous path out, no stops. Zig-zag: back-and-forth rows, then a "

@@ -3,7 +3,7 @@ from ..core.ir import Toolpath
 from ..core.paths import z_levels, approach, arc_by_angle
 from . import _common as c
 
-META = {"id": "path.arc", "name": "Groove: arc / circle", "category": "Slots",
+META = {"id": "path.arc", "name": "Arc / circle groove", "category": "Slots",
         "blurb": "The tool runs along an arc or full circle",
         "description": "Tool center follows an arc. Angles: 0 = +X, positive sweep = "
                        "counterclockwise. Sweep 360 cuts a full ring. Ramp entry slopes down "
