@@ -211,3 +211,29 @@ MIT (see [LICENSE](LICENSE)). `vendor/vcarve-studio/js/clipper.js` is Angus John
 under the Boost Software License (see [vendor/README.md](vendor/README.md)). The font catalogue, the built-in
 single-line fonts and the fonts fetched for lettering keep their own licences (OFL, Apache, UFL,
 the Hershey fonts' terms): see [fonts/README.md](fonts/README.md).
+
+## Support this project
+
+Cheese Shop is free and stays free: every operation, post-processor and machine setting works with
+no account, no ads and no sponsor. If it saves you time or a ruined board, you can help keep it going
+with the **Sponsor** button at the top of this page ([GitHub Sponsors](https://github.com/sponsors/james90630),
+no fee taken from personal sponsors).
+
+What support pays for: test bits and scrap stock for new operations, test machines for new
+machine settings, and time spent on fixes and docs.
+
+How sponsorship works here:
+
+- Sponsors buy thanks and placement, never features. Nothing is ever locked behind a sponsor.
+- Anything sponsored, such as a machine's setup profile, is labelled as sponsored in the app.
+- Affiliate links, if any are added to the bit library, are marked as affiliate links. Your price
+  doesn't change, and every bit stays editable.
+
+Tool and machine makers who want to talk about a sponsored machine profile or bundling Cheese Shop
+with their machines can open an issue titled "Sponsorship", or email
+[sailcccccccs@gmail.com](mailto:sailcccccccs@gmail.com).
+
+## Contact
+
+- Email: [sailcccccccs@gmail.com](mailto:sailcccccccs@gmail.com)
+- Bugs and feature requests: [GitHub issues](https://github.com/james90630/cheeseshop/issues)
