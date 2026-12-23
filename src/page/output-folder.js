@@ -93,9 +93,11 @@
   }
 
   async function saveNow(tool, folderHint, name, data, mime) {
-    if (!window.showDirectoryPicker) {
+    // a phone or tablet: a plain download, where its other apps look for files
+    const touch = !!window.matchMedia && matchMedia('(pointer:coarse)').matches;
+    if (touch || !window.showDirectoryPicker) {
       download(name, data, mime);
-      return `${name} went to the browser's download folder (use Edge to save into ${folderHint})`;
+      return touch ? `${name} is in your downloads` : `${name} went to the browser's download folder (use Edge to save into ${folderHint})`;
     }
     try {
       const dir = await folder(tool, folderHint);
@@ -117,7 +119,10 @@
     if (!msg) return;
     const t = document.createElement('div');
     t.textContent = msg;
-    t.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;max-width:420px;padding:10px 14px;' +
+    // on a phone: across the screen, above the tabs at the bottom and the Undo bar
+    const u = document.getElementById('undo'), up = u && !u.hidden ? u.offsetHeight + 8 : 0;
+    t.style.cssText = (innerWidth < 600 ? `position:fixed;left:10px;right:10px;bottom:calc(${76 + up}px + env(safe-area-inset-bottom,0px))` : 'position:fixed;right:16px;bottom:16px;max-width:420px') +
+      ';z-index:99999;padding:10px 14px;' +
       'background:#223;color:#eef;border:1px solid #556;border-radius:6px;font:13px system-ui,sans-serif;' +
       'box-shadow:0 2px 10px rgba(0,0,0,.4)';
     document.body.appendChild(t);

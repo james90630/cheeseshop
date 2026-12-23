@@ -13,7 +13,7 @@ class ParamError(ValueError):
     KEYS in adapters/feeds.js) | {"bit_size": size} (a flat end mill that size) | {"tool": number} |
     {"load": param} (its file or picture isn't loaded yet) | {"goto": "stock" | "tools" | "setup"}.
     A second way out can sit under "or". Job-wide: {"angle": {"tool": n, "to": degrees}} | {"rpm": {"tool": n, "to": rpm}}
-    | {"move": [dx, dy]} (onto the stock) | {"shrink": share} (it is bigger than the stock). Sizes are in the job's units."""
+    | {"clear": [job settings to drop]} | {"move": [dx, dy]} (onto the stock) | {"shrink": share} (it is bigger than the stock). Sizes are in the job's units."""
     def __init__(self, msg, fix=None):
         super().__init__(msg)
         self.fix = fix

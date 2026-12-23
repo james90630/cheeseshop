@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Cheese Shop 1.11.1: CNC operations</title>
+<title>Cheese Shop 1.11.2: CNC operations</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧀</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -37,7 +37,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 @media (prefers-reduced-motion:reduce){.status::before,.menu .ib.need{animation:none!important}}
 
 .app{flex:1;min-height:0;display:grid;grid-template-columns:400px 1fr;grid-template-rows:minmax(0,3fr) minmax(0,2fr);grid-template-areas:"job view" "job code"}
-.pane{min-height:0;display:flex;flex-direction:column;border-color:var(--line)}
+.pane{min-height:0;min-width:0;display:flex;flex-direction:column;border-color:var(--line)}
 .job{display:block;grid-area:job;border-right:1px solid var(--line);overflow:auto;padding:10px 10px 30px}
 .view{grid-area:view;border-bottom:1px solid var(--line)}
 .code{grid-area:code}
@@ -48,8 +48,15 @@ button,input,select,textarea{font:inherit;color:inherit}
 .h:first-child{margin-top:0}
 .h .ib{margin-left:auto}
 .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px 6px}
-label.f{display:flex;flex-direction:column;gap:1px;font-size:11px;color:var(--muted);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-label.f.wide{grid-column:1/-1}
+label.f{display:flex;flex-direction:column;gap:1px;font-size:11px;color:var(--muted);min-width:0}
+label.f.wide,.f.full{grid-column:1/-1}
+/* a label too long for its third takes a second line; the boxes beside it stay level (three rows each: label, box, Auto mark) */
+@supports (grid-template-rows:subgrid){
+  .grid{row-gap:0}
+  .grid>.f{display:grid;grid-template-columns:minmax(0,1fr);grid-row:span 3;grid-template-rows:subgrid;row-gap:0;padding-bottom:5px}
+  .grid>.f>:first-child{align-self:end;margin-bottom:1px}
+  .grid>.f>:nth-child(2){align-self:start}
+}
 label.f .u{color:var(--gold-lo)}
 input,select,textarea{background:var(--field);border:1px solid #222;border-radius:4px;padding:4px 6px;width:100%;min-width:0;font-size:13.5px}
 .ib{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:28px;height:28px;padding:0 6px;background:none;border:1px solid #222;border-radius:4px;color:var(--muted);cursor:pointer;font:600 12.5px var(--label);letter-spacing:.03em;flex:none}
@@ -64,8 +71,10 @@ input,select,textarea{background:var(--field);border:1px solid #222;border-radiu
 .jobrow input{flex:1}
 .jobrow select{width:auto;max-width:130px}
 .more{margin-top:6px}
-.menu{display:grid;grid-template-columns:repeat(3,1fr) 40px;gap:4px;margin-bottom:10px}
-.menu .ib{height:34px;font-size:13.5px}
+.menu{display:flex;gap:4px;margin-bottom:10px}
+.menu .ib{flex:1 1 auto;height:34px;padding:0 5px;font-size:13.5px}
+.menu .ib:last-child{flex:0 0 36px}
+.menu .ib svg{flex:none}
 /* Machine tab until a machine is picked: solid gold with a slow glow, so it can't be missed */
 .menu .ib.need{background:var(--gold-grad);color:#050505;border-color:var(--gold-hi);animation:need 1.6s ease-in-out infinite}
 .menu .ib.need svg{stroke-width:2.2}
@@ -76,6 +85,7 @@ input,select,textarea{background:var(--field);border:1px solid #222;border-radiu
 .seg.pick button{flex:1;padding:5px 8px;font-size:13px;white-space:nowrap}
 .seg.pick button+button{border-left:1px solid #222}
 div.f.wide{margin-bottom:6px}
+.f.full .seg.pick button{flex:1 1 auto;white-space:normal}
 .step-h .seg.pick{flex:none;margin:0}
 .step-h .seg.pick button{flex:none;padding:3px 7px}
 .wide-btn{width:100%;margin-top:6px;height:32px}
@@ -132,6 +142,7 @@ textarea{font:13px/1.4 var(--mono);resize:vertical;min-height:58px}
 .fs-h label{display:flex;align-items:center;gap:3px;font-size:11.5px;color:var(--muted)}
 .fs-h input{width:62px}
 .fs-h .seg.pick{flex:1;margin:0;min-width:150px}
+.ib.inl{height:24px}
 .fs-src{font-size:11.5px;color:var(--muted);margin:4px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fstw{overflow-x:auto}
 .fst{border-collapse:collapse;width:100%;font:12px var(--mono);font-variant-numeric:tabular-nums}
@@ -155,7 +166,8 @@ pre.g .flash{outline:1px solid var(--gold-hi);background:rgba(214,170,74,.3)}
 .fp-tabs{display:flex;gap:6px;padding:0 10px 6px;flex-wrap:wrap}
 .fp-filt{display:flex;gap:6px;padding:0 10px 8px;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--line)}
 .fp-filt select,.fp-filt input{height:28px;font-size:13px}
-.fp-filt input{flex:1;min-width:120px}
+.fp-filt select{flex:1 1 130px;width:auto}
+.fp-filt input{flex:1 1 130px;width:auto}
 .fp-list{flex:1;overflow:auto;padding:4px 6px;min-height:0}
 .fp-row{display:grid;grid-template-columns:1fr auto;gap:0 10px;width:100%;text-align:left;background:none;border:1px solid transparent;border-radius:6px;color:var(--text);padding:6px 8px;cursor:pointer;content-visibility:auto;contain-intrinsic-size:auto 76px}
 .fp-row:hover{border-color:var(--line-strong);background:rgba(214,170,74,.06)}
@@ -167,7 +179,8 @@ pre.g .flash{outline:1px solid var(--gold-hi);background:rgba(214,170,74,.3)}
 .fp-row .x{grid-column:2;grid-row:1}
 .fp-foot{border-top:1px solid var(--line);padding:6px 10px;font-size:11.5px;color:var(--muted);display:flex;gap:10px;align-items:center;justify-content:space-between}
 .fp-empty{color:var(--muted);padding:20px 10px;font-size:13px}
-@container (max-width:599px){ .fp-back{padding:0} .fp{height:100%;border-radius:0} .fp-row .pv{font-size:28px} }
+/* full screen on a phone (@media: the font list hangs from the body, outside the shell) */
+@media (max-width:599px){ .fp-back{padding:0} .fp{width:100%;height:100%;border:0;border-radius:0} .fp-row .pv{font-size:28px} }
 .filebox .fname{color:var(--muted);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
 label.chk{flex-direction:row;align-items:center;gap:8px;color:var(--text)}
 .help{font-size:11.5px;color:#666}
@@ -182,6 +195,8 @@ label.chk{flex-direction:row;align-items:center;gap:8px;color:var(--text)}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 
 .tools{display:flex;flex-direction:column;gap:4px}
+.toolbox,.tf{display:contents}
+.toolbox .m{display:none}
 .tool{display:grid;grid-template-columns:30px 1fr 60px 70px 46px 28px;gap:4px;align-items:center}
 .tool .tn{font:600 15px var(--label);color:var(--gold)}
 .tool-used{margin:-2px 0 2px 34px;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -205,7 +220,7 @@ label.chk{flex-direction:row;align-items:center;gap:8px;color:var(--text)}
 .step-h{display:flex;align-items:center;gap:6px;padding:4px 5px 4px 8px;cursor:pointer}
 .step-h .n{font:700 15px var(--label);color:var(--gold);min-width:14px}
 .step-h .si svg{width:16px;height:16px;stroke:var(--gold);fill:none;stroke-width:1.6;display:block}
-.step-h .name{font:600 14.5px var(--label);letter-spacing:.02em;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.step-h .name{font:600 14.5px/1.2 var(--label);letter-spacing:.02em;flex:1;min-width:0}
 .step-h select{width:auto;padding:2px 4px;font-size:12.5px}
 .step-h .ib{min-width:24px;height:24px;padding:0 3px}
 .step-h .ib svg{width:14px;height:14px}
@@ -230,7 +245,7 @@ canvas:active{cursor:grabbing}
 .stat{display:flex;gap:5px;align-items:baseline}
 .stat b{font:500 12.5px var(--mono);color:var(--text)}
 .stat span{color:#666}
-.msgs{padding:0 12px 8px;font-size:13px}
+.msgs{padding:0 12px 8px;font-size:13px;flex:none;max-height:34%;overflow:auto}
 .msgs .err{color:var(--stop)}
 .msgs .warn{color:var(--gold)}
 .msgs .note{color:var(--muted)}
@@ -253,15 +268,20 @@ pre.g .w{color:var(--gold)}
 /* <600: bottom tabs */
 @container (max-width:599px){
   .app{grid-template-columns:1fr;grid-template-rows:1fr auto;grid-template-areas:"main" "nav"}
-  .nav{flex-direction:row;border-right:0;border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom,0))}
+  .nav{flex-direction:row;border-right:0;border-top:1px solid var(--line);padding:6px 8px}
   .nav button{flex:1}
   .tag{display:none}
-  .tool,.tool-head{grid-template-columns:28px 1fr 56px 64px 40px 28px}
+  /* the version and the status go under the name: the buttons get a finger's room beside it */
+  .bar{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"brand brand acts" "ver status acts";align-items:center;gap:3px 8px;padding:7px 10px}
+  .brand{grid-area:brand;font-size:21px;white-space:nowrap}
+  .ver{grid-area:ver;align-self:center;margin:0;padding:0;font-size:11px}
+  .bar .acts{grid-area:acts}
+  .status{grid-area:status;display:block;margin:0;font-size:12.5px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .status::before{display:inline-block;width:8px;height:8px;margin-right:5px}
 }
 
 /* Auto feeds: the button beside Tools, the panel it opens, and the state of each number it sets */
-.menu{grid-template-columns:repeat(2,1fr) auto 1fr 40px}
-.menu .ib.autob{padding:0 9px;color:var(--gold)}
+.menu .ib.autob{color:var(--gold)}
 .menu .ib.autob.set{border-color:var(--line-strong)}
 .menu .ib.autob.set svg{fill:var(--gold);stroke:var(--gold)}
 .autop{border:1px solid var(--line-strong);border-radius:5px;padding:8px 10px;margin:-4px 0 12px;background:var(--panel)}
@@ -274,6 +294,7 @@ pre.g .w{color:var(--gold)}
 .bitsub{display:block;margin-top:4px}
 .bitlist{display:flex;flex-direction:column;gap:3px;max-height:280px;overflow:auto}
 .bitpick{justify-content:flex-start;flex-wrap:wrap;height:auto;min-height:32px;padding:4px 8px;gap:2px 8px;text-align:left}
+.bitsub .bitpick{flex-direction:row;text-align:left}
 .bitpick .bn{color:var(--text);font:500 13px var(--ui)}
 .bitpick .bw{flex-basis:100%;color:var(--muted);font:400 11.5px var(--ui);white-space:normal}
 .bdg{font:700 10.5px var(--label);letter-spacing:.05em;padding:2px 5px;border-radius:3px;text-transform:uppercase}
@@ -297,13 +318,71 @@ label.f.auto .amk button,label.f.mine .amk i{display:none}
 #undo{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:9999;display:flex;align-items:center;gap:14px;width:max-content;max-width:min(560px,92vw);padding:8px 14px;background:#111;border:1px solid var(--gold);border-radius:6px;font-size:13px}
 #undo[hidden]{display:none}
 #undo button{flex:none;height:28px;padding:0 14px;border-radius:4px;border:1px solid var(--gold);background:none;color:var(--gold);cursor:pointer}
-@media (max-width:599px){#undo{bottom:76px}}
+@media (max-width:599px){#undo{bottom:calc(76px + env(safe-area-inset-bottom,0px))}}
+
+/* Phones and other touch screens: everything a finger taps is 36 px high, a step's buttons get a row of their own under
+   its name, and a tool is a card with its four numbers side by side. The same fields, in the same order, as on the desktop. */
+@media (max-width:599px),(pointer:coarse){
+  input:not([type=checkbox]),select{min-height:36px;font-size:16px}
+  .ib,.opbar.mach .ib,.btn,.seg button,.fixit,.lnk,#undo button,.amk button{min-height:36px}
+  .ib,.lnk{min-width:36px}
+  .seg.pick button{flex:1 1 auto;padding:5px 6px;font-size:14px;line-height:1.2;white-space:normal}
+  label.f,.fs-h label{font-size:12px}
+  .help,.opbar .ib{font-size:12.5px}
+  .step-m,.job-m,.msgs{font-size:14px}
+  .scanset summary{line-height:36px}
+
+  .job{padding-bottom:76px}   /* the last fields scroll clear of the Undo bar */
+  .grid>.f.many{grid-column:1/-1}
+  .menu .ib{flex-direction:column;height:48px;gap:2px;padding:0 4px;font-size:13.5px}
+  .menu .ib:last-child{flex:0 0 44px}
+
+  .step-h{flex-wrap:wrap;padding:7px 8px}
+  .step-h .name{flex:1 1 calc(100% - 70px);font-size:16px}
+  .step-h .acts,.step-h>.ib{margin-left:auto}
+  .step-h .ib{min-width:36px;height:36px}
+  .step-h .ib svg{width:17px;height:17px}
+  .step-h .seg.pick{max-width:calc(100% - 242px)}
+  .step-h .seg.pick button{min-width:34px;padding:3px 7px}
+  .fixit{display:block;margin:6px 0 4px;padding:6px 14px;font-size:14px}
+  .amk button{padding:0 10px;border:1px solid var(--line-strong);border-radius:4px;font-size:13px;margin-top:2px}
+
+  .tool-head,.toolbox .d,.tool2>span:empty{display:none}
+  .toolbox .m{display:inline}
+  .tools{gap:8px}
+  .toolbox{display:grid;grid-template-columns:22px repeat(8,minmax(0,1fr));gap:6px 4px;align-items:center;padding:8px;border:1px solid var(--line);border-radius:5px;background:var(--panel)}
+  .toolbox>.tool,.toolbox>.tool2{display:contents}
+  .toolbox label{display:flex;flex-direction:column;align-items:stretch;gap:1px;font-size:12px;color:var(--muted);grid-row:2}
+  .toolbox .tn{grid-area:1/1}
+  .toolbox .t-name{grid-area:1/2/auto/9}
+  .toolbox .t-del{grid-area:1/9}
+  .toolbox .t-d{grid-column:2/4}
+  .toolbox .t-rpm{grid-column:4/6}
+  .toolbox .t-f{grid-column:6/8}
+  .toolbox .t-fz{grid-column:8/10}
+  .toolbox .tool-bit{grid-area:3/2/auto/10;margin:0}
+  .toolbox .tool2>.seg{grid-area:4/2/auto/8;margin:0}
+  .toolbox .t-cc{grid-area:4/8/auto/10;font-size:13px;padding:0 4px}
+  .toolbox .t-ang{grid-area:5/2/auto/10;flex-direction:row;align-items:center;gap:8px}
+  .toolbox .t-ang input{width:80px}
+  .toolbox .tool-used{grid-area:6/2/auto/10;margin:0;font-size:12px;white-space:normal}
+
+  .stats{gap:3px 14px}
+  .lnk{font-size:13px;padding:0 8px}
+  .bitpick{min-height:40px}
+  /* names of any length: a second line rather than a cut */
+  .mach-cur,.bitrow{height:auto;padding:5px 10px;text-align:left}
+  .mach-cur .mn,.bitrow .mn,.filebox .fname,.fp-row .m{white-space:normal;overflow-wrap:anywhere}
+  .fp-row{grid-template-columns:minmax(0,1fr) minmax(0,1.6fr)}
+}
+@media (max-height:480px){.msgs{max-height:24%}}   /* a phone on its side */
+@media (max-width:599px){.view .tb .title{display:none}}   /* the tab below says Preview: room for its buttons */
 </style>
 </head>
 <body>
 <div class="shell">
   <header class="bar">
-    <div class="brand">Cheese Shop</div><div class="ver" title="Cheese Shop version">1.11.1</div>
+    <div class="brand">Cheese Shop</div><div class="ver" title="Cheese Shop version">1.11.2</div>
     <div class="acts" id="proj">
       <button class="ib" data-act="scan" id="scanbtn" title="Scan a G-code file: find and fix mistakes, check feeds and speeds" aria-label="Scan G-code"><svg viewBox="0 0 24 24"><path d="M4 6h9M4 10h6M4 14h4"/><circle cx="15.5" cy="14.5" r="4"/><path d="M18.5 17.5L22 21"/></svg>Scan</button>
       <button class="ib" data-act="new" title="New job" aria-label="New job"><svg viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM14 3v4h4M12 11v6M9 14h6"/></svg></button>
@@ -362,7 +441,7 @@ label.f.auto .amk button,label.f.mine .amk i{display:none}
 
 params -> Operation -> Toolpath IR -> Post-processor -> G-code
 """
-__version__ = "1.11.1"
+__version__ = "1.11.2"
 </script>
 <script type="text/x-python" data-path="cheeseshop/__main__.py">
 import sys
@@ -491,6 +570,27 @@ def machine_warnings(job, b):
     return out
 
 
+def older_settings(P, moves):
+    """A touch plate, or a place to change bits, set in a Cheese Shop from before 1.8.0. The page has no settings for
+    them any more, but a job that has them still moves the machine that way: say so. P: the post, set up for the job
+    (post_for). [(text, fix)]"""
+    out, old = [], "(set in an older Cheese Shop)"
+    changes = [m for m in moves if m.kind == "tool" and not m.first]
+    each = bool(changes) and P.probe_change
+    if P.probe_start == "XYZ corner":
+        what = "X, Y and Z on a corner touch plate before the first cut" + (", and Z after each bit change" if each else "")
+    elif P.probe_start != "none":
+        what = "Z on a touch plate before the first cut" + (" and after each bit change" if each else "")
+    else:
+        what = "Z on a touch plate after each bit change" if each else ""
+    if what:
+        out.append((f"this job stops to zero {what} {old}", {"clear": ["probe_start", "tool_change"]}))
+    place = f"X{P.n(P.tc_xy[0])} Y{P.n(P.tc_xy[1])}" if P.tc_xy else ""
+    if place and any(f"G0 {place}" in P.tool_change(m) for m in changes):   # a post that uses M6 leaves it to the machine
+        out.append((f"this job goes to {place} for each bit change {old}", {"clear": ["tc_at"]}))
+    return out
+
+
 def corner(job):
     """Where the stock's front-left corner is in work coordinates (the work zero may be elsewhere)."""
     sw, sd = float(job.get("stock_w") or 0), float(job.get("stock_d") or 0)
@@ -554,7 +654,7 @@ def run_job(job: dict, post_name: str = "grbl"):
                     warnings.append(f"{ax} travel {a['bounds']['min'][i]:g} to "
                                     f"{a['bounds']['max'][i]:g} exceeds machine limits {lim}")
         fixes = dict(getattr(tp, "fixes", {}))   # warning text -> {step, fix}: what the page offers as a button
-        limits = machine_warnings(job, a.get("bounds"))
+        limits = machine_warnings(job, a.get("bounds")) + older_settings(P, tp.moves)
         checks = stock_warnings(job, getattr(tp, "cuts", []), a.get("step_bounds", [])) + [(w, None, fx) for w, fx in limits]
         fixes.update({w: {"step": n, "fix": fx} for w, n, fx in checks})
         warnings += [w for w, *_ in checks]
@@ -2519,7 +2619,7 @@ class ParamError(ValueError):
     KEYS in adapters/feeds.js) | {"bit_size": size} (a flat end mill that size) | {"tool": number} |
     {"load": param} (its file or picture isn't loaded yet) | {"goto": "stock" | "tools" | "setup"}.
     A second way out can sit under "or". Job-wide: {"angle": {"tool": n, "to": degrees}} | {"rpm": {"tool": n, "to": rpm}}
-    | {"move": [dx, dy]} (onto the stock) | {"shrink": share} (it is bigger than the stock). Sizes are in the job's units."""
+    | {"clear": [job settings to drop]} | {"move": [dx, dy]} (onto the stock) | {"shrink": share} (it is bigger than the stock). Sizes are in the job's units."""
     def __init__(self, msg, fix=None):
         super().__init__(msg)
         self.fix = fix
@@ -25325,9 +25425,11 @@ if (typeof module !== "undefined" && module.exports) module.exports = GScan;
   }
 
   async function saveNow(tool, folderHint, name, data, mime) {
-    if (!window.showDirectoryPicker) {
+    // a phone or tablet: a plain download, where its other apps look for files
+    const touch = !!window.matchMedia && matchMedia('(pointer:coarse)').matches;
+    if (touch || !window.showDirectoryPicker) {
       download(name, data, mime);
-      return `${name} went to the browser's download folder (use Edge to save into ${folderHint})`;
+      return touch ? `${name} is in your downloads` : `${name} went to the browser's download folder (use Edge to save into ${folderHint})`;
     }
     try {
       const dir = await folder(tool, folderHint);
@@ -25349,7 +25451,10 @@ if (typeof module !== "undefined" && module.exports) module.exports = GScan;
     if (!msg) return;
     const t = document.createElement('div');
     t.textContent = msg;
-    t.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;max-width:420px;padding:10px 14px;' +
+    // on a phone: across the screen, above the tabs at the bottom and the Undo bar
+    const u = document.getElementById('undo'), up = u && !u.hidden ? u.offsetHeight + 8 : 0;
+    t.style.cssText = (innerWidth < 600 ? `position:fixed;left:10px;right:10px;bottom:calc(${76 + up}px + env(safe-area-inset-bottom,0px))` : 'position:fixed;right:16px;bottom:16px;max-width:420px') +
+      ';z-index:99999;padding:10px 14px;' +
       'background:#223;color:#eef;border:1px solid #556;border-radius:6px;font:13px system-ui,sans-serif;' +
       'box-shadow:0 2px 10px rgba(0,0,0,.4)';
     document.body.appendChild(t);
@@ -26345,7 +26450,8 @@ function convertParams(op, params, f, dp) {        // a step's (or remembered) s
 function convertJob(j, to) {   // every size, depth and feed of a job into the other units
   const f = to === "in" ? 1 / 25.4 : 25.4, dp = to === "in" ? 5 : 3;   // 5 places: mm -> in -> mm comes back exact
   const cv = v => v === "" || v == null || isNaN(+v) ? v : +(+v * f).toFixed(dp);
-  for (const k of ["stock_w", "stock_d", "stock_t", "safe_z", "clearance", "rapid_rate", "travel_x", "travel_y", "travel_z", "cut_max"]) if (j[k] != null) j[k] = cv(j[k]);
+  for (const k of ["stock_w", "stock_d", "stock_t", "safe_z", "clearance", "rapid_rate", "travel_x", "travel_y", "travel_z", "cut_max",
+    "plate_t", "plate_lip", "probe_feed", "tc_x", "tc_y"]) if (j[k] != null) j[k] = cv(j[k]);   // the last five: jobs from before 1.8 (older_settings in api.py)
   for (const t of Object.values(j.tools)) for (const k of ["diameter", "feed", "plunge"]) if (t[k] != null) t[k] = cv(t[k]);
   for (const st of j.steps) { convertParams(OPMAP[st.op], st.params, f, dp); if (st.put) convertParams(OPMAP[st.op], st.put, f, dp); }
   j.units = to;
@@ -26353,7 +26459,7 @@ function convertJob(j, to) {   // every size, depth and feed of a job into the o
 
 function field(spec, key, value, path) {
   const val = value ?? dflt(spec) ?? "";
-  const lab = `<span>${esc(spec.label || key)}${UNIT(spec.type) ? ` <span class="u">${UNIT(spec.type)}</span>` : ""}</span>`;
+  const lab = `<span>${esc(spec.label || key)}${UNIT(spec.type) ? `&nbsp;<span class="u">${UNIT(spec.type)}</span>` : ""}</span>`;
   const tip = `title="${esc((spec.label || key) + (spec.help ? ": " + spec.help : ""))}"`;
   const d = `data-path="${path}" data-type="${spec.type}"`;
   switch (spec.type) {
@@ -26361,16 +26467,17 @@ function field(spec, key, value, path) {
     case "choice":
       // a long list (phones, patterns) would be a wall of buttons: a drop-down instead
       if (spec.options.length > 8) return `<label class="f wide" ${tip}>${lab}<select ${d}>${spec.options.map(o => `<option${String(o) === String(val) ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`;
-      return `<div class="f wide" ${tip}>${lab}${seg(path, "choice", spec.options.map(o => [o, o]), val)}</div>`;
+      // names too long for a third of the row get all of it; on a phone, so do more than six
+      return `<div class="f wide${spec.options.some(o => String(o).length > 14) ? " full" : spec.options.length > 6 ? " many" : ""}" ${tip}>${lab}${seg(path, "choice", spec.options.map(o => [o, o]), val)}</div>`;
     case "longtext": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="5" spellcheck="false">${esc(val)}</textarea></label>`;
     case "file": case "image": {
       const has = val && typeof val === "object" && (val.text || val.data);
       const info = !has ? "none loaded" : spec.type === "image" ? `${esc(val.name || "picture")} · ${val.w} × ${val.h} px` : `${esc(val.name || "file")} · ${(val.text.length / 1024).toFixed(1)} KB`;
-      return `<div class="f wide" ${tip}>${lab}<span class="filebox"><button type="button" class="ib" data-act="loadfile" data-path="${path}" data-type="${spec.type}" data-accept="${esc(spec.accept || (spec.type === "image" ? "image/*" : ""))}">${SVG('<path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/>')}Load</button><span class="fname">${info}</span>${has ? `<button type="button" class="ib del" data-act="clearfile" data-path="${path}" title="Remove" aria-label="Remove">${SVG(IC.del)}</button>` : ""}</span></div>`;
+      return `<div class="f wide full" ${tip}>${lab}<span class="filebox"><button type="button" class="ib" data-act="loadfile" data-path="${path}" data-type="${spec.type}" data-accept="${esc(spec.accept || (spec.type === "image" ? "image/*" : ""))}">${SVG('<path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/>')}Load</button><span class="fname">${info}</span>${has ? `<button type="button" class="ib del" data-act="clearfile" data-path="${path}" title="Remove" aria-label="Remove">${SVG(IC.del)}</button>` : ""}</span></div>`;
     }
     case "font": {
       const f = fontValue(val);
-      return `<div class="f wide" ${tip}>${lab}<span class="filebox"><button type="button" class="ib" data-act="pickfont" data-path="${path}">${SVG('<path d="M3 19L8.5 5h1L15 19M5.2 14h7.6"/><path d="M15.5 12.5c1-1.4 2.4-2 3.7-1.6 1.2.4 1.5 1.6 1.3 3.1L20 19M20.4 15.2c-2.4-.4-4.6.2-4.7 2-.1 1.4 1.4 2.1 2.8 1.6 1.2-.4 1.8-1.4 1.9-2.7"/>')}Choose</button><span class="fname fontname" style="${fontCss(f, fontLabel(f))}">${esc(fontLabel(f))}</span></span></div>`;
+      return `<div class="f wide full" ${tip}>${lab}<span class="filebox"><button type="button" class="ib" data-act="pickfont" data-path="${path}">${SVG('<path d="M3 19L8.5 5h1L15 19M5.2 14h7.6"/><path d="M15.5 12.5c1-1.4 2.4-2 3.7-1.6 1.2.4 1.5 1.6 1.3 3.1L20 19M20.4 15.2c-2.4-.4-4.6.2-4.7 2-.1 1.4 1.4 2.1 2.8 1.6 1.2-.4 1.8-1.4 1.9-2.7"/>')}Choose</button><span class="fname fontname" style="${fontCss(f, fontLabel(f))}">${esc(fontLabel(f))}</span></span></div>`;
     }
     case "points": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="2" placeholder="x,y; x,y">${esc(Array.isArray(val) ? val.map(p => p.join(",")).join("; ") : val)}</textarea></label>`;
     case "text": return `<label class="f wide" ${tip}>${lab}<input ${d} value="${esc(val)}"></label>`;
@@ -26536,6 +26643,7 @@ const OPICON = {
   "text.lettering": '<path d="M3 17c2.5 0 3.5-3 4.5-6.5S9.8 4 11.5 4c1.4 0 1.9 1.4 1.2 3.2C11.8 9.6 9 11.3 6.2 11.6"/><path d="M12 17c1.2-2.6 2.6-4.7 4-4.7 1 0 1.2 1 .7 2.3-.5 1.4-.3 2.4.9 2.4 1.4 0 2.6-1.3 3.4-2.7"/><path d="M3 20.5h18" opacity=".5"/>',
   "vcarve.inlay": '<path d="M2 14h5l2.5 5h5L17 14h5"/><path d="M9.5 10L7 5h10l-2.5 5z"/><path d="M12 10v2" opacity=".5"/>',
   "box.speaker": '<rect x="5" y="2.5" width="14" height="19" rx="1.5"/><circle cx="12" cy="9" r="3.5"/><circle cx="12" cy="9" r="1"/><circle cx="12" cy="17" r="1.8"/>',
+  "guitar.electric": '<path d="M13.8 10.2L20 4M18.3 2.3l3.4 3.4"/><path d="M12.2 8.3c1.3-.6 2.5.2 3.1.8s1.4 1.8.8 3.1c-.5 1-1.7.9-2.1 2.1-.5 1.5.1 2.7-1.4 4.2-2.1 2.1-5.3 2.1-7.3.1s-2-5.2.1-7.3c1.5-1.5 2.7-.9 4.2-1.4 1.2-.4 1.6-1.1 2.6-1.6z"/><circle cx="9.6" cy="14.4" r="1.6"/>',
   "marine.grate": '<rect x="3" y="3" width="18" height="18" rx="1.5"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>',
   "marine.dropboards": '<path d="M5 3h14l-1 18H6z"/><path d="M5.3 9h13.4M5.6 15h12.8"/>',
   "marine.ladder": '<path d="M7 2l-2 20M17 2l2 20M6.6 6h10.8M6.1 11h11.8M5.6 16h12.8"/>',
@@ -26656,7 +26764,7 @@ function autoPanel() {
     const cutName = t.type === "flat" || t.type === "ball" ? (CSFeeds.CUTS.find(x => x[0] === (t.cut || "up")) || [0, "Upcut"])[1] + " · " : "";
     const head = `<button class="ib wide-btn bitrow ${isOpen ? "on" : ""}" data-act="autotool" data-n="${n}" aria-expanded="${isOpen}"><span class="tn">T${n}</span><span class="mn">${esc(t.name)}</span><span class="mp">${cutName}${CSFeeds.flutesOf(tm)} fl</span>${r ? `<span class="mc">${r.rpm.toLocaleString()}${r.dial ? ` · dial ${r.dial}` : ""}</span>` : ""}</button>`;
     const fits = F ? [...new Set(ops)].map(o => CSFeeds.fit(tm, CSFeeds.famOf(mat), o)).filter(f => f && f[0] < 2) : [];
-    const warn = fits.map(f => `<div class="help ${f[0] ? "fitw" : "fitb"}">${esc(f[1])}</div>`).join("") + (r?.thin ? `<div class="help fitw">${esc(r.why.at(-1))}</div>` : "");
+    const warn = [...new Set(fits.map(f => `<div class="help ${f[0] ? "fitw" : "fitb"}">${esc(f[1])}</div>`))].join("") + (r?.thin ? `<div class="help fitw">${esc(r.why.at(-1))}</div>` : "");
     if (!isOpen) return head + warn;
     const rank = F ? CSFeeds.rank(CSFeeds.famOf(mat), [...new Set(ops)]) : CSFeeds.BITS.map(b => ({ bit: b, score: -1, why: "" }));
     const cuts = t.type === "flat" || t.type === "ball" ? `<div class="f wide">Cut${seg(`tools.${n}.cut`, "text", CSFeeds.CUTS, t.cut || "up")}</div>` : "";
@@ -26676,7 +26784,7 @@ function autoPanel() {
     ${grp ? `<div class="opbar sub mach">${CSFeeds.MATERIALS.find(m => m[0] === grp)[1].map(m => `<button class="ib ${mat === m[0] ? "on" : ""}" data-act="automat" data-v="${esc(m[0])}">${esc(m[0])}${m[2] ? `<span class="ms">${m[2]} Janka</span>` : ""}</button>`).join("")}</div>` : ""}
     <div class="f wide">How hard to push</div>
     <div class="opbar mach">${Object.entries(CSFeeds.LEVELS).map(([k, l]) => `<button class="ib ${lvl === k ? "on" : ""}" data-act="autolevel" data-v="${k}">${l.label}<span class="ms">${esc(l.help)}</span></button>`).join("")}</div>
-    <div class="help">${esc((CSFeeds.CLASSES[job.mclass] || CSFeeds.CLASSES.hobby).label)} machine${job.machine_id && !isCustom(job) ? ` (${esc(job.machine_id)})` : ""}, cuts up to ${(+job.cut_max || fromMm(3000, 0)).toLocaleString()} ${UNIT("feed")}. <button class="ib" data-act="sec" data-v="setup" style="min-height:0;height:24px">Machine</button></div>
+    <div class="help">${esc((CSFeeds.CLASSES[job.mclass] || CSFeeds.CLASSES.hobby).label)} machine${job.machine_id && !isCustom(job) ? ` (${esc(job.machine_id)})` : ""}, cuts up to ${(+job.cut_max || fromMm(3000, 0)).toLocaleString()} ${UNIT("feed")}. <button class="ib inl" data-act="sec" data-v="setup">Machine</button></div>
     ${notes}
     <div class="f wide" style="margin-top:8px">Bits</div>
     ${bits}
@@ -26747,7 +26855,7 @@ function setScan(on) {
   $("#scanbtn")?.classList.toggle("on", on);
   const nb = document.querySelector('.nav button[data-tab="job"]');
   if (nb && nb.lastChild) nb.lastChild.textContent = on ? "Scan" : "Job";
-  renderJob(); renderOutput(); run();
+  renderJob(); renderOutput(); run(); toJob();
 }
 function loadScan(name, text) {
   scanFile = { name, text, lines: text.split("\n").length };
@@ -26883,18 +26991,18 @@ function renderJob() {
 
   const tools = Object.keys(job.tools).sort((a, b) => a - b).map(n => {
     const t = job.tools[n];
-    return `<div class="tool"><span class="tn">T${n}</span>
-      <input data-path="tools.${n}.name" data-type="text" value="${esc(t.name)}" aria-label="T${n} name">
-      <input type="number" step="any" min="0.01" inputmode="decimal" data-path="tools.${n}.diameter" data-type="number" value="${t.diameter}" aria-label="T${n} diameter" title="Diameter">
-      <input type="number" step="100" min="0" inputmode="numeric" class="${toolState(t, "rpm")}" data-path="tools.${n}.rpm" data-type="number" value="${t.rpm}" aria-label="T${n} rpm" title="Spindle rpm${job.feeds ? (t.mine?.rpm ? " (yours)" : " (Auto)") : ""}">
-      <button class="ib ${t.center_cut !== false ? "on" : ""}" data-act="pick" data-path="tools.${n}.center_cut" data-type="bool" data-v="${t.center_cut === false}" title="${t.center_cut !== false ? "Center-cutting: can plunge straight down. Click if it can't." : "Not center-cutting: operations on auto will ramp or helix in. Click if it can plunge."}" aria-label="T${n} can plunge">${SVG('<path d="M12 3v14M7 12l5 5 5-5M5 21h14"/>')}</button>
-      <button class="ib del" data-act="deltool" data-n="${n}" title="Delete T${n}${stepsUsing(n).length ? ` (${stepList(stepsUsing(n))} move to another tool)` : ""}" aria-label="Delete T${n}">${SVG(IC.del)}</button></div>
+    return `<div class="toolbox"><div class="tool"><span class="tn">T${n}</span>
+      <input class="t-name" data-path="tools.${n}.name" data-type="text" value="${esc(t.name)}" aria-label="T${n} name">
+      <label class="tf t-d"><span class="m">Ø ${UNIT("length")}</span><input type="number" step="any" min="0.01" inputmode="decimal" data-path="tools.${n}.diameter" data-type="number" value="${t.diameter}" aria-label="T${n} diameter" title="Diameter"></label>
+      <label class="tf t-rpm"><span class="m">rpm</span><input type="number" step="100" min="0" inputmode="numeric" class="${toolState(t, "rpm")}" data-path="tools.${n}.rpm" data-type="number" value="${t.rpm}" aria-label="T${n} rpm" title="Spindle rpm${job.feeds ? (t.mine?.rpm ? " (yours)" : " (Auto)") : ""}"></label>
+      <button class="ib t-cc ${t.center_cut !== false ? "on" : ""}" data-act="pick" data-path="tools.${n}.center_cut" data-type="bool" data-v="${t.center_cut === false}" title="${t.center_cut !== false ? "Center-cutting: can plunge straight down. Click if it can't." : "Not center-cutting: operations on auto will ramp or helix in. Click if it can plunge."}" aria-label="T${n} can plunge">${SVG('<path d="M12 3v14M7 12l5 5 5-5M5 21h14"/>')}<span class="m">Plunges</span></button>
+      <button class="ib del t-del" data-act="deltool" data-n="${n}" title="Delete T${n}${stepsUsing(n).length ? ` (${stepList(stepsUsing(n))} move to another tool)` : ""}" aria-label="Delete T${n}">${SVG(IC.del)}</button></div>
       <div class="tool-used">${stepsUsing(n).length ? "used by " + stepList(stepsUsing(n)) : "not used yet"}</div>
       <div class="tool-bit">${bitPick(`data-bit-tool="${n}"`)}</div>
       <div class="tool2"><span></span>${seg(`tools.${n}.type`, "text", [["flat", "Flat"], ["ball", "Ball"], ["vbit", "V-bit"], ["drill", "Drill"]], t.type || "flat")}
-      ${(t.type || "flat") === "vbit" ? `<label title="Included angle">∠<input type="number" step="any" min="1" max="179" data-path="tools.${n}.angle" data-type="number" value="${t.angle || ""}" placeholder="60" aria-label="T${n} angle"></label>` : "<span></span>"}
-      <label title="Feed, used by operations whose feed is 0${job.feeds ? (t.mine?.feed ? " (yours)" : " (Auto)") : ""}">F<input type="number" step="any" min="1" class="${toolState(t, "feed")}" data-path="tools.${n}.feed" data-type="number" value="${t.feed ?? 1000}" aria-label="T${n} feed"></label>
-      <label title="Plunge feed, used by operations whose plunge is 0${job.feeds ? (t.mine?.plunge ? " (yours)" : " (Auto)") : ""}">Fz<input type="number" step="any" min="1" class="${toolState(t, "plunge")}" data-path="tools.${n}.plunge" data-type="number" value="${t.plunge ?? 300}" aria-label="T${n} plunge"></label></div>`;
+      ${(t.type || "flat") === "vbit" ? `<label class="t-ang" title="Included angle"><span class="d">∠</span><span class="m">Angle °</span><input type="number" step="any" min="1" max="179" data-path="tools.${n}.angle" data-type="number" value="${t.angle || ""}" placeholder="60" aria-label="T${n} angle"></label>` : "<span></span>"}
+      <label class="t-f" title="Feed, used by operations whose feed is 0${job.feeds ? (t.mine?.feed ? " (yours)" : " (Auto)") : ""}"><span class="d">F</span><span class="m">Feed</span><input type="number" step="any" min="1" class="${toolState(t, "feed")}" data-path="tools.${n}.feed" data-type="number" value="${t.feed ?? 1000}" aria-label="T${n} feed"></label>
+      <label class="t-fz" title="Plunge feed, used by operations whose plunge is 0${job.feeds ? (t.mine?.plunge ? " (yours)" : " (Auto)") : ""}"><span class="d">Fz</span><span class="m">Plunge</span><input type="number" step="any" min="1" class="${toolState(t, "plunge")}" data-path="tools.${n}.plunge" data-type="number" value="${t.plunge ?? 300}" aria-label="T${n} plunge"></label></div></div>`;
   }).join("");
 
   const stockSet = +job.stock_w > 0 && +job.stock_d > 0;
@@ -27202,6 +27310,7 @@ function fixLabel(s, fix) {
   if (fix.shrink) return "Fit it to the stock";
   if (fix.rpm) return `Set T${fix.rpm.tool} to ${fix.rpm.to.toLocaleString()} rpm`;
   if (fix.angle) return `Set T${fix.angle.tool} to ${fix.angle.to}°`;
+  if (fix.clear) return fix.clear.includes("tc_at") ? "Change bits where it stops" : "Don't use a touch plate";
   if (fix.set) return "Set " + Object.entries(fix.set).map(([k, v]) => sayValue(s, k, v)).join(", ");
   const b = bitFix(s, fix);
   return `Use ${b.tool ? `T${b.tool}: ${job.tools[b.tool]?.name || "bit"}` : b.bit.name}`;
@@ -27218,6 +27327,7 @@ function applyFix(i, fix, keep = true) {   // makes the change (not the redraw);
   const s = job.steps[i], who = `Step ${i + 1}`;
   if (fix.angle) { job.tools[fix.angle.tool].angle = fix.angle.to; return `T${fix.angle.tool} set to ${fix.angle.to}°: check it against your bit`; }
   if (fix.rpm) { const t = job.tools[fix.rpm.tool]; t.rpm = fix.rpm.to; if (t.mine) delete t.mine.rpm; return `T${fix.rpm.tool} set to ${fix.rpm.to.toLocaleString()} rpm`; }
+  if (fix.clear) { for (const k of fix.clear) delete job[k]; return fix.clear.includes("tc_at") ? "Bits are changed where the machine stops" : "No touch plate: you set the zero"; }
   let said = "";
   if (fix.set) {
     Object.assign(s.params, fix.set);
@@ -27252,6 +27362,9 @@ function onFix(t) {
 function goTo(sec) {   // the tab a fix points to; on a phone that is behind the Job button
   if (sec === "setup" && section !== "setup") machBack = section;
   section = sec; renderJob();
+  toJob();
+}
+function toJob() {
   const nav = $(".nav");
   if (nav && getComputedStyle(nav).display !== "none") nav.querySelector('button[data-tab="job"]')?.click();
   $("#pane-job").scrollTop = 0;
@@ -27431,12 +27544,12 @@ function onAct(e) {
   if (a === "down") [S[i + 1], S[i]] = [S[i], S[i + 1]];
   if (a === "dup") { const c = structuredClone(S[i]); c.id = uid(); S.splice(i + 1, 0, c); open.add(c.id); }
   if (a === "reset") { undone = `Step ${i + 1} reset to defaults`; S[i].params = startParams(S[i].op, {}, S[i].tool, S.slice(0, i)); S[i].mine = {}; delete S[i].put; putHere(S[i], {}); delete opMem[S[i].op]; memSave(); }
-  if (a === "addtool") { const n = Math.max(0, ...Object.keys(job.tools).map(Number)) + 1; job.tools[n] = { name: `Tool ${n}`, diameter: fromMm(3.175), rpm: 18000, type: "flat", angle: 0, feed: fromMm(1000, 1), plunge: fromMm(300, 1) }; }
+  if (a === "addtool") { const n = Math.max(0, ...Object.keys(job.tools).map(Number)) + 1; job.tools[n] = { name: `Tool ${n}`, diameter: fromMm(3.175, 4), rpm: 18000, type: "flat", angle: 0, feed: fromMm(1000, 1), plunge: fromMm(300, 1) }; }
   if (a === "deltool") {   // steps on it move to the nearest tool left; the last tool gives way to a fresh T1
     const n = +t.dataset.n, used = stepsUsing(n);
     delete job.tools[n];
     let said = `Deleted T${n}`;
-    if (!toolNums().length) { job.tools[1] = { name: "Tool 1", diameter: fromMm(3.175), rpm: 18000, type: "flat", angle: 0, feed: fromMm(1000, 1), plunge: fromMm(300, 1) }; said += "; T1 is a new blank tool"; }
+    if (!toolNums().length) { job.tools[1] = { name: "Tool 1", diameter: fromMm(3.175, 4), rpm: 18000, type: "flat", angle: 0, feed: fromMm(1000, 1), plunge: fromMm(300, 1) }; said += "; T1 is a new blank tool"; }
     if (used.length) {
       const to = toolNums().reduce((p, c) => Math.abs(c - n) < Math.abs(p - n) ? c : p);
       job.steps.forEach(s => { if (+s.tool === n) { s.tool = to; tipFollows(s); } });
@@ -27462,6 +27575,7 @@ function onAct(e) {
   if (job.feeds && /^(auto|dup|reset|addtool|deltool|new)/.test(a) || job.feeds && a === "pick" && /^(tools\.\d+\.(type|cut|flutes)|steps\.\d+\.tool|units)$/.test(t.dataset.path || "")) applyAuto();
   renderJob(); schedule();
   if (before && undone) undoBar(undone, before);
+  if (a === "new") toJob();
 }
 // clicking into a field highlights its contents so typing replaces them;
 // a second click places the cursor for a partial edit

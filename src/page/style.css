@@ -27,7 +27,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 @media (prefers-reduced-motion:reduce){.status::before,.menu .ib.need{animation:none!important}}
 
 .app{flex:1;min-height:0;display:grid;grid-template-columns:400px 1fr;grid-template-rows:minmax(0,3fr) minmax(0,2fr);grid-template-areas:"job view" "job code"}
-.pane{min-height:0;display:flex;flex-direction:column;border-color:var(--line)}
+.pane{min-height:0;min-width:0;display:flex;flex-direction:column;border-color:var(--line)}
 .job{display:block;grid-area:job;border-right:1px solid var(--line);overflow:auto;padding:10px 10px 30px}
 .view{grid-area:view;border-bottom:1px solid var(--line)}
 .code{grid-area:code}
@@ -38,8 +38,15 @@ button,input,select,textarea{font:inherit;color:inherit}
 .h:first-child{margin-top:0}
 .h .ib{margin-left:auto}
 .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px 6px}
-label.f{display:flex;flex-direction:column;gap:1px;font-size:11px;color:var(--muted);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-label.f.wide{grid-column:1/-1}
+label.f{display:flex;flex-direction:column;gap:1px;font-size:11px;color:var(--muted);min-width:0}
+label.f.wide,.f.full{grid-column:1/-1}
+/* a label too long for its third takes a second line; the boxes beside it stay level (three rows each: label, box, Auto mark) */
+@supports (grid-template-rows:subgrid){
+  .grid{row-gap:0}
+  .grid>.f{display:grid;grid-template-columns:minmax(0,1fr);grid-row:span 3;grid-template-rows:subgrid;row-gap:0;padding-bottom:5px}
+  .grid>.f>:first-child{align-self:end;margin-bottom:1px}
+  .grid>.f>:nth-child(2){align-self:start}
+}
 label.f .u{color:var(--gold-lo)}
 input,select,textarea{background:var(--field);border:1px solid #222;border-radius:4px;padding:4px 6px;width:100%;min-width:0;font-size:13.5px}
 .ib{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:28px;height:28px;padding:0 6px;background:none;border:1px solid #222;border-radius:4px;color:var(--muted);cursor:pointer;font:600 12.5px var(--label);letter-spacing:.03em;flex:none}
@@ -54,8 +61,10 @@ input,select,textarea{background:var(--field);border:1px solid #222;border-radiu
 .jobrow input{flex:1}
 .jobrow select{width:auto;max-width:130px}
 .more{margin-top:6px}
-.menu{display:grid;grid-template-columns:repeat(3,1fr) 40px;gap:4px;margin-bottom:10px}
-.menu .ib{height:34px;font-size:13.5px}
+.menu{display:flex;gap:4px;margin-bottom:10px}
+.menu .ib{flex:1 1 auto;height:34px;padding:0 5px;font-size:13.5px}
+.menu .ib:last-child{flex:0 0 36px}
+.menu .ib svg{flex:none}
 /* Machine tab until a machine is picked: solid gold with a slow glow, so it can't be missed */
 .menu .ib.need{background:var(--gold-grad);color:#050505;border-color:var(--gold-hi);animation:need 1.6s ease-in-out infinite}
 .menu .ib.need svg{stroke-width:2.2}
@@ -66,6 +75,7 @@ input,select,textarea{background:var(--field);border:1px solid #222;border-radiu
 .seg.pick button{flex:1;padding:5px 8px;font-size:13px;white-space:nowrap}
 .seg.pick button+button{border-left:1px solid #222}
 div.f.wide{margin-bottom:6px}
+.f.full .seg.pick button{flex:1 1 auto;white-space:normal}
 .step-h .seg.pick{flex:none;margin:0}
 .step-h .seg.pick button{flex:none;padding:3px 7px}
 .wide-btn{width:100%;margin-top:6px;height:32px}
@@ -122,6 +132,7 @@ textarea{font:13px/1.4 var(--mono);resize:vertical;min-height:58px}
 .fs-h label{display:flex;align-items:center;gap:3px;font-size:11.5px;color:var(--muted)}
 .fs-h input{width:62px}
 .fs-h .seg.pick{flex:1;margin:0;min-width:150px}
+.ib.inl{height:24px}
 .fs-src{font-size:11.5px;color:var(--muted);margin:4px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fstw{overflow-x:auto}
 .fst{border-collapse:collapse;width:100%;font:12px var(--mono);font-variant-numeric:tabular-nums}
@@ -145,7 +156,8 @@ pre.g .flash{outline:1px solid var(--gold-hi);background:rgba(214,170,74,.3)}
 .fp-tabs{display:flex;gap:6px;padding:0 10px 6px;flex-wrap:wrap}
 .fp-filt{display:flex;gap:6px;padding:0 10px 8px;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--line)}
 .fp-filt select,.fp-filt input{height:28px;font-size:13px}
-.fp-filt input{flex:1;min-width:120px}
+.fp-filt select{flex:1 1 130px;width:auto}
+.fp-filt input{flex:1 1 130px;width:auto}
 .fp-list{flex:1;overflow:auto;padding:4px 6px;min-height:0}
 .fp-row{display:grid;grid-template-columns:1fr auto;gap:0 10px;width:100%;text-align:left;background:none;border:1px solid transparent;border-radius:6px;color:var(--text);padding:6px 8px;cursor:pointer;content-visibility:auto;contain-intrinsic-size:auto 76px}
 .fp-row:hover{border-color:var(--line-strong);background:rgba(214,170,74,.06)}
@@ -157,7 +169,8 @@ pre.g .flash{outline:1px solid var(--gold-hi);background:rgba(214,170,74,.3)}
 .fp-row .x{grid-column:2;grid-row:1}
 .fp-foot{border-top:1px solid var(--line);padding:6px 10px;font-size:11.5px;color:var(--muted);display:flex;gap:10px;align-items:center;justify-content:space-between}
 .fp-empty{color:var(--muted);padding:20px 10px;font-size:13px}
-@container (max-width:599px){ .fp-back{padding:0} .fp{height:100%;border-radius:0} .fp-row .pv{font-size:28px} }
+/* full screen on a phone (@media: the font list hangs from the body, outside the shell) */
+@media (max-width:599px){ .fp-back{padding:0} .fp{width:100%;height:100%;border:0;border-radius:0} .fp-row .pv{font-size:28px} }
 .filebox .fname{color:var(--muted);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
 label.chk{flex-direction:row;align-items:center;gap:8px;color:var(--text)}
 .help{font-size:11.5px;color:#666}
@@ -172,6 +185,8 @@ label.chk{flex-direction:row;align-items:center;gap:8px;color:var(--text)}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 
 .tools{display:flex;flex-direction:column;gap:4px}
+.toolbox,.tf{display:contents}
+.toolbox .m{display:none}
 .tool{display:grid;grid-template-columns:30px 1fr 60px 70px 46px 28px;gap:4px;align-items:center}
 .tool .tn{font:600 15px var(--label);color:var(--gold)}
 .tool-used{margin:-2px 0 2px 34px;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -195,7 +210,7 @@ label.chk{flex-direction:row;align-items:center;gap:8px;color:var(--text)}
 .step-h{display:flex;align-items:center;gap:6px;padding:4px 5px 4px 8px;cursor:pointer}
 .step-h .n{font:700 15px var(--label);color:var(--gold);min-width:14px}
 .step-h .si svg{width:16px;height:16px;stroke:var(--gold);fill:none;stroke-width:1.6;display:block}
-.step-h .name{font:600 14.5px var(--label);letter-spacing:.02em;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.step-h .name{font:600 14.5px/1.2 var(--label);letter-spacing:.02em;flex:1;min-width:0}
 .step-h select{width:auto;padding:2px 4px;font-size:12.5px}
 .step-h .ib{min-width:24px;height:24px;padding:0 3px}
 .step-h .ib svg{width:14px;height:14px}
@@ -220,7 +235,7 @@ canvas:active{cursor:grabbing}
 .stat{display:flex;gap:5px;align-items:baseline}
 .stat b{font:500 12.5px var(--mono);color:var(--text)}
 .stat span{color:#666}
-.msgs{padding:0 12px 8px;font-size:13px}
+.msgs{padding:0 12px 8px;font-size:13px;flex:none;max-height:34%;overflow:auto}
 .msgs .err{color:var(--stop)}
 .msgs .warn{color:var(--gold)}
 .msgs .note{color:var(--muted)}
@@ -243,15 +258,20 @@ pre.g .w{color:var(--gold)}
 /* <600: bottom tabs */
 @container (max-width:599px){
   .app{grid-template-columns:1fr;grid-template-rows:1fr auto;grid-template-areas:"main" "nav"}
-  .nav{flex-direction:row;border-right:0;border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom,0))}
+  .nav{flex-direction:row;border-right:0;border-top:1px solid var(--line);padding:6px 8px}
   .nav button{flex:1}
   .tag{display:none}
-  .tool,.tool-head{grid-template-columns:28px 1fr 56px 64px 40px 28px}
+  /* the version and the status go under the name: the buttons get a finger's room beside it */
+  .bar{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"brand brand acts" "ver status acts";align-items:center;gap:3px 8px;padding:7px 10px}
+  .brand{grid-area:brand;font-size:21px;white-space:nowrap}
+  .ver{grid-area:ver;align-self:center;margin:0;padding:0;font-size:11px}
+  .bar .acts{grid-area:acts}
+  .status{grid-area:status;display:block;margin:0;font-size:12.5px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .status::before{display:inline-block;width:8px;height:8px;margin-right:5px}
 }
 
 /* Auto feeds: the button beside Tools, the panel it opens, and the state of each number it sets */
-.menu{grid-template-columns:repeat(2,1fr) auto 1fr 40px}
-.menu .ib.autob{padding:0 9px;color:var(--gold)}
+.menu .ib.autob{color:var(--gold)}
 .menu .ib.autob.set{border-color:var(--line-strong)}
 .menu .ib.autob.set svg{fill:var(--gold);stroke:var(--gold)}
 .autop{border:1px solid var(--line-strong);border-radius:5px;padding:8px 10px;margin:-4px 0 12px;background:var(--panel)}
@@ -264,6 +284,7 @@ pre.g .w{color:var(--gold)}
 .bitsub{display:block;margin-top:4px}
 .bitlist{display:flex;flex-direction:column;gap:3px;max-height:280px;overflow:auto}
 .bitpick{justify-content:flex-start;flex-wrap:wrap;height:auto;min-height:32px;padding:4px 8px;gap:2px 8px;text-align:left}
+.bitsub .bitpick{flex-direction:row;text-align:left}
 .bitpick .bn{color:var(--text);font:500 13px var(--ui)}
 .bitpick .bw{flex-basis:100%;color:var(--muted);font:400 11.5px var(--ui);white-space:normal}
 .bdg{font:700 10.5px var(--label);letter-spacing:.05em;padding:2px 5px;border-radius:3px;text-transform:uppercase}
@@ -287,4 +308,62 @@ label.f.auto .amk button,label.f.mine .amk i{display:none}
 #undo{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:9999;display:flex;align-items:center;gap:14px;width:max-content;max-width:min(560px,92vw);padding:8px 14px;background:#111;border:1px solid var(--gold);border-radius:6px;font-size:13px}
 #undo[hidden]{display:none}
 #undo button{flex:none;height:28px;padding:0 14px;border-radius:4px;border:1px solid var(--gold);background:none;color:var(--gold);cursor:pointer}
-@media (max-width:599px){#undo{bottom:76px}}
+@media (max-width:599px){#undo{bottom:calc(76px + env(safe-area-inset-bottom,0px))}}
+
+/* Phones and other touch screens: everything a finger taps is 36 px high, a step's buttons get a row of their own under
+   its name, and a tool is a card with its four numbers side by side. The same fields, in the same order, as on the desktop. */
+@media (max-width:599px),(pointer:coarse){
+  input:not([type=checkbox]),select{min-height:36px;font-size:16px}
+  .ib,.opbar.mach .ib,.btn,.seg button,.fixit,.lnk,#undo button,.amk button{min-height:36px}
+  .ib,.lnk{min-width:36px}
+  .seg.pick button{flex:1 1 auto;padding:5px 6px;font-size:14px;line-height:1.2;white-space:normal}
+  label.f,.fs-h label{font-size:12px}
+  .help,.opbar .ib{font-size:12.5px}
+  .step-m,.job-m,.msgs{font-size:14px}
+  .scanset summary{line-height:36px}
+
+  .job{padding-bottom:76px}   /* the last fields scroll clear of the Undo bar */
+  .grid>.f.many{grid-column:1/-1}
+  .menu .ib{flex-direction:column;height:48px;gap:2px;padding:0 4px;font-size:13.5px}
+  .menu .ib:last-child{flex:0 0 44px}
+
+  .step-h{flex-wrap:wrap;padding:7px 8px}
+  .step-h .name{flex:1 1 calc(100% - 70px);font-size:16px}
+  .step-h .acts,.step-h>.ib{margin-left:auto}
+  .step-h .ib{min-width:36px;height:36px}
+  .step-h .ib svg{width:17px;height:17px}
+  .step-h .seg.pick{max-width:calc(100% - 242px)}
+  .step-h .seg.pick button{min-width:34px;padding:3px 7px}
+  .fixit{display:block;margin:6px 0 4px;padding:6px 14px;font-size:14px}
+  .amk button{padding:0 10px;border:1px solid var(--line-strong);border-radius:4px;font-size:13px;margin-top:2px}
+
+  .tool-head,.toolbox .d,.tool2>span:empty{display:none}
+  .toolbox .m{display:inline}
+  .tools{gap:8px}
+  .toolbox{display:grid;grid-template-columns:22px repeat(8,minmax(0,1fr));gap:6px 4px;align-items:center;padding:8px;border:1px solid var(--line);border-radius:5px;background:var(--panel)}
+  .toolbox>.tool,.toolbox>.tool2{display:contents}
+  .toolbox label{display:flex;flex-direction:column;align-items:stretch;gap:1px;font-size:12px;color:var(--muted);grid-row:2}
+  .toolbox .tn{grid-area:1/1}
+  .toolbox .t-name{grid-area:1/2/auto/9}
+  .toolbox .t-del{grid-area:1/9}
+  .toolbox .t-d{grid-column:2/4}
+  .toolbox .t-rpm{grid-column:4/6}
+  .toolbox .t-f{grid-column:6/8}
+  .toolbox .t-fz{grid-column:8/10}
+  .toolbox .tool-bit{grid-area:3/2/auto/10;margin:0}
+  .toolbox .tool2>.seg{grid-area:4/2/auto/8;margin:0}
+  .toolbox .t-cc{grid-area:4/8/auto/10;font-size:13px;padding:0 4px}
+  .toolbox .t-ang{grid-area:5/2/auto/10;flex-direction:row;align-items:center;gap:8px}
+  .toolbox .t-ang input{width:80px}
+  .toolbox .tool-used{grid-area:6/2/auto/10;margin:0;font-size:12px;white-space:normal}
+
+  .stats{gap:3px 14px}
+  .lnk{font-size:13px;padding:0 8px}
+  .bitpick{min-height:40px}
+  /* names of any length: a second line rather than a cut */
+  .mach-cur,.bitrow{height:auto;padding:5px 10px;text-align:left}
+  .mach-cur .mn,.bitrow .mn,.filebox .fname,.fp-row .m{white-space:normal;overflow-wrap:anywhere}
+  .fp-row{grid-template-columns:minmax(0,1fr) minmax(0,1.6fr)}
+}
+@media (max-height:480px){.msgs{max-height:24%}}   /* a phone on its side */
+@media (max-width:599px){.view .tb .title{display:none}}   /* the tab below says Preview: room for its buttons */

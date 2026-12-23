@@ -103,6 +103,11 @@ def main():
             jobs["page: machine picker"] = test("ui_machine.js", page)
         else:
             print("note: jsdom is not installed, so the machine picker is not tested (npm install --prefix out jsdom, then set JSDOM=out/node_modules/jsdom)")
+        # the page on a narrow phone, in a real browser: every op group and operation, the machine picker and the other panels, by tapping
+        if os.path.isdir(os.environ.get("PLAYWRIGHT") or os.path.join(OUT, "node_modules", "playwright-core")):
+            jobs.update({f"page: on a phone, {part}": test("ui_phone.js", page, part, "width=360") for part in ("ops1", "ops2", "ops3", "machine", "tabs", "views")})
+        else:
+            print("note: playwright-core is not in out/node_modules, so the page is not tested on a phone's screen (npm install --prefix out playwright-core; it drives the Edge or Chrome on this computer)")
         t0 = time.time()
         bad = side_by_side(jobs, dict(env, PYTHON=sys.executable))
         if not any(name.startswith("samples") for name in bad):

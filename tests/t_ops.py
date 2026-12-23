@@ -1330,7 +1330,8 @@ rf = api.run_job(dict(job("pocket.circle", {"cx": 15, "cy": 15, "diameter": 20, 
 check(rf["ok"] and "8 copies (4 x 2)" in " ".join(rf["notes"]), f"copies: fill the 100 x 60 stock ({rf.get('notes')})")
 rf = api.run_job(job("pocket.circle", {"fill": True}))
 check(not rf["ok"] and rf.get("fix") == {"goto": "stock"}, "copies: fill without a stock size points to the Stock step")
-# probing and tool changes
+
+# ---- probing and tool changes: no settings on the page since 1.8.0, but a job from before can still have them on
 pj = dict(job("pocket.rect", {}), probe_start="XYZ corner", tool_change="probe Z", stock_w=200, stock_d=100, zero="centre",
           tc_at=True, tc_x=0, tc_y=-80)
 pj["tools"]["2"] = {"name": "t2", "diameter": 3.175, "rpm": 18000}
@@ -1343,8 +1344,28 @@ check("G0 X0 Y-80" in g, "tool changes at the set X / Y")
 for post in ("linuxcnc", "fluidnc_m6"):
     rr = api.run_job(pj, post)
     check(rr["ok"] and rr["gcode"].count("G38.2 Z") == 4, f"probing works with {post}")
+s = api.split_job(pj)
+check(s["ok"] and [f["tool"] for f in s["files"]] == [1, 2] and all("M30" in f["gcode"] or "M2" in f["gcode"] for f in s["files"]),
+      "one file per bit: T1's steps, then T2's, each a whole program")
+# the page has no settings for these since 1.8.0: a job that still has them says what the machine will do, with a way out
+old = lambda r: [(w, r["warning_fixes"][w]["fix"]) for w in r["warnings"] if "older Cheese Shop" in w]
+plate, place = {"clear": ["probe_start", "tool_change"]}, {"clear": ["tc_at"]}
+check([f for _, f in old(r)] == [plate, place] and "X, Y and Z on a corner touch plate before the first cut, and Z after each bit change" in old(r)[0][0]
+      and "goes to X0 Y-80 for each bit change" in old(r)[1][0], f"an older job's touch plate and bit-change place are said ({old(r)})")
+for post in api.list_posts():   # what is said is what that controller's G-code does
+    rr = api.run_job(pj, post["name"])
+    check([f for _, f in old(rr)] == [plate] + [place] * ("G0 X0 Y-80" in rr["gcode"]), f"{post['name']}: said as it is ({len(old(rr))})")
+r2 = api.run_job({k: v for k, v in pj.items() if k not in plate["clear"] + place["clear"]})
+check(not old(r2) and "G38" not in r2["gcode"] and "Y-80" not in r2["gcode"], "taken out: no probe move, no trip, nothing said")
+r2 = api.run_job(dict(pj, probe_start="none", tc_at=False))
+check([w for w, _ in old(r2)] == ["this job stops to zero Z on a touch plate after each bit change (set in an older Cheese Shop)"] and r2["gcode"].count("G38.2 Z") == 2,
+      "only after bit changes: says just that")
+r2 = api.run_job(dict(job("pocket.rect", {}), probe_start="none", tool_change="probe Z", tc_at=True, tc_x=0, tc_y=0))
+check(not old(r2) and "G38" not in r2["gcode"], "one bit, no bit change: nothing to say")
+r2 = api.run_job(dict(job("pocket.rect", {}), probe_start="Z", tool_change="probe Z"))
+check([w for w, _ in old(r2)] == ["this job stops to zero Z on a touch plate before the first cut (set in an older Cheese Shop)"], "one bit, zeroed at the start: says just that")
 r = api.run_job(job("pocket.rect", {}))
-check("G38" not in r["gcode"] and "G10" not in r["gcode"], "no probing unless asked")
+check("G38" not in r["gcode"] and "G10" not in r["gcode"] and not old(r), "no probing unless asked")
 rm = api.run_job(pj, "mach")
 gm = rm["gcode"]
 check(rm["ok"] and "G38" not in gm and "G10" not in gm and gm.count("Auto Tool Zero") == 2 and "G91.1" in gm.split("G0")[0]
@@ -1364,9 +1385,6 @@ check(not [x for x in api.run_job(mj)["warnings"] if "machine" in x or "spindle"
 mj.update(machine_id="Custom", travel_x=1.5, units="in")
 mj["tools"]["1"].update(diameter=0.25, rpm=18000)
 check(any("1.5 in of X travel" in x and "the machine's" in x for x in api.run_job(mj)["warnings"]), "Custom machine: travel in the job's units")
-s = api.split_job(pj)
-check(s["ok"] and [f["tool"] for f in s["files"]] == [1, 2] and all("M30" in f["gcode"] or "M2" in f["gcode"] for f in s["files"]),
-      "one file per bit: T1's steps, then T2's, each a whole program")
 check(len(r.get("step_times") or []) == 1 and r["step_times"][0]["time_s"] > 0, "each step's time is reported (setup sheet)")
 
 

@@ -165,6 +165,7 @@ python build.py --test       # + every test, side by side (Node.js runs the bund
 python build.py --release    # + copies the build to ./cheeseshop.html
 python tests/ui_flow.py out/cheeseshop.html   # browser check (pip install playwright; uses Edge)
 python tests/ui_lettering.py out/cheeseshop.html   # lettering and the font picker in the browser
+node tests/ui_phone.js out/cheeseshop.html width=400 shots=out/phone   # the page on a phone, with screenshots (npm install --prefix out playwright-core; uses Edge or Chrome)
 ```
 
 | Folder | Holds |
@@ -174,7 +175,7 @@ python tests/ui_lettering.py out/cheeseshop.html   # lettering and the font pick
 | `adapters/` | JavaScript glue for the bundled generators (`scrollframe.js` is the scroll-frame generator, `horncarve.js` the stand's 3D horn carving, `csengine.js` the engine registry, `gscan.js` the G-code scanner, `fontlib.js` + `lettering.js` fonts and lettering). |
 | `vendor/` | The generator engines the page bundles (box panels, V-bit box, phone stand, image carve, V-Carve Studio). Refresh with `python tools/sync_vendor.py [projects folder]`. |
 | `tools/` | Build steps: `mk_boxes.py`, `mk_groups.py` (engines), `mk_html.py` (puts `src/page`, the Python package and the engines into one page), `mk_fontlist.py` (the font catalogue), `mk_fontlib.py` (built-in single-line fonts), `mk_scanner.py` (the scanner-only page), `extract.py` (page → folder for tests); `gcode_model.py` + `gcode_model.html` (G-code → 3D model and its viewer; not part of the build). |
-| `tests/` | `t_scan.js` + `mk_samples.py` (scanner checks; every op's G-code must scan clean), `ui_scan.py` (scanner in the browser), `t_ops.py` (op checks), `t_core.py` (safety layer), `t_feeds.js` (feeds table), `ui_ops.js` (every op tapped in the page, and the fix buttons), `ui_flow.py` (browser flow), `diagnose.py` (air cuts / wasted moves), `vc_dupes.js`, `frame_view.js`, `probe.js`, and helpers. |
+| `tests/` | `t_scan.js` + `mk_samples.py` (scanner checks; every op's G-code must scan clean), `ui_scan.py` (scanner in the browser), `t_ops.py` (op checks), `t_core.py` (safety layer), `t_feeds.js` (feeds table), `ui_ops.js` (every op tapped in the page, and the fix buttons), `ui_phone.js` (every op, the machine picker and the other panels on a phone's screen, by touch), `ui_flow.py` (browser flow), `diagnose.py` (air cuts / wasted moves), `vc_dupes.js`, `frame_view.js`, `probe.js`, and helpers. |
 | `out/` | Build output (ignored by git). |
 
 How it stays quick: Python runs in a **Web Worker** built from the page's own scripts (falling

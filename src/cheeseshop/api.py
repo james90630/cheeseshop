@@ -119,6 +119,27 @@ def machine_warnings(job, b):
     return out
 
 
+def older_settings(P, moves):
+    """A touch plate, or a place to change bits, set in a Cheese Shop from before 1.8.0. The page has no settings for
+    them any more, but a job that has them still moves the machine that way: say so. P: the post, set up for the job
+    (post_for). [(text, fix)]"""
+    out, old = [], "(set in an older Cheese Shop)"
+    changes = [m for m in moves if m.kind == "tool" and not m.first]
+    each = bool(changes) and P.probe_change
+    if P.probe_start == "XYZ corner":
+        what = "X, Y and Z on a corner touch plate before the first cut" + (", and Z after each bit change" if each else "")
+    elif P.probe_start != "none":
+        what = "Z on a touch plate before the first cut" + (" and after each bit change" if each else "")
+    else:
+        what = "Z on a touch plate after each bit change" if each else ""
+    if what:
+        out.append((f"this job stops to zero {what} {old}", {"clear": ["probe_start", "tool_change"]}))
+    place = f"X{P.n(P.tc_xy[0])} Y{P.n(P.tc_xy[1])}" if P.tc_xy else ""
+    if place and any(f"G0 {place}" in P.tool_change(m) for m in changes):   # a post that uses M6 leaves it to the machine
+        out.append((f"this job goes to {place} for each bit change {old}", {"clear": ["tc_at"]}))
+    return out
+
+
 def corner(job):
     """Where the stock's front-left corner is in work coordinates (the work zero may be elsewhere)."""
     sw, sd = float(job.get("stock_w") or 0), float(job.get("stock_d") or 0)
@@ -182,7 +203,7 @@ def run_job(job: dict, post_name: str = "grbl"):
                     warnings.append(f"{ax} travel {a['bounds']['min'][i]:g} to "
                                     f"{a['bounds']['max'][i]:g} exceeds machine limits {lim}")
         fixes = dict(getattr(tp, "fixes", {}))   # warning text -> {step, fix}: what the page offers as a button
-        limits = machine_warnings(job, a.get("bounds"))
+        limits = machine_warnings(job, a.get("bounds")) + older_settings(P, tp.moves)
         checks = stock_warnings(job, getattr(tp, "cuts", []), a.get("step_bounds", [])) + [(w, None, fx) for w, fx in limits]
         fixes.update({w: {"step": n, "fix": fx} for w, n, fx in checks})
         warnings += [w for w, *_ in checks]

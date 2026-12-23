@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.11.2 (2026-12-23)
+
+**The page fits a phone.** Every op group, all 31 operations, the machine picker and every other panel were tapped
+through in a real browser at 360, 384 and 400 px wide (and on its side, and at tablet sizes), and whatever was cut off,
+too small for a finger or off the screen is put right. The desktop keeps its layout, and no operation's G-code changed.
+
+- **Phones and other touch screens:** everything you tap is at least 36 px high. A step's buttons get a row of their own
+  under its name, a tool is a card with its four numbers side by side, and the tabs carry their icons above the words.
+  The fields are the same, in the same order, three to a row.
+- **Save .nc off the screen:** the G-code tab ran wider than a phone. On the desktop the same fault pushed Save .nc out of
+  the window whenever a line was long (Box panels, Phone stand). Both fixed.
+- **Header on a phone:** the name stays on one line, with the version and the status under it.
+- **Nothing cut off, on the desktop too:** a choice with long names (the grate's Method, the drop boards' Side, Pattern in
+  the Boat Shop, Driver type) gets the whole row, long labels and step names take a second line, and a file's or a
+  font's name shows whole. The 3 Operations tab has its icon back.
+- **Messages** under the preview scroll instead of squeezing the picture.
+- **Scan** and **New job** open the Job tab from wherever you are on a phone.
+- **Saving on a phone** is a plain download, and the notice says so, clear of the tabs and of Undo.
+- **Font list:** fills a phone's screen (it was meant to), and its filters take one row less.
+- **Jobs saved before 1.8** can still have a touch plate, or a place to change bits, switched on. The machine follows
+  them, but this page has no settings for them: it now says what the machine will do, with a button that takes it out.
+  Switching such a job between mm and inches converts its plate thickness and probe feed again (since 1.8.0 a 15 mm
+  plate became 15 inches, and Z zero with it).
+- **Small things:** a tool from Add tool is 3.175 mm (it came out as 3.17), Auto feeds says a warning once per bit, the
+  bit list is a compact list again, and the guitar has an icon of its own.
+- **Tests:** `tests/ui_phone.js` drives Edge or Chrome as a phone does, by touch, and fails on anything cut off, off the
+  screen, on top of something else or too small. It runs with `python build.py --test`; `desk` checks the desktop. The
+  engine's checks of probing, of the machine's travel and spindle range and of one file per bit run again: they sat in a
+  group skipped along with the ops 1.8.0 left out.
+
 ## 1.11.1 (2026-12-23)
 
 **Auto feeds now uses the numbers published for hobby routers.** They were about twice too hard for wood.

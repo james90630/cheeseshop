@@ -141,6 +141,15 @@ async function flows() {
   await P.fresh({ ...S, spindle_max: 10000, machine_id: "Custom" }); await P.add("pocket.rect");
   P.ok(/Set T1 to 10,000 rpm/.test(q("#pane-job .job-m .fixit")?.textContent || ""), "too many rpm for the spindle: the button sets the top it has");
   await P.add("engrave.bezel"); P.ok(P.job().tools["2"].rpm === 10000, "a bit the page adds stays inside the spindle's range");
+  // a job from before 1.8 can have a touch plate and a place to change bits on, which this page has no settings for
+  await P.fresh({ ...S, probe_start: "Z", tool_change: "probe Z", plate_t: 15, probe_feed: 100, tc_at: true, tc_x: 0, tc_y: -80 }); await P.add("pocket.rect"); await P.add("engrave.bezel");
+  const older = () => P.msgs().filter(m => /older Cheese Shop/.test(m.text)).length, tap = async re => { const b = P.qa("#pane-job .job-m .fixit").find(x => re.test(x.textContent)); b?.click(); await P.idle(); return !!b; };
+  P.ok(older() === 2 && /G38\.2 Z-25 F100\n/.test(P.res("gcode")) && /G10 L20 P0 Z15\n/.test(P.res("gcode")), "a job from before 1.8 with a touch plate: the page says what the machine will do");
+  P.run('convertJob(job, "in"); renderJob()'); await P.idle();
+  P.ok(/G38\.2 Z-0\.9843 F3\.937\n/.test(P.res("gcode")) && /G10 L20 P0 Z0\.5906\n/.test(P.res("gcode")) && /G0 X0 Y-3\.1496\n/.test(P.res("gcode")), "in inches it is the same plate, probe feed and place");
+  P.ok(await tap(/Don't use a touch plate/) && older() === 1 && !/G38|G10/.test(P.res("gcode")), "a tap takes the plate out: " + said());
+  P.ok(await tap(/Change bits where it stops/) && older() === 0 && !/Y-3\.1496/.test(P.res("gcode")) && !("tc_at" in P.job()), "and one the place: " + said());
+  q("#undo button").click(); await P.idle(); P.ok(older() === 1 && P.job().tc_at === true, "and Undo brings it back");
   // sheets follow the stock
   await P.fresh({ stock_w: 300, stock_d: 300, stock_t: 12 }); await P.add("box.panels"); set("boxL", 300); await P.idle();
   P.ok(/don't all fit on the 300 x 300 sheet/.test(P.msgs()[0]?.text) && P.qa(".step-m .fixit").length === 2, "panels that don't fit: a size that does, or a bigger stock");
