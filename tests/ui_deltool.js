@@ -28,6 +28,7 @@ setTimeout(() => {
   try { w.onHost({ type: "ready", meta: META }); } catch (e) { console.log("ready:", e.message); }
   const tdiv = () => qa("#undo span").map(x => x.textContent).filter(t => /^Deleted T/.test(t));
   q('.menu [data-v="ops"]').click();
+  q('[data-act="grp"][data-v="Pockets"]').click();   // pockets sit under one button
   q('[data-act="add"][data-op="pocket.rect"]').click();
   q('[data-act="add"][data-op="pocket.rect"]').click();
   q('.menu [data-v="tools"]').click();

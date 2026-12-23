@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.10.4 (2026-12-23)
+
+**Related ops sit under one button**, the way Boat Shop does.
+
+- The op row is down from 28 buttons to 10: **Engraving** (lettering, V-carve, V-carve inlay, dial
+  ticks, ruler, scroll frame), **Holes** (drill holes, drill grid, bolt circle, grill / vent holes,
+  counterbore), **Pockets**, **Profiles**, **Projects** (boxes, speaker enclosure, guitar, stands),
+  **Slots**, **Surfacing** and **Boat Shop**. Tap one to open its parts under the row; tap again to fold it.
+- Facing and Test pattern have no relatives, so they stay plain buttons.
+- Same ops, same fields, same G-code: only the row changed.
+
 ## 1.10.3 (2026-12-23)
 
 **Change bit and Undo are back** (in 0.11.0, lost in the 1.8.0 return to the 0.8 layout).

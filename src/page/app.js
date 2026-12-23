@@ -764,10 +764,31 @@ const OPICON = {
 const opIcon = id => SVG(OPICON[id] || '<path d="M12 5v14M5 12h14"/>');
 const opBtn = o => `<button class="ib" data-act="add" data-op="${o.id}" title="${esc(o.description || o.name)}">${opIcon(o.id)}${esc(o.name)}</button>`;
 // ops of these categories sit under one button in the op row that opens to them
+// related ops sit under one button that opens to its parts (his rule, Dec 22: "Organize this way when available");
+// a category with a single op stays a plain button. icon: an svg path, or the id of the op whose icon it borrows
 const GROUPS = {
+  "Engraving": { title: "Engraving: lettering, V-carve, inlay, dial ticks, ruler, scroll frame", icon: "text.lettering" },
+  "Holes": { title: "Holes: drill holes, drill grid, bolt circle, grill / vent holes, counterbore", icon: "drill.points" },
+  "Pockets": { title: "Pockets: rectangular and circular", icon: "pocket.rect" },
+  "Profiles": { title: "Profiles: rectangle profile and shape cutout (SVG / DXF)", icon: "profile.rect" },
+  "Projects": { title: "Projects: boxes, speaker enclosure, guitar, stands", icon: "box.panels" },
+  "Slots": { title: "Slots: straight slot and arc / circle groove", icon: "slot.line" },
+  "Surfacing": { title: "Surfacing: dome / dish and image relief", icon: "surface.dome" },
   "Boat Shop": { title: "Boat Shop: parts for a sailboat (grate, drop boards, ladder, rudder sensor housing)",
                  icon: '<path d="M12 3v13M12 4l7 11h-7M11 6L5 15h6"/><path d="M3 18h18l-2.5 3h-13z"/>' },
 };
+const isGroup = c => GROUPS[c] && OPS.filter(o => o.category === c).length > 1;
+const grpIcon = g => GROUPS[g].icon.startsWith("<") ? SVG(GROUPS[g].icon) : opIcon(GROUPS[g].icon);
+// the op row: plain op buttons and group buttons, in the library's order
+function opRow() {
+  const seen = new Set(), last = o => o.category === "Boat Shop";   // Boat Shop stays at the end of the row
+  return OPS.filter(o => !last(o)).concat(OPS.filter(last)).map(o => {
+    if (!isGroup(o.category)) return opBtn(o);
+    if (seen.has(o.category)) return "";
+    seen.add(o.category); const g = o.category;
+    return `<button class="ib grp ${opGroup === g ? "on" : ""}" data-act="grp" data-v="${esc(g)}" aria-expanded="${opGroup === g}" title="${esc(GROUPS[g].title)}">${grpIcon(g)}${esc(g)}</button>`;
+  }).join("");
+}
 let opGroup = "";
 // ops of other Cheese Shop versions, for a job saved there
 const NOT_HERE = { "profile.cut": "Profile cut", "pocket.shape": "Pocket: any shape", "edge.profile": "Edge: chamfer / round-over",
@@ -1127,9 +1148,8 @@ function renderJob() {
       <button class="ib wide-btn" data-act="addtool">${SVG(IC.plus)}Add tool</button>
       ${next("ops", "Next: operations")}`,
     ops: `
-      <div class="opbar">${OPS.filter(o => !GROUPS[o.category]).map(opBtn).join("")}${Object.keys(GROUPS).filter(g => OPS.some(o => o.category === g)).map(g =>
-        `<button class="ib grp ${opGroup === g ? "on" : ""}" data-act="grp" data-v="${esc(g)}" aria-expanded="${opGroup === g}" title="${esc(GROUPS[g].title)}">${SVG(GROUPS[g].icon)}${esc(g)}</button>`).join("")}</div>
-      ${opGroup && GROUPS[opGroup] ? `<div class="opbar sub">${OPS.filter(o => o.category === opGroup).map(opBtn).join("")}</div>` : ""}
+      <div class="opbar">${opRow()}</div>
+      ${opGroup && isGroup(opGroup) ? `<div class="opbar sub">${OPS.filter(o => o.category === opGroup).map(opBtn).join("")}</div>` : ""}
       ${stockSet ? "" : `<div class="help" style="display:flex;align-items:center;gap:8px;margin-bottom:6px">No stock size yet: set it to see the block in the preview and catch cuts that run off it. <button class="ib" data-act="sec" data-v="stock">Stock</button></div>`}
       <div class="steps">${steps || `<div class="empty">Tap an operation above.</div>`}</div>`,
   };
