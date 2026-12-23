@@ -31,7 +31,8 @@ def generate(p, ctx):
     tp = Toolpath()
     r = ctx.tool.radius
     s = ctx.tool.diameter * p["stepover"] / 100
-    xa, xb = p["x"] - r - 1, p["x"] + p["width"] + r + 1
+    over = 1 if ctx.units == "mm" else 1 / 25.4   # 1 mm past the edge
+    xa, xb = p["x"] - r - over, p["x"] + p["width"] + r + over
     L = p["length"]
     n = math.ceil(L / s) + 1 if L > 0 else 1
     ys = [p["y"] + (L * k / (n - 1) if n > 1 else 0) for k in range(n)]

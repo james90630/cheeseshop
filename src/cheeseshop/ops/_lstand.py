@@ -120,8 +120,9 @@ def design(P):
     if cover > grip:
         raise ParamError("the screen cover can't be deeper than the grip")
     if t - grip < FLOOR_MIN - 1e-9:
+        fits = math.floor((t - FLOOR_MIN) * 10 + 1e-9) / 10
         raise ParamError(f"a {grip:g} mm grip leaves only {t - grip:g} mm of floor in {t:g} mm stock - "
-                         f"grip at most {t - FLOOR_MIN:g} mm")
+                         f"grip at most {t - FLOOR_MIN:g} mm", fix={"set": {"grip": fits}} if fits >= max(4, cover) else {"goto": "stock"})
     a0, a1, bt = -cl, Tc + cl, Wc + P["endClear"]
     notch_h = a1 * sn + bt * cs
     span = (-a0 * cs + bt * sn) - (-a1 / cs)        # front foot to the socket's back wall top

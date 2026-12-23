@@ -52,7 +52,7 @@ for _k, _w in WHEN.items():
 
 def generate(p, ctx):
     if not p["image"]:
-        raise ParamError("load a picture")
+        raise ParamError("load a picture to carve", fix={"load": "image"})
     rough = p["pass"] == "roughing"
     d = ctx.tool.diameter
     q = {k: p[k] for k in PARAMS if k not in ("x", "y", "origin", "pass", "finishBit")}
@@ -61,6 +61,6 @@ def generate(p, ctx):
     q.update(origin="centre" if p["origin"] == "centre" else "bl", file="rough" if rough else "finish",
              roughDia=d, finDia=p["finishBit"] if rough else d, safeZ=ctx.safe_z, finType=kind, finAngle=angle)
     if rough and ctx.tool.kind != "flat":
-        ctx.warn("roughing is planned for a flat end mill")
+        ctx.warn("roughing is planned for a flat end mill", {"bit": "flat-1/4"})
     r = E.call("imagecarve", q)
     return E.finish(r, ctx, E.pick(r), p["x"], p["y"])

@@ -302,7 +302,7 @@ def shape_key(p):
     """The built-in shape's key, or None for your own drawing."""
     if p["bodyShape"] == GS.OWN:
         if not p["bodyFile"]:
-            raise ParamError("Body shape is your own drawing: load its SVG or DXF, or pick a built-in shape")
+            raise ParamError("Body shape is your own drawing: load its SVG or DXF, or pick a built-in shape", fix={"load": "bodyFile"})
         return None
     return GS.BY_LABEL[p["bodyShape"]]
 
@@ -461,6 +461,7 @@ def blank_frame(p, outline, extra_u=(), mirror=False):
 
 def pins(tp, ctx, p, frame, us, T, so, climb):
     d = p["pinD"]
+    ctx.spoil = max(ctx.spoil, p["pinSpoil"])
     for u in us:
         x, y = frame.xy(u, 0.0)
         q = dict(cx=x, cy=y, diameter=d, depth=T + p["pinSpoil"], stepdown=p["stepdown"], stepover=so,
@@ -476,7 +477,7 @@ def hole(tp, ctx, p, x, y, d, depth, so):
 
 def check_bit(ctx, d, what):
     if d < ctx.tool.diameter + 0.05:
-        raise ParamError(f"{what} Ø{d:g} is smaller than the {ctx.tool.diameter:g} bit: use a smaller bit")
+        raise ParamError(f"{what} Ø{d:g} is smaller than the {ctx.tool.diameter:g} bit: use a smaller bit", fix={"bit_under": d - 0.05})
 
 
 # ================================================================ body
@@ -710,13 +711,13 @@ def carve(p, ctx, tp, sp, out, frame, work, T):
     rough = work.endswith("rough")
     top = work in TOP_C
     if ctx.tool.kind == "vbit":
-        raise ParamError("carve with a flat end mill (rough) or a ball nose (finish)")
+        raise ParamError("carve with a flat end mill (rough) or a ball nose (finish)", fix={"bit": "flat-1/4" if rough else "ball-1/4"})
     if not rough and not ball:
-        ctx.warn("finishing with a flat end mill leaves steps; a ball nose is meant for this")
+        ctx.warn("finishing with a flat end mill leaves steps; a ball nose is meant for this", {"bit": "ball-1/4"})
     shape = GB.Shape(p, sp)
     relief = GB.Relief(p, sp) if top and p["relief"] else None
     if work == "body relief" and relief is None:
-        raise ParamError("load a picture or an STL for the face relief")
+        raise ParamError("load a picture or an STL for the face relief", fix={"load": "relief"})
     ef = GB.edge_field(out)
     body_checks(p, ctx, sp, out, shape, ef, relief, T, work)
     drop = shape.top if top else shape.back
@@ -847,7 +848,8 @@ def neck(p, ctx, tp, sp, work, T):
     ctx.note(f"neck blank {L:.0f} x {W:.0f} x {T:g} mm (maple, quartersawn if you can); centreline along X")
     s = p["shoulder"]
     if p["hsT"] > T or p["t12"] - p["boardT"] > T:
-        raise ParamError("the neck blank is thinner than the headstock or the neck: thicker blank")
+        raise ParamError(f"the {T:g} mm blank is thinner than the headstock or the neck: it needs "
+                         f"{max(p['hsT'], p['t12'] - p['boardT']):.4g} mm or more", fix={"goto": "stock"})
     if p["tabH"] > s - 0.3 and work == "neck outline" and p["carved"]:
         raise ParamError(f"tabs {p['tabH']:g} high would be cut by the carve: under {s - 0.3:.1f} (Neck side height)")
 
@@ -884,13 +886,14 @@ def neck(p, ctx, tp, sp, work, T):
     elif work in ("neck back rough", "neck back finish"):
         band = G.offset(out, p["band"])
         if p["band"] < ctx.tool.diameter + 1:
-            raise ParamError(f"Trench round the part must be wider than the bit + 1 ({ctx.tool.diameter + 1:g})")
+            raise ParamError(f"Trench round the part must be wider than the bit + 1 ({ctx.tool.diameter + 1:g})",
+                             fix={"set": {"band": round(ctx.tool.diameter + 2, 1)}})
         rough = work == "neck back rough"
         ball = ctx.tool.kind == "ball"
         if ctx.tool.kind == "vbit":
-            raise ParamError("carve with a flat end mill (rough) or a ball nose (finish)")
+            raise ParamError("carve with a flat end mill (rough) or a ball nose (finish)", fix={"bit": "flat-1/4" if rough else "ball-1/4"})
         if not rough and not ball:
-            ctx.warn("finishing with a flat end mill leaves steps; a ball nose is meant for this")
+            ctx.warn("finishing with a flat end mill leaves steps; a ball nose is meant for this", {"bit": "ball-1/4"})
         f_in = neck_heights(sp, T)
         sov = ctx.tool.diameter * (so if rough else p["fStep"]) / 100
         q = max(1, math.ceil(sov / 0.5 - 1e-9))
@@ -944,7 +947,7 @@ def board(p, ctx, tp, sp, work, T):
     def sag(v):
         return 0.0 if R <= 0 else R - math.sqrt(max(R * R - v * v, 0.0))
     if R and sag(sp.half(sp.boardEnd)) > T - 2:
-        raise ParamError("the radius leaves under 2 mm at the fretboard's edge: thicker board or flatter radius")
+        raise ParamError("the radius leaves under 2 mm at the fretboard's edge: thicker board or flatter radius", fix={"goto": "stock"})
     ctx.note(f"fretboard blank {L:.0f} x {W:.0f} x {T:g} mm; nut end at X {frame.xy(0, 0)[0]:.1f}; "
              f"{p['frets']} frets, board {sp.boardEnd:.1f} long")
 
@@ -953,7 +956,7 @@ def board(p, ctx, tp, sp, work, T):
             raise ParamError("Fretboard radius is 0 (flat): nothing to carve")
         ball = ctx.tool.kind == "ball"
         if not ball:
-            ctx.warn("a ball nose gives a smooth radius; this bit leaves steps")
+            ctx.warn("a ball nose gives a smooth radius; this bit leaves steps", {"bit": "ball-1/4"})
         band = G.offset(out, r + 2)
         sov = ctx.tool.diameter * p["fStep"] / 100
         q = max(1, math.ceil(sov / 0.5 - 1e-9))
@@ -978,7 +981,7 @@ def board(p, ctx, tp, sp, work, T):
     elif work == "board slots":
         if ctx.tool.diameter > 0.7:
             ctx.warn(f"fret slots come out {ctx.tool.diameter:g} wide: frets want 0.58 (0.023\"); use a 0.6 mm bit "
-                     "or saw them, using these as marks")
+                     "or saw them, using these as marks", {"bit_size": 0.6})
         tp.comment("fretboard: fret slots, following the radius")
         tp.rapid(z=ctx.safe_z)
         for k in range(1, p["frets"] + 1):
@@ -1029,7 +1032,12 @@ def generate(p, ctx):
     own = p["bodyT"] if work in BODY else p["neckT"] if work in NECK else p["boardT"]
     T = p["stockT"] or own
     if p["stockT"] and abs(p["stockT"] - own) > 0.01:
-        ctx.warn(f"blank thickness {p['stockT']:g} differs from the part's {own:g}: the part is cut to the blank")
+        ctx.warn(f"blank thickness {p['stockT']:g} differs from the part's {own:g}: the part is cut to the blank", {"goto": "stock"})
+    deepest = {"body top": max(p["pocketD"], p["routeD"] if p["pickups"] != "none" else 0), "neck front": max(p["rodD"], p["accessD"]),
+               "board dots": p["dotDepth"], "board slots": p["slotD"]}.get(work, 0)
+    if T < deepest + 0.5:   # the pockets would come out of the other side
+        raise ParamError(f"the {T:g} mm blank is too thin: this part is made for {own:g} mm and is cut {deepest:g} mm deep",
+                         fix={"goto": "stock"})
     if ctx.tool.radius < 0.05 and work not in ("board slots",):
         raise ParamError("bit too small")
     if work in BODY:

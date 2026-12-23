@@ -1,3 +1,5 @@
+import math
+from ..core.schema import ParamError
 from . import _engine as E
 from . import _common as c
 
@@ -87,7 +89,15 @@ def generate(p, ctx):
              cable={"none": "none", "straight": "std", "90°": "r90"}[p["cable"]],
              plugW=0, plugT=0, plugLen=p["plugLen"], cableDia=0,
              toolDia=ctx.tool.diameter, spindle=ctx.tool.rpm, safeZ=ctx.safe_z, offX=0, offY=0)
-    r = E.call("phonestand", q)
+    thin, small = {"goto": "stock"}, {"bit": "flat-1/8"}
+    if (q["mode"] == "horn" or (p["cable"] != "none" and p["orient"] == "portrait")) and p["tBot"] > p["tTop"]:
+        least = max(p["hornDepth"] if q["mode"] == "horn" else 0, p["dowelDepth"] if p["dowelsOn"] else 0) + 2
+        if p["tTop"] < least:
+            raise ParamError(f"the {p['tTop']:g} mm stock is too thin for a two-piece stand: it needs {least:g} mm or more", fix=thin)
+        raise ParamError(f"the bottom piece ({p['tBot']:g} mm) can't be thicker than the {p['tTop']:g} mm stock", fix={"set": {"tBot": p["tTop"]}})
+    r = E.call("phonestand", q, [("Slot depth must leave", thin), ("less than the piece thickness", thin),
+                                 ("Gap between the pieces", {"set": {"partGap": math.ceil(2 * ctx.tool.diameter + 2)}}),
+                                 ("narrower than the", small), ("smaller than the bit", small)])
     tp = E.finish(r, ctx, E.pick(r), p["x"], p["y"])
     # the generator cuts climb (outlines clockwise, pockets anticlockwise)
     return tp if c.climb(p, ctx) else E.reverse_loops(tp, p["plunge"], ctx.top)

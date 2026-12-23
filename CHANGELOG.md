@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.11.0 (2026-12-23)
+
+**Tap any operation and it cuts, or it says one plain thing with a button that puts it right.** Same layout.
+
+- **The right bit.** A new step takes a bit that suits it: a V-bit for engraving and V-carving, a ball nose
+  for domes and reliefs, a small bit for small parts. If the job has none, one is added and the page says so
+  ("Added T2 for this step: 60° V-bit 1/2 in", with Undo). T1 is never changed.
+- **On the stock.** A new step starts in the middle of the stock, no bigger and no deeper than it. A drawing or
+  picture bigger than the stock is fitted to it before it is cut. Box panels, the speaker and the stand lay
+  their parts out on the stock you set. Inch jobs start from even inch sizes (1/4, 1/2, 1/16 marks).
+- **Messages come with a button**, under the step they are about and in the preview: Load a drawing, Use Upcut
+  1/8 in, Set Depth 19 mm, Move it onto the stock, Fit it to the stock, Set the stock. On a phone they show
+  in the Job tab, where the preview isn't.
+- **Plain words.** Messages name the size, the bit or the board that is the reason, in the job's units.
+- **Inch jobs cut what the same job in mm cuts.** The projects, V-carving and boat parts have sizes in mm
+  built in, so they are now worked out in mm and turned into inches.
+- When a job can't be cut, the old numbers and G-code go, and .nc, Copy and Resume are off until there is
+  something to save. New keeps your units and machine settings.
+- Jobs in mm give the same G-code as 1.10.4 (every operation compared, with eight bits on four stocks). The one
+  difference: a guitar part on a board too thin for it is now refused.
+- Tests: every operation is tapped on five kinds of stock (`tests/ui_ops.js`), and `build.py --test` runs its
+  parts side by side.
+
 ## 1.10.4 (2026-12-23)
 
 **Related ops sit under one button**, the way Boat Shop does.

@@ -36,10 +36,15 @@ class Ctx:
     earlier: object = None
     # areas the step means to clear: [{"polys": [[[x, y], ...], ...], "z": floor}] (even-odd), for the preview
     targets: list = field(default_factory=list)
+    fixes: dict = field(default_factory=dict)   # warning text -> the change that settles it (as ParamError's fix)
+    spoil: float = 0.0   # how far this step drills into the spoilboard on purpose (flip pins)
 
     def note(self, msg):
         self.notes.append(msg)
 
-    def warn(self, msg):
+    def warn(self, msg, fix=None):
+        """A problem worth telling; fix, when given, is a change the page offers as a button."""
         if msg not in self.warnings:
             self.warnings.append(msg)
+        if fix:
+            self.fixes[msg] = fix

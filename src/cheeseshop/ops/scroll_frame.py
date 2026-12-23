@@ -55,7 +55,8 @@ def area(p, ctx):
     if p["around"] == "rectangle":
         return p["x"], p["y"], p["x"] + p["width"], p["y"] + p["height"]
     if not ctx.prev:
-        raise ParamError("there is no step above to frame: add the carving first, or set 'Frame around' to rectangle")
+        raise ParamError("there is no step above to frame: add the carving first, or frame a rectangle",
+                         fix={"set": {"around": "rectangle"}})
     boxes = [a["box"] for a in (ctx.prev[-1:] if p["around"] == "step above" else ctx.prev)]
     return (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
 
@@ -64,6 +65,6 @@ def generate(p, ctx):
     x0, y0, x1, y1 = area(p, ctx)
     q = {k: v for k, v in p.items() if k not in ("around", "x", "y", "width", "height")}
     q.update(x0=x0, y0=y0, x1=x1, y1=y1, cut="engrave" if p["cut"] == "engrave" else "vcarve", safeZ=ctx.safe_z,
-             angle=vbit_angle(p, ctx))
+             angle=vbit_angle(p, ctx, "a carved frame"))
     r = E.call("scrollframe", q)
     return E.finish(r, ctx, E.pick(r))

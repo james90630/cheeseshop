@@ -16,6 +16,11 @@
     if (!I.file || !I.file.text) throw new Error(missing);
     // an SVG is read into shapes on the page when it's loaded (a worker has no DOMParser)
     var r = I.file.shapes || IM.load(I.file.name || 'shape.svg', I.file.text);
+    // metres of drawing (mm read as inches, say) would keep the page busy for minutes
+    if (r.paths.length){
+      var b = G.bbox(r.paths), w = b.x1 - b.x0, h = b.y1 - b.y0, k = I.fitWidth > 0 && w > 0 ? I.fitWidth/w : I.fitHeight > 0 && h > 0 ? I.fitHeight/h : 1;
+      if (Math.max(w, h)*k > 5000) throw new Error('the drawing is ' + (w*k).toFixed(0) + ' x ' + (h*k).toFixed(0) + ' mm, too big to cut: set Fit width to the size you want');
+    }
     return {paths: r.paths, groove: r.groove, name: I.file.name || 'the file', placed: false, warnings: []};
   }
   CSEngine.add('vcarve', function(I){

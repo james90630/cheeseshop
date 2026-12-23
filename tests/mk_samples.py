@@ -1,6 +1,6 @@
 """Write G-code from every Cheese Shop operation (default settings) for the scanner's clean check.
 
-    python tests/mk_samples.py out/extracted out/samples
+    python tests/mk_samples.py out/extracted out/samples        (a last "2/3" makes only the 2nd third of them)
     node tests/t_scan.js out/samples
 """
 import base64
@@ -20,7 +20,19 @@ PLATE = ("0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n10\n0\n20\
 HB = bool(os.environ.get("CHEESESHOP_HB"))
 LETTER_FONT = {"src": "google", "n": "Pinyon Script", "l": "o", "f": "PinyonScript-|400"} if HB else "hershey_script_1"
 n = 0
+SHARE, turn = tuple(map(int, sys.argv[3].split("/"))) if len(sys.argv) > 3 else (1, 1), 0
+
+
+def mine():
+    """Is the next sample in this share?"""
+    global turn
+    turn += 1
+    return turn % SHARE[1] == SHARE[0] - 1
+
+
 for op in api.list_ops():
+    if not mine():
+        continue
     tool = {"name": "t1", "diameter": 6.35, "rpm": 18000, "type": "flat", "feed": 1000, "plunge": 300}
     if op["id"] in ("vcarve.design", "frame.scroll", "box.vmitre", "vcarve.inlay", "text.lettering"):
         tool.update(type="vbit", angle=60 if op["id"] != "box.vmitre" else 90)
@@ -56,6 +68,8 @@ RING = {"name": "ring.png", "w": 64, "h": 64, "data": base64.b64encode(bytes(
 for work in ("body top", "body back", "body outline", "body back carve rough", "body back carve finish",
              "body top carve rough", "body top carve finish", "body relief", "neck front", "neck back rough",
              "neck back finish", "neck outline", "board radius", "board slots", "board dots", "board outline"):
+    if not mine():
+        continue
     d, kind = GUITAR.get(work, (6.35, "flat"))
     params = {"work": work}
     if work == "body relief":
@@ -74,6 +88,8 @@ for work in ("body top", "body back", "body outline", "body back carve rough", "
 from cheeseshop.ops import _guitarshapes as GS
 for key in GS.ORDER[1:]:
     for work in ("body top", "body back", "body outline", "body top carve rough"):
+        if not mine():
+            continue
         d, kind = GUITAR.get(work, (6.35, "flat"))
         tool = {"name": "t1", "diameter": d, "rpm": 18000, "type": kind, "feed": 1500, "plunge": 400}
         params = {"work": work, "bodyShape": GS.SHAPES[key]["label"]}
@@ -94,6 +110,8 @@ if HB:
                 ("lettering-inlay-plug", "vcarve.inlay", {"source": "lettering", "font": LETTER_FONT, "text": "Ahoy", "height": 25,
                                                           "part": "plug"}, 6.35, "vbit")]
 for name, opid, params, dia, kind in LETTERS:
+    if not mine():
+        continue
     if opid in getattr(ops, "OFF", ()):
         print("skip", name, f"({opid} is not in this version)")
         continue
@@ -155,6 +173,8 @@ NEW += [("arcs-pocket-circle", "pocket.circle", {"diameter": 40}, FLAT, {"arc_fi
         ("slotfeed-arcs-pocket-circle", "pocket.circle", {"diameter": 40}, FLAT, {"slot_feed": 60, "arc_fit": True})]
 OFF = set(getattr(ops, "OFF", ()))   # ops this version doesn't ship: their samples are skipped
 for name, opid, params, (dia, kind, ang), extra in NEW:
+    if not mine():
+        continue
     if opid in OFF:
         print("skip", name, f"({opid} is not in this version)")
         continue

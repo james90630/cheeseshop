@@ -97,6 +97,12 @@ var CSFeeds = (function () {
     ["90° V-bit 1/2 in", "vbit", "", 12.7, 2, 90],
     ["Surfacing bit 1 in", "flat", "up", 25.4, 2], ["Drill 1/8 in", "drill", "", 3.175, 2], ["Drill 1/4 in", "drill", "", 6.35, 2]
   ].map(function (b) { return { name: b[0], type: b[1], cut: b[2], d: b[3], flutes: b[4], angle: b[5] || 0 }; });
+  // the bits an operation can ask for (BIT_FOR in core/job.py, and the fixes its errors offer)
+  var KEYS = {
+    "flat-1/4": "Upcut 1/4 in", "flat-1/8": "Upcut 1/8 in", "ball-1/4": "Ball nose 1/4 in", "ball-1/8": "Ball nose 1/8 in",
+    v60: "60° V-bit 1/2 in", v90: "90° V-bit 1/2 in", v30: "30° engraving V-bit", "drill-1/8": "Drill 1/8 in"
+  };
+  function bitByKey(k) { return BITS.filter(function (b) { return b.name === KEYS[k]; })[0] || null; }
 
   // what each operation does with a bit
   var KIND = {
@@ -258,7 +264,7 @@ var CSFeeds = (function () {
     if (FAM[fam] && FAM[fam].inferred) n.push("Starting point: inferred, not straight from a chart. Air-cut first.");
     return n;
   }
-  return { FAM: FAM, MATERIALS: MATERIALS, BY_NAME: BY_NAME, CLASSES: CLASSES, LEVELS: LEVELS, DIALS: DIALS, CUTS: CUTS, BITS: BITS,
+  return { FAM: FAM, MATERIALS: MATERIALS, BY_NAME: BY_NAME, CLASSES: CLASSES, LEVELS: LEVELS, DIALS: DIALS, CUTS: CUTS, BITS: BITS, KEYS: KEYS, bitByKey: bitByKey,
            KIND: KIND, famOf: famOf, chipAt: chipAt, chipRange: chipRange, cutWidth: cutWidth, flutesOf: flutesOf, tool: tool, step: step,
            fit: fit, rank: rank, notes: notes };
 })();

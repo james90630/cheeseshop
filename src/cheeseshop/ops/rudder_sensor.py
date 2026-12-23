@@ -91,12 +91,14 @@ def generate(p, ctx):
     off = max(abs(p["chipDX"]), abs(p["chipDY"]))
     s_off = max(pw, plen) / 2 + off + p["screwClear"] / 2 + 2.0    # cap screws on the diagonal
     if s_off + p["screwClear"] / 2 + 2 > Sc / 2:
-        raise ParamError(f"cap is too small for the board: make it at least {2 * (s_off + p['screwClear'] / 2 + 2):.0f}")
+        least = math.ceil(2 * (s_off + p["screwClear"] / 2 + 2))
+        raise ParamError(f"cap is too small for the board: make it at least {least}", fix={"set": {"capSize": least}})
     m_off = Sb / 2 - max(p["mountD"] / 2 + 3, p["flange"] / 2)
     chamberD = max(p["headAC"], p["magD"]) + 2
     chamber = p["gap"] - p["cover"] + p["headH"] + p["magT"]      # from the cap's mating face
     if chamber > T - 3:
-        raise ParamError(f"magnet chamber {chamber:.1f} deep leaves under 3 mm of cap: thicker sheet or shorter bolt head")
+        raise ParamError(f"the {T:g} mm sheet is too thin: the magnet chamber is {chamber:.1f} deep and needs 3 mm of cap over it, "
+                         f"so {chamber + 3:.1f} mm or more", fix={"goto": "stock"})
     chD = p["cableD"] + 0.5
     if chD < ctx.tool.diameter:
         chD = ctx.tool.diameter
@@ -105,9 +107,9 @@ def generate(p, ctx):
     for name, d in (("bolt bore", bore), ("link hole", p["linkD"]), ("magnet hole", p["magD"] + 0.1),
                     ("cap screw hole", p["screwClear"]), ("mounting hole", p["mountD"])):
         if d < ctx.tool.diameter + 0.05:
-            raise ParamError(f"{name} Ø{d:g} is smaller than the {ctx.tool.diameter:g} bit: use a smaller bit")
+            raise ParamError(f"{name} Ø{d:g} is smaller than the {ctx.tool.diameter:g} bit: use a smaller bit", fix={"bit": "flat-1/8"})
     if ctx.tool.diameter > 3.6:
-        ctx.warn(f"cap screw pilots are bit-sized ({ctx.tool.diameter:g}): too big for #8 screws, drill 3.2 by hand")
+        ctx.warn(f"cap screw pilots are bit-sized ({ctx.tool.diameter:g}): too big for #8 screws, drill 3.2 by hand", {"bit": "flat-1/8"})
     if r < 0.3:
         raise ParamError("bit too small")
 

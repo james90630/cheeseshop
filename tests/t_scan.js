@@ -152,8 +152,8 @@ I = ids(run(`G21 G90\nG92 X0 Y0\nM3 S18000\nG4 P1000\nG0 Z5\nM30\n`));
 check(I.g92 && I.dwell_long, "G92 and G4 P1000 noted");
 
 // 19. Cheese Shop's own output and any files given: must scan clean
-const dir = process.argv[2];
-if (dir && fs.existsSync(dir)) for (const f of fs.readdirSync(dir).filter(f => /\.(nc|gcode|tap|ngc)$/i.test(f))) {
+const dir = process.argv[2], [share, of] = (process.argv[3] || "1/1").split("/").map(Number);   // "2/3": the 2nd third of the samples
+if (dir && fs.existsSync(dir)) for (const f of fs.readdirSync(dir).filter(f => /\.(nc|gcode|tap|ngc)$/i.test(f)).filter((f, i) => i % of === share - 1)) {
   const text = fs.readFileSync(path.join(dir, f), "utf8"), t0 = Date.now();
   const post = /fluidnc/i.test(f) ? "fluidnc" : /linuxcnc/i.test(f) ? "linuxcnc" : /-mach\./i.test(f) ? "mach" : "grbl";
   r = run(text, { post });

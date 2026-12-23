@@ -9,7 +9,11 @@ FILES = {"file", "image"}  # loaded in the page; stored in the job as objects
 
 class ParamError(ValueError):
     """A setting that can't be cut. `fix`, when given, is a change the page can offer as a button:
-    {"set": {param: value}} | {"bit_under": mm} (a smaller bit) | {"bit": preset} | {"goto": "stock"}."""
+    {"set": {param: value}} | {"bit_under": size} (a smaller bit) | {"bit": key} (a bit of the page's list,
+    KEYS in adapters/feeds.js) | {"bit_size": size} (a flat end mill that size) | {"tool": number} |
+    {"load": param} (its file or picture isn't loaded yet) | {"goto": "stock" | "tools" | "setup"}.
+    A second way out can sit under "or". Job-wide: {"angle": {"tool": n, "to": degrees}} | {"rpm": {"tool": n, "to": rpm}}
+    | {"move": [dx, dy]} (onto the stock) | {"shrink": share} (it is bigger than the stock). Sizes are in the job's units."""
     def __init__(self, msg, fix=None):
         super().__init__(msg)
         self.fix = fix
@@ -21,7 +25,11 @@ SCALED = {"length", "feed"}   # in an inch job these defaults and limits are div
 
 def in_units(spec, units):
     """The op's spec with its millimetre default/min/max turned into the job's units."""
-    if units != "in" or spec.get("type") not in SCALED or spec.get("mm_only"):
+    if units != "in" or spec.get("mm_only"):
+        return spec
+    if spec.get("type") == "points" and spec.get("default"):   # a list of holes
+        return {**spec, "default": [(round(x / INCH, 4), round(y / INCH, 4)) for x, y in parse_points(spec["default"])]}
+    if spec.get("type") not in SCALED:
         return spec
     out = dict(spec)
     for k in ("default", "min", "max"):

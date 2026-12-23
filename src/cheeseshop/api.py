@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json
 from . import ops, post as posts, __version__
-from .core.job import build, JobError
+from .core.job import build, bit_for, JobError
 from .sim.analyze import analyze
 
 
@@ -34,7 +34,9 @@ def require_complete(result, acknowledge=False):
 def list_ops():
     out = []
     for oid, mod in sorted(ops.registry().items(), key=lambda kv: (kv[1].META["category"], kv[0])):
-        out.append({**mod.META, "params": mod.PARAMS})
+        board = getattr(mod, "THICKNESS", None)   # filled from the Stock step: the page shows the one number
+        params = {**mod.PARAMS, board: {**mod.PARAMS[board], "stock": True}} if board else mod.PARAMS
+        out.append({**mod.META, "bit": bit_for(oid), "params": params})
     return out
 
 
@@ -42,33 +44,59 @@ def list_posts():
     return [{"name": p.name, "label": p.label} for p in posts.POSTS.values()]
 
 
-def stock_warnings(job, cb):
-    """Cuts (tool centre, feed moves) that run off the stock set in the Stock step, or deep into
-    the spoilboard under it. Silent while the stock size / thickness isn't set. A tool centre may
-    run its radius + 1.5 mm past the edge without a warning: outlines and facing do that on purpose."""
+def stock_warnings(job, cuts, bounds):
+    """Steps that cut off the stock set in the Stock step, or deep into the spoilboard under it: [(text, step, fix)].
+    Silent while the stock size / thickness isn't set. A tool centre may run its radius + 1.5 mm past the edge
+    without a warning (outlines and facing do that on purpose); a V-bit or a drill, whose centre is the cut, 1.5 mm.
+    Flip pins go into the spoilboard on purpose too.
+    cuts: what each step cuts with (tp.cuts); bounds: where its tool went (analyze's step_bounds)."""
     out = []
-    if not cb:
-        return out
-    tol = max((float(t.get("diameter") or 0) / 2 for t in (job.get("tools") or {}).values()), default=0) + 1.5
-    sw, sd, st = (float(job.get(k) or 0) for k in ("stock_w", "stock_d", "stock_t"))
-    if sw > 0 and sd > 0:
-        zero = job.get("zero", "front-left")
-        zx = sw / 2 if zero == "centre" else sw if zero.endswith("right") else 0.0
-        zy = sd / 2 if zero == "centre" else sd if zero.startswith("back") else 0.0
-        x0, y0, x1, y1 = -zx, -zy, sw - zx, sd - zy
-        over = max(x0 - cb["min"][0], cb["max"][0] - x1, y0 - cb["min"][1], cb["max"][1] - y1)
-        if over > tol:
-            out.append(f"cuts run up to {over:.1f} mm off the {sw:g} x {sd:g} stock (X {cb['min'][0]:g} to {cb['max'][0]:g}, "
-                       f"Y {cb['min'][1]:g} to {cb['max'][1]:g}) - check the positions or the stock size")
-    if st > 0 and -cb["min"][2] > st + 2 + 1e-6:
-        out.append(f"cuts reach Z{cb['min'][2]:g}, {-cb['min'][2] - st:.1f} mm below the {st:g} mm stock - into the spoilboard")
+    u, k = ("in", 1 / 25.4) if job.get("units") == "in" else ("mm", 1.0)
+    dp = 1 if k == 1 else 2
+    sw, sd, st = (float(job.get(n) or 0) for n in ("stock_w", "stock_d", "stock_t"))
+    x0, y0 = corner(job)
+    by_step = {c["step"]: c for c in cuts}
+    for b in bounds:
+        c, lo, hi = by_step.get(b["step"]), b["min"], b["max"]
+        if c is None:
+            continue
+        r = c["radius"] if c["kind"] in ("flat", "ball") else 0.0
+        tol = r + 1.5 * k
+        if sw > 0 and sd > 0:
+            over = max(x0 - lo[0], hi[0] - (x0 + sw), y0 - lo[1], hi[1] - (y0 + sd))
+            if over > tol:
+                w, d = hi[0] - lo[0] + 2 * r, hi[1] - lo[1] + 2 * r
+                if w - 2 * r <= sw + 2 * tol and d - 2 * r <= sd + 2 * tol:
+                    text = f"cuts run up to {over:.{dp}f} {u} off the {sw:g} x {sd:g} stock (X {lo[0]:g} to {hi[0]:g}, Y {lo[1]:g} to {hi[1]:g})"
+                    fix = {"move": [_onto(lo[0] - r, hi[0] + r, x0, sw), _onto(lo[1] - r, hi[1] + r, y0, sd)]}
+                else:
+                    text = f"it needs {w:.{dp - 1}f} x {d:.{dp - 1}f} {u}, more than the {sw:g} x {sd:g} stock: cuts run up to {over:.{dp}f} {u} off the edge"
+                    fix = {"shrink": round(0.9 * min(sw / w, sd / d), 4)}
+                out.append((f"{c['label']}: {text}", b["step"], fix))
+        below = -lo[2] - st
+        if st > 0 and below > 2 * k + 1e-6 and below > c["spoil"] + 0.5 * k:
+            # a depth typed deeper than the board: the whole board, or part of it for a carving
+            deep = [(n, f) for n, f in (("hole_depth", 1), ("depth", 1), ("maxDepth", 0.6), ("pocketDepth", 0.6))
+                    if not c["thickness"] and float(c["params"].get(n) or 0) > st]
+            fix = {"set": {n: round(st * f, 4) for n, f in deep[:1]}} if deep and not c["params"].get("through") else {"goto": "stock"}
+            out.append((f"{c['label']}: cuts reach Z{lo[2]:g}, {below:.{dp}f} {u} below the {st:g} {u} stock - into the spoilboard",
+                        b["step"], fix))
     return out
+
+
+def _onto(lo, hi, start, size):
+    """How far to move a cut lo..hi so it sits on a stock running size from start (the middle if it is wider)."""
+    if hi - lo >= size:
+        d = start + size / 2 - (lo + hi) / 2
+    else:
+        d = max(0.0, start - lo) or min(0.0, start + size - hi)
+    return round(d, 4)
 
 
 def machine_warnings(job, b):
     """The picked machine (Machine tab) against the job: a job that spans more than the machine's travel
     (rapids included, so it can't fit wherever the zero is), and a tool speed outside its spindle's range.
-    Silent while the travel or the spindle range isn't known (Custom with nothing set)."""
+    Silent while the travel or the spindle range isn't known (Custom with nothing set). [(text, fix)]"""
     out = []
     u = "in" if job.get("units") == "in" else "mm"
     mid = job.get("machine_id") or ""
@@ -78,14 +106,16 @@ def machine_warnings(job, b):
             lim = float(job.get("travel_" + ax.lower()) or 0)
             span = b["max"][i] - b["min"][i]
             if lim > 0 and span > lim + 1e-6:
-                out.append(f"the job spans {span:.1f} {u} in {ax}, more than {name + "'s" if name != "the machine" else "the machine's"} {lim:g} {u} of {ax} travel - it can't fit on the machine")
+                out.append((f"the job spans {span:.1f} {u} in {ax}, more than {name + "'s" if name != "the machine" else "the machine's"} {lim:g} {u} of {ax} travel - it can't fit on the machine",
+                            {"goto": "setup"}))
     lo, hi = float(job.get("spindle_min") or 0), float(job.get("spindle_max") or 0)
     if hi > 0:
         used = {str(s.get("tool")) for s in job.get("steps") or [] if s.get("enabled", True)}
         for n, t in sorted((job.get("tools") or {}).items()):
             rpm = float(t.get("rpm") or 0)
             if str(n) in used and rpm > 0 and (rpm > hi * 1.001 or rpm < lo * 0.999):
-                out.append(f"T{n} is set to {rpm:g} rpm; {name + "'s" if name != "the machine" else "the machine's"} spindle runs {f"{lo:g} to " if lo > 0 else "up to "}{hi:g} rpm - change the tool's rpm")
+                out.append((f"T{n} is set to {rpm:g} rpm; {name + "'s" if name != "the machine" else "the machine's"} spindle runs {f"{lo:g} to " if lo > 0 else "up to "}{hi:g} rpm - change the tool's rpm",
+                            {"rpm": {"tool": int(n), "to": hi if rpm > hi else lo}}))
     return out
 
 
@@ -151,17 +181,20 @@ def run_job(job: dict, post_name: str = "grbl"):
                 if lim and (a["bounds"]["min"][i] < lim[0] or a["bounds"]["max"][i] > lim[1]):
                     warnings.append(f"{ax} travel {a['bounds']['min'][i]:g} to "
                                     f"{a['bounds']['max'][i]:g} exceeds machine limits {lim}")
-        warnings += stock_warnings(job, a.get("cut_bounds"))
-        warnings += machine_warnings(job, a.get("bounds"))
+        fixes = dict(getattr(tp, "fixes", {}))   # warning text -> {step, fix}: what the page offers as a button
+        limits = machine_warnings(job, a.get("bounds"))
+        checks = stock_warnings(job, getattr(tp, "cuts", []), a.get("step_bounds", [])) + [(w, None, fx) for w, fx in limits]
+        fixes.update({w: {"step": n, "fix": fx} for w, n, fx in checks})
+        warnings += [w for w, *_ in checks]
         return {"ok": True, "gcode": gcode, "lines": gcode.count("\n"),
-                "warnings": warnings, "notes": getattr(tp, "notes", []),
+                "warnings": warnings, "warning_fixes": fixes, "notes": getattr(tp, "notes", []),
                 "step_errors": getattr(tp, "step_errors", []), "incomplete": omitted,
                 "export_notice": incomplete_notice(omitted) if omitted else "", "step_boxes": getattr(tp, "step_boxes", []),
                 "targets": getattr(tp, "targets", []),
                 "step_times": step_times(tp, float(job.get("rapid_rate", 3000))), **a}
     except (JobError, KeyError, ValueError) as e:
-        return {"ok": False, "error": str(e.args[0] if e.args else e),
-                "fix": getattr(e, "fix", None), "step": getattr(e, "step", None)}
+        return {"ok": False, "error": str(e.args[0] if e.args else e), "fix": getattr(e, "fix", None),
+                "step": getattr(e, "step", None), "step_errors": getattr(e, "step_errors", [])}
 
 
 def split_job(job: dict, post_name: str = "grbl"):

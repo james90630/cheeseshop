@@ -1,5 +1,6 @@
 from ..core.ir import Toolpath
 from ..core.paths import engrave_segments
+from ..core.stock import _reach
 
 META = {"id": "engrave.ruler", "name": "Ruler scale", "category": "Engraving",
         "blurb": "Tick marks along a straight line",
@@ -48,7 +49,21 @@ def segments(p):
     return [((p["x"] + a[0], p["y"] + a[1]), (p["x"] + b[0], p["y"] + b[1])) for a, b in segs]
 
 
+def check_marks(ctx, spacing, p):
+    """Warns when the bit cuts the marks so wide that no wood is left between them."""
+    t = ctx.tool
+    wide = 2 * _reach(t.kind, t.radius, t.angle, p["depth"])
+    if wide < 0.9 * spacing:
+        return
+    said = f"the marks run into each other: T{t.number} cuts them {wide:.3g} {ctx.units} wide and they are {spacing:.3g} apart"
+    if t.kind == "vbit":
+        ctx.warn(said, {"set": {"depth": round(p["depth"] * 0.4 * spacing / wide, 4 if ctx.units == "in" else 2)}})
+    else:
+        ctx.warn(said, {"bit": "v60"})
+
+
 def generate(p, ctx):
     tp = Toolpath()
+    check_marks(ctx, p["spacing"], p)
     engrave_segments(tp, ctx, segments(p), p["depth"], p["stepdown"], p["feed"], p["plunge"])
     return tp

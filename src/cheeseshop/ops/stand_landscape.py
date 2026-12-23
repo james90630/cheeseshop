@@ -160,14 +160,15 @@ def generate(p, ctx):
     for w in G["warnings"]:
         ctx.warn(w)
     if rough and ctx.tool.kind not in ("flat", "drill"):
-        ctx.warn("'cut + rough' is planned for a flat end mill")
+        ctx.warn("'cut + rough' is planned for a flat end mill", {"bit": "flat-1/8"})
     if rough and 2 * r > L.PORT_W + 0.05:
-        raise ParamError(f"the speaker port is {L.PORT_W:g} mm wide: cut it with a {L.PORT_W:g} mm (1/8\") or smaller end mill")
+        raise ParamError(f"the speaker port is {L.PORT_W:g} mm wide: cut it with a {L.PORT_W:g} mm (1/8\") or smaller end mill",
+                         fix={"bit": "flat-1/8"})
     if not rough:
         if ctx.tool.kind == "vbit":
-            raise ParamError("finish the horn with a ball nose (a V-bit can't follow its round section)")
+            raise ParamError("finish the horn with a ball nose (a V-bit can't follow its round section)", fix={"bit": "ball-1/8"})
         if ctx.tool.kind != "ball":
-            ctx.warn("a flat end mill leaves steps in the round horn - finish it with a ball nose")
+            ctx.warn("a flat end mill leaves steps in the round horn - finish it with a ball nose", {"bit": "ball-1/8"})
     Dd, Hh, t, bo = G["D"], G["H"], G["t"], G["bore"]
     mirror = G["side"] == "right"    # seen from the phone, the block's front is on the other side
     placed = travel_order(nest(p, [("grip layer", Dd, Hh), ("horn layer", Dd, Hh)], 2 * r))

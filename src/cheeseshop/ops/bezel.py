@@ -2,6 +2,7 @@ import math
 from ..core.ir import Toolpath
 from ..core.paths import engrave_segments
 from ..core.schema import ParamError
+from .ruler import check_marks
 
 META = {"id": "engrave.bezel", "name": "Dial / bezel ticks", "category": "Engraving",
         "blurb": "Tick marks around a circle",
@@ -36,7 +37,7 @@ def segments(p):
     for k in range(marks):
         L = p["major_len"] if k % p["major_every"] == 0 else p["minor_len"]
         if sgn < 0 and L > R:
-            raise ParamError("inward ticks are longer than the radius")
+            raise ParamError("inward ticks are longer than the radius", fix={"set": {"outward": True}})
         a = math.radians(p["start"] + sw * k / n)
         u, v = math.cos(a), math.sin(a)
         r0, r1 = R, R + sgn * L
@@ -48,5 +49,8 @@ def segments(p):
 
 def generate(p, ctx):
     tp = Toolpath()
+    inner = p["radius"] - (0 if p["outward"] else p["minor_len"])   # where neighbouring marks come closest
+    if inner > 0 and p["divisions"] > 1:   # (lines from the middle meet there anyway)
+        check_marks(ctx, inner * math.radians(abs(p["sweep"])) / p["divisions"], p)
     engrave_segments(tp, ctx, segments(p), p["depth"], p["stepdown"], p["feed"], p["plunge"])
     return tp

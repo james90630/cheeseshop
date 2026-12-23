@@ -10,10 +10,12 @@ The generator engines are read from vendor/ (refresh it from their project folde
 tools/sync_vendor.py); see README.md.
 """
 import os
+import re
 import shutil
 import subprocess
 import time
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 VENDOR = os.environ.get("CHEESESHOP_VENDOR") or os.path.join(HERE, "vendor")
@@ -23,6 +25,23 @@ ENG = os.path.join(OUT, "engines")
 
 def step(*args):
     subprocess.run([sys.executable, *args], check=True)
+
+
+def side_by_side(jobs, env):
+    """Run {name: command} at the same time, on all but two of the cores; each one's output is printed when
+    it ends (and kept in out/logs). The names of those that failed."""
+    logs = os.path.join(OUT, "logs")
+    os.makedirs(logs, exist_ok=True)
+
+    def one(name):
+        t0, log = time.time(), os.path.join(logs, re.sub(r"\W+", "-", name) + ".log")
+        with open(log, "w", encoding="utf-8") as f:
+            rc = subprocess.run(jobs[name], env=env, stdout=f, stderr=subprocess.STDOUT).returncode
+        with open(log, encoding="utf-8", errors="replace") as f:
+            print(f"\n== {name}: {'ok' if rc == 0 else 'FAILED'}, {time.time() - t0:.0f} s\n{f.read().strip()}", flush=True)
+        return rc
+    with ThreadPoolExecutor(max(1, (os.cpu_count() or 4) - 2)) as pool:
+        return [name for name, rc in zip(jobs, pool.map(one, jobs)) if rc]
 
 
 def main():
@@ -59,40 +78,43 @@ def main():
         else:
             print("note: harfbuzzjs is not in out/node_modules, so outline-font lettering is not tested "
                   "(npm install --prefix out harfbuzzjs@1.6.4 adds it)")
-        # the op checks and the scanner's samples run side by side (each takes minutes)
         smp = os.path.join(OUT, "samples")   # the scanner: its cases, then every op's G-code must scan clean
         if os.path.isdir(smp):
             shutil.rmtree(smp)
-        t0 = time.time()
-        with open(os.path.join(OUT, "samples.log"), "w", encoding="utf-8") as slog:
-            ms = subprocess.Popen([sys.executable, os.path.join(HERE, "tests", "mk_samples.py"), x, smp], env=env,
-                                  stdout=slog, stderr=subprocess.STDOUT)
-            ops_rc = subprocess.run([sys.executable, os.path.join(HERE, "tests", "t_ops.py"), x], env=env).returncode
-            ms_rc = ms.wait()
-        # the safety layer: number checks, toolpath validation, export guard, cache keys, nesting, round trip
-        core_rc = subprocess.run([sys.executable, os.path.join(HERE, "tests", "t_core.py"), x], env=env).returncode
-        print(open(os.path.join(OUT, "samples.log"), encoding="utf-8").read().strip())
-        print(f"op checks and samples: {time.time() - t0:.0f} s")
-        if ops_rc or core_rc or ms_rc:
-            raise SystemExit("op checks failed" if ops_rc else "core checks failed" if core_rc else "making the samples failed (out/samples.log)")
-        subprocess.run(["node", os.path.join(HERE, "tests", "t_scan.js"), smp], check=True)
-        subprocess.run(["node", os.path.join(HERE, "tests", "t_resume.js"), smp], check=True)
+        os.makedirs(smp)
+        def test(name, *args):
+            return [shutil.which("node") if name.endswith(".js") else sys.executable, os.path.join(HERE, "tests", name), *args]
+        # the op checks and the scanner's samples take minutes: in shares, side by side with everything else
+        # core checks, the safety layer: number checks, toolpath validation, export guard, cache keys, nesting, round trip
+        jobs = {"core checks": test("t_core.py", x)}
+        jobs.update({f"op checks {k} of 5": test("t_ops.py", x, f"{k}/5") for k in (5, 1, 2, 3, 4)})
+        jobs.update({f"samples {k} of 3": test("mk_samples.py", x, smp, f"{k}/3") for k in (1, 2, 3)})
         # Auto feeds: the shared table (every material, bit, op, machine build, level) and the page
-        subprocess.run(["node", os.path.join(HERE, "tests", "t_feeds.js")], check=True)
+        jobs["feeds table"] = test("t_feeds.js")
         if os.environ.get("HAPPYDOM") or subprocess.run(["node", "-e", "require('happy-dom')"], capture_output=True).returncode == 0:
-            subprocess.run(["node", os.path.join(HERE, "tests", "ui_autofeeds.js"), page], check=True, env=dict(os.environ, PYTHON=sys.executable))
-            subprocess.run(["node", os.path.join(HERE, "tests", "ui_deltool.js"), page], check=True, env=dict(os.environ, PYTHON=sys.executable))
-            subprocess.run(["node", os.path.join(HERE, "tests", "ui_deltool.js"), page], check=True, env=dict(os.environ, PYTHON=sys.executable))
+            jobs["page: auto feeds"] = test("ui_autofeeds.js", page)
+            jobs["page: tools"] = test("ui_deltool.js", page)
+            # every operation tapped from its button: on no stock, a small, an inch, a thin and a big one; then the fix buttons
+            jobs.update({f"page: operations, {part}": test("ui_ops.js", page, part) for part in ("none", "mm", "inch", "thin", "big", "flows")})
         else:
-            print("note: happy-dom is not installed, so the Auto feeds and tool delete page flows are not tested (npm install --prefix out happy-dom@15, then set HAPPYDOM=out/node_modules/happy-dom)")
-    # the scanner on its own: a page for GitHub Pages and the Claude artifact
-    step(os.path.join(HERE, "tools", "mk_scanner.py"), page, os.path.join(OUT, "gscan.html"), os.path.join(OUT, "gscan-artifact.html"))
-    if "--test" in sys.argv:
+            print("note: happy-dom is not installed, so the Auto feeds, tools and operations of the page are not tested (npm install --prefix out happy-dom@15, then set HAPPYDOM=out/node_modules/happy-dom)")
         # the machine picker on the full page, when jsdom is installed
         if os.environ.get("JSDOM") or subprocess.run(["node", "-e", "require('jsdom')"], capture_output=True).returncode == 0:
-            subprocess.run(["node", os.path.join(HERE, "tests", "ui_machine.js"), page], check=True, env=dict(os.environ, PYTHON=sys.executable))
+            jobs["page: machine picker"] = test("ui_machine.js", page)
         else:
             print("note: jsdom is not installed, so the machine picker is not tested (npm install --prefix out jsdom, then set JSDOM=out/node_modules/jsdom)")
+        t0 = time.time()
+        bad = side_by_side(jobs, dict(env, PYTHON=sys.executable))
+        if not any(name.startswith("samples") for name in bad):
+            after = {f"scanner {k} of 4": test("t_scan.js", smp, f"{k}/4") for k in (1, 2, 3, 4)}
+            after["resume"] = test("t_resume.js", smp)
+            bad += side_by_side(after, env)
+            jobs.update(after)
+        print(f"tests: {len(jobs)} in {time.time() - t0:.0f} s, " + (f"FAILED: {', '.join(bad)}" if bad else "all passed"))
+        if bad:
+            raise SystemExit(1)
+    # the scanner on its own: a page for GitHub Pages and the Claude artifact
+    step(os.path.join(HERE, "tools", "mk_scanner.py"), page, os.path.join(OUT, "gscan.html"), os.path.join(OUT, "gscan-artifact.html"))
     if "--release" in sys.argv:
         shutil.copy2(page, os.path.join(HERE, "cheeseshop.html"))
         shutil.copy2(os.path.join(OUT, "gscan.html"), os.path.join(HERE, "gscan.html"))

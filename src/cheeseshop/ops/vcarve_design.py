@@ -51,15 +51,21 @@ for _k, _w in WHEN.items():
     PARAMS[_k]["when"] = _w
 
 
-def vbit_angle(p, ctx):
+def vbit_angle(p, ctx, what="this"):
     a = p["angle"] or ctx.tool.angle
     if not a:
-        raise ParamError(f"set the V-bit angle here, or make T{ctx.tool.number} a V-bit with its angle (Tools)",
+        raise ParamError(f"{what} is cut with a V-bit, and T{ctx.tool.number} is a {BIT_NAME.get(ctx.tool.kind, 'flat end mill')}",
                          fix={"bit": "v60"})
     return a
 
 
+BIT_NAME = {"flat": "flat end mill", "ball": "ball nose", "drill": "drill"}
+
+
 def generate(p, ctx):
-    q = dict(p, safeZ=ctx.safe_z, toolDia=ctx.tool.diameter, angle=vbit_angle(p, ctx))
-    r = E.call("vcarve", q)
+    angle = vbit_angle(p, ctx, "a V-carve")
+    if p["source"] == "file" and not p["file"]:
+        raise ParamError("load an SVG or DXF drawing to carve, or pick a built-in ornament under Shapes", fix={"load": "file"})
+    q = dict(p, safeZ=ctx.safe_z, toolDia=ctx.tool.diameter, angle=angle)
+    r = E.call("vcarve", q, [("too big to cut", {"set": {"fitWidth": 200}})])
     return E.finish(r, ctx, E.pick(r))

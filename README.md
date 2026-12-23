@@ -19,8 +19,9 @@ code: [`qr/gscan-qr-card.png`](qr/gscan-qr-card.png), [`qr/cheeseshop-qr-card.pn
 
 ## Using it
 
-Version 1.10.4 is the 0.8 layout (the one with the best feel) with the later safety and machine
-work underneath. Each step shows only the fields its current choices use, the Machine tab stays lit until you pick your machine, and you pick it by make and model (31 machines, or Custom). Older pages stay in [`archive/`](archive/): 0.8.0, 0.9.0 and 0.18.0.
+The layout is 0.8's (the one with the best feel) with the later safety and machine work underneath.
+Tap an operation and it comes with a bit that suits it, on the middle of your stock; when something is
+wrong the step says what, with a button that puts it right. Each step shows only the fields its current choices use, the Machine tab stays lit until you pick your machine, and you pick it by make and model (31 machines, or Custom). Older pages stay in [`archive/`](archive/): 0.8.0, 0.9.0 and 0.18.0.
 
 1. **Stock**: the block you are cutting (width, depth, thickness) and where X0 Y0 is on it (Z0 is
    its top). The preview draws it, every op that needs a thickness uses it, and a cut that runs
@@ -160,7 +161,7 @@ The page is generated from the files here; it needs Python 3 (and Node.js for th
 
 ```sh
 python build.py              # -> out/cheeseshop.html
-python build.py --test       # + end-to-end op tests (Node.js runs the bundled JS engines)
+python build.py --test       # + every test, side by side (Node.js runs the bundled JS engines); logs in out/logs
 python build.py --release    # + copies the build to ./cheeseshop.html
 python tests/ui_flow.py out/cheeseshop.html   # browser check (pip install playwright; uses Edge)
 python tests/ui_lettering.py out/cheeseshop.html   # lettering and the font picker in the browser
@@ -173,7 +174,7 @@ python tests/ui_lettering.py out/cheeseshop.html   # lettering and the font pick
 | `adapters/` | JavaScript glue for the bundled generators (`scrollframe.js` is the scroll-frame generator, `horncarve.js` the stand's 3D horn carving, `csengine.js` the engine registry, `gscan.js` the G-code scanner, `fontlib.js` + `lettering.js` fonts and lettering). |
 | `vendor/` | The generator engines the page bundles (box panels, V-bit box, phone stand, image carve, V-Carve Studio). Refresh with `python tools/sync_vendor.py [projects folder]`. |
 | `tools/` | Build steps: `mk_boxes.py`, `mk_groups.py` (engines), `mk_html.py` (puts `src/page`, the Python package and the engines into one page), `mk_fontlist.py` (the font catalogue), `mk_fontlib.py` (built-in single-line fonts), `mk_scanner.py` (the scanner-only page), `extract.py` (page → folder for tests); `gcode_model.py` + `gcode_model.html` (G-code → 3D model and its viewer; not part of the build). |
-| `tests/` | `t_scan.js` + `mk_samples.py` (scanner checks; every op's G-code must scan clean), `ui_scan.py` (scanner in the browser), `t_ops.py` (op checks), `ui_flow.py` (browser flow), `diagnose.py` (air cuts / wasted moves), `vc_dupes.js`, `frame_view.js`, `probe.js`, and helpers. |
+| `tests/` | `t_scan.js` + `mk_samples.py` (scanner checks; every op's G-code must scan clean), `ui_scan.py` (scanner in the browser), `t_ops.py` (op checks), `t_core.py` (safety layer), `t_feeds.js` (feeds table), `ui_ops.js` (every op tapped in the page, and the fix buttons), `ui_flow.py` (browser flow), `diagnose.py` (air cuts / wasted moves), `vc_dupes.js`, `frame_view.js`, `probe.js`, and helpers. |
 | `out/` | Build output (ignored by git). |
 
 How it stays quick: Python runs in a **Web Worker** built from the page's own scripts (falling

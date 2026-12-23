@@ -51,6 +51,7 @@ def pins(tp, ctx, p, x_left, x_right, y, T):
         raise ParamError(f"the Ø{d:g} flip pins are smaller than the {ctx.tool.diameter:g} bit",
                          fix={"set": {"pin_d": round(ctx.tool.diameter + 1, 2)}})
     so = p["stepover"]
+    ctx.spoil = max(ctx.spoil, p["pin_spoil"])
     for x in (x_left - p["pin_off"] - d / 2, x_right + p["pin_off"] + d / 2):
         q = dict(cx=x, cy=y, diameter=d, depth=T + p["pin_spoil"], stepdown=p["stepdown"], stepover=so,
                  feed=p["feed"], plunge=p["plunge"], direction=p["direction"])

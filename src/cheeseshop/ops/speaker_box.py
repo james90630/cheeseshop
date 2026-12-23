@@ -359,7 +359,8 @@ def nest(p, panels, kerf):
                         best = (score, fx, fy, sw, sh, rot)
         if best is None:
             raise ParamError(f"the panels don't all fit on the {p['sheetW']:g} x {p['sheetH']:g} sheet (no room for the {name} "
-                             f"panel, {a:.0f} x {b:.0f}) - use a bigger sheet or cut fewer panels per job ('Cut')")
+                             f"panel, {a:.0f} x {b:.0f}) - use a bigger sheet or cut fewer panels per job ('Cut')",
+                             fix={"goto": "stock"})
         _, x, y, sw, sh, rot = best
         out.append((name, x + kerf, y + kerf, a, b, rot))
         # split every free rectangle the new panel overlaps, then drop the ones inside others

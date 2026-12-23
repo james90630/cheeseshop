@@ -3,36 +3,76 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from dataclasses import replace
-from .ir import Toolpath, validate as validate_moves
+from .ir import Toolpath, Rapid, Feed, Arc, validate as validate_moves
 from .context import Ctx, Tool
-from .schema import validate, ParamError
+from .schema import validate, ParamError, SCALED, INCH
 from .numeric import check_job, NumericError
 from . import arcfit, engage, nest, stock
 from .. import ops, __version__
 
 
 class JobError(ValueError):
-    """The job can't make any G-code. `fix` as for ParamError; `step` = the step it is about."""
-    def __init__(self, msg, fix=None, step=None):
+    """The job can't make any G-code. `fix` as for ParamError; `step` = the step it is about;
+    `step_errors` = every step's own error, when it is the steps that failed."""
+    def __init__(self, msg, fix=None, step=None, step_errors=()):
         super().__init__(msg)
         self.fix = fix
         self.step = step
+        self.step_errors = list(step_errors)
 
 
 BIT_TYPES = ("flat", "ball", "vbit", "drill")
-# bits each op is meant for; anything else gets a warning (ops not listed: flat end mills)
-BITS = {"vcarve.design": {"vbit"}, "vcarve.inlay": {"vbit", "flat"}, "frame.scroll": {"vbit"}, "box.vmitre": {"vbit"},
-        "relief.image": {"flat", "ball", "vbit"},
-        "surface.dome": {"flat", "ball"}, "stand.landscape": {"flat", "ball"},
-        "engrave.bezel": set(BIT_TYPES), "engrave.ruler": set(BIT_TYPES), "test.grid": set(BIT_TYPES),
-        "path.arc": {"flat", "ball", "vbit"}, "slot.line": {"flat", "ball", "vbit"},
-        "drill.points": {"flat", "drill"}, "drill.grid": {"flat", "drill"}, "drill.boltcircle": {"flat", "drill"},
-        "drill.grill": {"flat", "drill"}, "guitar.electric": {"flat", "ball"},
-        "text.lettering": {"vbit", "ball", "flat"}, "edge.profile": {"vbit", "ball", "flat"},
-        "thread.mill": {"flat", "ball"}, "project.board": {"flat", "ball"}, "surface.flutes": {"ball", "vbit", "flat"},
-        "surface.texture": {"ball", "vbit", "flat"}}
+# The bit each op is cut with. types: what it takes, best first (any other type gets a warning with a button
+# that changes it). add: the bit the page puts on a new step when no tool of the job fits (a key of the page's
+# bit list, KEYS in adapters/feeds.js). A new step takes only the best type, or with any=True whichever of the
+# types the job has. max: the widest bit that fits the op as it opens (mm). angle: the only V angle that fits.
+# widest: of the bits that fit, the widest is the best. Ops not listed: a flat end mill.
+BIT_FOR = {
+    "text.lettering": {"types": ("vbit", "ball", "flat"), "add": "v60"},
+    "vcarve.design": {"types": ("vbit",), "add": "v60"},
+    "vcarve.inlay": {"types": ("vbit", "flat"), "add": "v60"},
+    "frame.scroll": {"types": ("vbit",), "add": "v60"},
+    "engrave.ruler": {"types": ("vbit", "flat", "ball", "drill"), "add": "v60"},
+    "engrave.bezel": {"types": ("vbit", "flat", "ball", "drill"), "add": "v60"},
+    "box.vmitre": {"types": ("vbit",), "add": "v90", "angle": 90},
+    "surface.dome": {"types": ("ball", "flat"), "add": "ball-1/4"},
+    "relief.image": {"types": ("ball", "flat", "vbit"), "add": "ball-1/8"},
+    "facing.zigzag": {"types": ("flat",), "add": "flat-1/4", "widest": True},
+    "stand.phone": {"types": ("flat",), "add": "flat-1/8", "max": 6},
+    "stand.landscape": {"types": ("flat", "ball"), "add": "flat-1/8", "max": 3.2},
+    "marine.rudder_sensor": {"types": ("flat",), "add": "flat-1/8", "max": 3.6},
+    "pocket.counterbore": {"types": ("flat",), "add": "flat-1/4", "max": 6.5},
+    "guitar.electric": {"types": ("flat", "ball"), "add": "flat-1/4"},
+    "drill.points": {"types": ("drill", "flat"), "add": "drill-1/8", "any": True},
+    "drill.grid": {"types": ("drill", "flat"), "add": "drill-1/8", "any": True},
+    "drill.boltcircle": {"types": ("drill", "flat"), "add": "drill-1/8", "any": True},
+    "drill.grill": {"types": ("drill", "flat"), "add": "drill-1/8", "any": True, "max": 4.5},
+    "slot.line": {"types": ("flat", "ball", "vbit"), "add": "flat-1/4", "any": True, "max": 13},
+    "path.arc": {"types": ("flat", "ball", "vbit"), "add": "flat-1/4", "any": True, "max": 13},
+    "test.grid": {"types": ("flat", "ball", "vbit", "drill"), "add": "flat-1/4", "any": True, "max": 13},
+    # not in this version (ops/__init__.py OFF)
+    "edge.profile": {"types": ("vbit", "ball", "flat"), "add": "v90"},
+    "thread.mill": {"types": ("flat", "ball"), "add": "flat-1/4"},
+    "project.board": {"types": ("flat", "ball"), "add": "flat-1/4"},
+    "surface.flutes": {"types": ("ball", "vbit", "flat"), "add": "ball-1/4"},
+    "surface.texture": {"types": ("ball", "vbit", "flat"), "add": "ball-1/4"},
+}
+FLAT_ONLY = {"types": ("flat",), "add": "flat-1/4", "max": 13}   # not a surfacing bit
 BIT_NAME = {"flat": "flat end mill", "ball": "ball nose", "vbit": "V-bit", "drill": "drill"}
+
+
+def bit_for(op_id):
+    return BIT_FOR.get(op_id, FLAT_ONLY)
+
+
+# Ops that are plain geometry, the same in any unit: an inch job runs them in inches. Every other op (the
+# generators, the boat parts, anything with a size or a tolerance in millimetres built in) is worked out in
+# millimetres and its moves turned into inches, so an inch job cuts what the same job in mm cuts.
+ANY_UNIT = {"pocket.rect", "pocket.circle", "pocket.counterbore", "profile.rect", "slot.line", "path.arc", "facing.zigzag",
+            "drill.points", "drill.grid", "drill.boltcircle", "drill.grill", "engrave.ruler", "engrave.bezel",
+            "surface.dome", "test.grid"}
 
 
 def tools_from(job):
@@ -50,7 +90,7 @@ def tools_from(job):
         if tools[n].diameter <= 0:
             raise JobError(f"tool T{n}: diameter must be greater than 0")
         if kind == "vbit" and not 0 < tools[n].angle < 180:
-            raise JobError(f"tool T{n}: a V-bit needs its included angle (e.g. 60 or 90)")
+            raise JobError(f"tool T{n}: a V-bit needs its included angle (e.g. 60 or 90)", fix={"angle": {"tool": n, "to": 60}})
     if not tools:
         raise JobError("the job has no tools")
     return tools
@@ -88,6 +128,87 @@ def replicate(sub, nx, ny, px, py, safe_z):
             if out.moves:
                 out.rapid(z=safe_z)
             out.extend(c)
+    return out
+
+
+def _drawing_units(v):
+    """A drawing for an inch job. The generators read drawings in millimetres, and a DXF that doesn't say
+    its units counts as drawn in the job's: here it is marked as inches. (An SVG always has its size.)"""
+    t = v.get("text") if isinstance(v, dict) else None
+    if not t or v.get("shapes") or not str(v.get("name", "")).lower().endswith(".dxf"):
+        return v
+    m = re.search(r"\$INSUNITS\s*\n\s*70\s*\n\s*(\d+)", t)
+    if m and int(m.group(1)) in (1, 2, 4, 5, 6):
+        return v
+    if m:
+        t = t[:m.start(1)] + "1" + t[m.end(1):]
+    else:
+        t = "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n1\n0\nENDSEC\n" + t
+    return dict(v, text=t)
+
+
+def _mm_params(mod, params, raw):
+    """An inch step's settings in millimetres. A field left alone gets the op's own millimetre default."""
+    out = {}
+    for k, v in params.items():
+        spec = mod.PARAMS[k]
+        t = spec["type"]
+        if t in SCALED and not spec.get("mm_only"):
+            left = raw.get(k) in (None, "") and v == round(spec.get("default", 0) / INCH, 4)
+            v = float(spec["default"]) if left else v * INCH
+        elif t == "points":
+            v = [(x * INCH, y * INCH) for x, y in v]
+        elif t == "file":
+            v = _drawing_units(v)
+        out[k] = v
+    return out
+
+
+def _mm_fix(mod, fix):
+    """A fix worked out in millimetres, for an inch job."""
+    if not fix:
+        return fix
+    out = dict(fix)
+    if "set" in out:
+        out["set"] = {k: round(v / INCH, 4) if mod.PARAMS.get(k, {}).get("type") in SCALED and isinstance(v, (int, float)) else v
+                      for k, v in out["set"].items()}
+    for k in ("bit_under", "bit_size"):
+        if k in out:
+            out[k] = round(out[k] / INCH, 4)
+    return out
+
+
+def _mm_text(msg):
+    return f"{msg} (sizes in mm)" if re.search(r"\d", str(msg)) else str(msg)
+
+
+def _generate_mm(mod, params, raw, ctx):
+    """mod.generate for an inch job: settings, bit and heights go in as millimetres, the moves come back in inches."""
+    t = ctx.tool
+    mc = Ctx(tool=replace(t, diameter=t.diameter * INCH, feed=t.feed * INCH, plunge=t.plunge * INCH), units="mm",
+             safe_z=ctx.safe_z * INCH, clearance=ctx.clearance * INCH, top=ctx.top * INCH, direction=ctx.direction,
+             prev=[dict(a, box=tuple(v * INCH for v in a["box"])) for a in ctx.prev])
+    try:
+        sub = mod.generate(_mm_params(mod, params, raw), mc)
+    except ParamError as e:
+        raise ParamError(_mm_text(e), fix=_mm_fix(mod, e.fix)) from e
+    k = 1 / INCH
+    f = lambda v: None if v is None else v * k
+    out = Toolpath()
+    for m in sub.moves:
+        if m.kind == "feed":
+            m = Feed(f(m.x), f(m.y), f(m.z), m.f * k)
+        elif m.kind == "rapid":
+            m = Rapid(f(m.x), f(m.y), f(m.z))
+        elif m.kind == "arc":
+            m = Arc(m.x * k, m.y * k, f(m.z), m.i * k, m.j * k, m.cw, m.f * k)
+        out.moves.append(m)
+    out.x, out.y, out.z = f(sub.x), f(sub.y), f(sub.z)
+    for w in mc.warnings:
+        ctx.warn(_mm_text(w), _mm_fix(mod, mc.fixes.get(w)))
+    ctx.notes += [_mm_text(n) for n in mc.notes]
+    ctx.targets += [{"z": g["z"] * k, "polys": [[[x * k, y * k] for x, y in poly] for poly in g["polys"]]} for g in mc.targets]
+    ctx.spoil = max(ctx.spoil, mc.spoil * k)
     return out
 
 
@@ -211,6 +332,7 @@ def build(job: dict):
         raise JobError("add an operation to generate G-code")
     step_errors = []
     targets = []   # what pocketing steps mean to clear, for the preview's uncut check
+    extra = {"fixes": {}, "cuts": []}   # warning text -> {step, fix}; what each step cuts with
 
     for idx, step in enumerate(job.get("steps", []), 1):
         if not step.get("enabled", True):
@@ -223,7 +345,7 @@ def build(job: dict):
         label = f"step {idx} ({mod.META['name']})"
         try:
             cut = _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direction, spinup,
-                        stock_t, areas, warnings, notes, occupied, spans, stock_wd, arc_tol, slot, targets)
+                        stock_t, areas, warnings, notes, occupied, spans, stock_wd, arc_tol, slot, targets, extra)
         except (ValueError, KeyError, TypeError) as e:   # ParamError is a ValueError
             msg = e.args[0] if e.args else e
             step_errors.append({"step": idx, "name": mod.META["name"], "error": f"{label}: {msg}", "fix": getattr(e, "fix", None)})
@@ -233,13 +355,15 @@ def build(job: dict):
 
     if len(step_errors) == len(steps):   # nothing to cut: the first step's error is the job's
         e = step_errors[0]
-        raise JobError(e["error"], fix=e["fix"], step=e["step"])
+        raise JobError(e["error"], fix=e["fix"], step=e["step"], step_errors=step_errors)
     _finish(job, tp, notes, spans, areas, step_errors, targets)
+    tp.fixes, tp.cuts = extra["fixes"], extra["cuts"]
     return tp, warnings
 
 
 def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direction, spinup,
-          stock_t, areas, warnings, notes, occupied, spans, stock_wd=(0.0, 0.0), arc_tol=0.0, slot=1.0, targets=None):
+          stock_t, areas, warnings, notes, occupied, spans, stock_wd=(0.0, 0.0), arc_tol=0.0, slot=1.0, targets=None,
+          extra=None):
     """Adds one step's moves to tp; returns the tool now in the spindle. Raises ParamError (and
     adds nothing to tp) when the step can't be cut."""
     tn = int(step.get("tool", 1))
@@ -262,15 +386,26 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
     if params.get("rest_prev"):
         earlier_moves = list(tp.moves)
         ctx.earlier = lambda z, tol, cell: stock.cleared(earlier_moves, tools, ctx.top, z, tol, cell)
+    in_mm = units == "in" and mod.META["id"] not in ANY_UNIT
+    raw = step.get("params") or {}
     # an unchanged step (same op, settings, tool, units, heights - and the steps above, for an op that
     # fits itself round them) is not generated again: editing one step reruns only that step
     key = _digest(mod.META["id"], params, vars(tool), units, safe_z, clearance, direction,
+                  sorted(k for k in raw if raw[k] not in (None, "")) if in_mm else None,
                   areas if getattr(mod, "USES_PREV", False) else None,
                   stock_wd if params.get("fill") else None, arc_tol, slot,
                   [k for k, *_ in spans] if params.get("rest_prev") else None)
     hit = _STEPS.get(key)
     if hit is None:
-        sub = mod.generate(params, ctx)   # before anything goes into tp, so a failing step leaves no trace
+        try:   # before anything goes into tp, so a failing step leaves no trace
+            sub = _generate_mm(mod, params, raw, ctx) if in_mm else mod.generate(params, ctx)
+        except ParamError as e:
+            least = mod.PARAMS[mod.THICKNESS].get("min") or 0 if getattr(mod, "THICKNESS", None) else 0
+            least = least / INCH if units == "in" else least
+            if 0 < stock_t < least - 1e-9 and "too thin" not in str(e):   # the board is the reason, whatever the op says
+                raise ParamError(f"the {stock_t:g} {units} stock is too thin for this, it needs {least:.3g} {units} or more ({e})",
+                                 fix={"goto": "stock"}) from e
+            raise
         mx = my = 0.0   # the Origin move, and then where each copy goes
         if params.get("place", "as set") != "as set":
             box = cut_box(sub, tool.radius)
@@ -320,7 +455,8 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
         aims = [{"z": t["z"], "polys": [[_turn(x + mx, y + my, q, dx, dy) for x, y in poly] for poly in t["polys"]]}
                 for t in ctx.targets for q, dx, dy in copies]
         hit = (list(sub.moves), (sub.x, sub.y, sub.z), list(ctx.warnings), list(ctx.notes),
-               cut_cells(sub, ctx.top, tool.radius, CELL if units == "mm" else CELL / 25.4), cut_box(sub, tool.radius), aims)
+               cut_cells(sub, ctx.top, tool.radius, CELL if units == "mm" else CELL / 25.4), cut_box(sub, tool.radius), aims,
+               dict(ctx.fixes), ctx.spoil)
         if len(_STEPS) >= 48:
             _STEPS.pop(next(iter(_STEPS)))
         _STEPS[key] = hit
@@ -343,10 +479,16 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
     cells, box = hit[4], hit[5]
     if targets is not None:
         targets += [dict(t, step=idx) for t in hit[6]]
-    ok_bits = BITS.get(mod.META["id"], {"flat"})
-    if tool.kind not in ok_bits:
-        warnings.append(f"{label}: T{tn} is a {BIT_NAME[tool.kind]}; this operation expects a "
-                        + " or ".join(BIT_NAME[b] for b in sorted(ok_bits)))
+    if extra is None:
+        extra = {"fixes": {}, "cuts": []}
+    extra["cuts"].append({"step": idx, "label": label, "radius": tool.radius, "kind": tool.kind, "params": params, "spoil": hit[8],
+                          "thickness": getattr(mod, "THICKNESS", None)})
+    want = bit_for(mod.META["id"])
+    if tool.kind not in want["types"]:
+        text = (f"{label}: T{tn} is a {BIT_NAME[tool.kind]}; this operation expects a "
+                + " or ".join(BIT_NAME[b] for b in sorted(want["types"])))
+        warnings.append(text)
+        extra["fixes"][text] = {"step": idx, "fix": {"bit": want["add"]}}
     for prev_id, prev_label, prev_cells in occupied:
         if prev_id != mod.META["id"]:
             both = len(cells & prev_cells)
@@ -362,6 +504,7 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
     if box:
         areas.append({"step": idx, "name": mod.META["name"], "box": box})
     warnings += [f"{label}: {w}" for w in ctx.warnings]
+    extra["fixes"].update({f"{label}: {w}": {"step": idx, "fix": fx} for w, fx in hit[7].items()})
     notes += [f"{idx}: {n}" for n in ctx.notes]
     return cur
 

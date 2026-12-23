@@ -48,9 +48,11 @@ for _k, _w in WHEN.items():
 def generate(p, ctx):
     q = {k: p[k] for k in PARAMS if k not in ("x", "y", "cube", "plunge")}
     if p["cube"]:
-        q["boxW"] = q["boxH"] = p["boxL"]
+        q["boxW"] = q["boxH"] = p["boxL"]   # (a smaller size offered for the sheet sets all three)
     q.update(plungeFeed=p["plunge"], vbitDia=ctx.tool.diameter, spindle=ctx.tool.rpm, cubeOn=False)
     if ctx.tool.kind == "vbit" and abs(ctx.tool.angle - 90) > 0.5:
-        ctx.warn(f"the mitres are 45°: they need a 90° V-bit, T{ctx.tool.number} is {ctx.tool.angle:g}°")
-    r = E.call("vbox", q)
+        ctx.warn(f"the mitres are 45°: they need a 90° V-bit, T{ctx.tool.number} is {ctx.tool.angle:g}°", {"bit": "v90"})
+    r = E.call_box("vbox", q, ("boxL", "boxW", "boxH"), [("is too thick to trim", {"set": {"skin": 0.3}}),
+                           ("Tab height must be", {"set": {"tabHeight": round(p["stockT"] / 4, 2)}}),
+                           ("No edge long enough for a tab", {"set": {"holdMode": "skin"}})])
     return E.finish(r, ctx, E.pick(r), p["x"], p["y"], safe_above=SAFE)

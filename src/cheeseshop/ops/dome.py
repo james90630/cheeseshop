@@ -49,7 +49,7 @@ def surface(p, r):
     zs = lambda q: Rs - h - math.sqrt(max(0.0, Rs * Rs - q * q))
     if ball:
         if Rs <= r:
-            raise ParamError("dish is too tight for this ball; make it shallower or use a smaller ball")
+            raise ParamError("dish is too tight for this ball; make it shallower or use a smaller ball", fix={"bit_under": 2 * Rs})
         def tip(rho):  # ball center on a sphere of radius Rs - r, and clear of the rim edge
             z = Rs - h - math.sqrt(max(0.0, (Rs - r) ** 2 - rho * rho)) - r
             d = a - rho
@@ -104,11 +104,14 @@ def generate(p, ctx):
         raise ParamError(f"area is smaller than the {ctx.tool.diameter:g} tool", fix={"bit_under": p["diameter"]})
     if p["tip"] == "ball" and getattr(ctx.tool, "kind", "flat") != "ball":
         # computed for a ball, cut with a flat end mill, the bit's corners would dig in: plan for a flat
-        ctx.warn(f"Bit end is ball but T{ctx.tool.number} is a {getattr(ctx.tool, 'kind', 'flat')} bit: computed as flat")
+        ctx.warn(f"Bit end is ball but T{ctx.tool.number} is a {getattr(ctx.tool, 'kind', 'flat')} bit: computed as flat",
+                 {"set": {"tip": "flat"}})
         p = {**p, "tip": "flat"}
+    elif p["tip"] == "flat" and getattr(ctx.tool, "kind", "flat") == "ball":
+        ctx.warn(f"T{ctx.tool.number} is a ball nose but Bit end says flat: the curve comes out wrong", {"set": {"tip": "ball"}})
     tip, R = surface(p, r)
     if R <= 1e-6:
-        raise ParamError("no room to move the tool inside the area")
+        raise ParamError("no room to move the tool inside the area", fix={"bit_under": p["diameter"] * 0.6})
     cx, cy, f = p["cx"], p["cy"], p["feed"]
     cw = not c.climb(p, ctx)
     outward = p["shape"] == "dome"  # start where the surface is highest: no plunge needed

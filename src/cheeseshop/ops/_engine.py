@@ -45,8 +45,9 @@ def _engines_dir():
 _CALLS = {}
 
 
-def call(name, params):
-    """Run engine `name`; returns its result dict. Raises ParamError with the engine's errors."""
+def call(name, params, fixes=()):
+    """Run engine `name`; returns its result dict. Raises ParamError with the engine's errors.
+    fixes: (text in the error, fix) pairs; the first that matches goes with the error."""
     key = name + json.dumps(params, sort_keys=True)
     r = _CALLS.get(key)
     if r is None:   # an unchanged step skips the engine and the hand-over of its (large) result
@@ -56,8 +57,36 @@ def call(name, params):
                 _CALLS.pop(next(iter(_CALLS)))
             _CALLS[key] = r
     if not r["ok"]:
-        raise ParamError("; ".join(r["errors"]) or f"{name} engine failed")
+        msg = "; ".join(r["errors"]) or f"{name} engine failed"
+        m = re.match(r"font not loaded: (?:\S*/)?(\S+)", msg)
+        if m:
+            msg = f"font not loaded: {m[1]} is fetched from the internet the first time it is used; connect once, or pick a built-in font"
+        raise ParamError(msg, fix=next((fx for text, fx in fixes if text in msg), None))
     return r
+
+
+def call_box(name, params, dims, fixes=()):
+    """call() for the box engines. When the panels don't fit on the sheet, the error says so plainly and its fix
+    is the biggest box of the same shape that does fit (dims: its size settings), or a bigger stock."""
+    try:
+        return call(name, params, fixes)
+    except ParamError as e:
+        m = re.match(r"DOES NOT FIT:\s*(?:Could not place:\s*)?([^\n]*)", str(e))
+        if not m:
+            raise
+    fix = {"goto": "stock"}
+    for f in (0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2):
+        size = {k: 5 * math.floor(params[k] * f / 5) for k in dims}
+        if min(size.values()) < max(25, 3 * params["stockT"]):   # too small to be a box in this board
+            break
+        try:
+            call(name, {**params, **size})
+        except ParamError:
+            continue
+        fix = {"set": {k: v for k, v in size.items() if v != params[k]}, "or": {"goto": "stock"}}
+        break
+    raise ParamError(f"the panels don't all fit on the {params['stockW']:g} x {params['stockH']:g} sheet (no room for {m[1].strip()}): "
+                     "use bigger stock, make the box smaller, or untick panels and cut them from a second sheet", fix=fix)
 
 
 def _raw(name, params):

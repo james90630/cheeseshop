@@ -91,7 +91,7 @@ def analyze(tp, rapid_rate=3000.0, start=(None, None, None), cache=None):
     while the step and the point the tool enters it from stay the same."""
     x, y, z = start
     tool = DEFAULT_TOOL
-    parts = []
+    parts, own = [], []
 
     def run(moves, key=None):
         nonlocal x, y, z, tool
@@ -112,6 +112,7 @@ def analyze(tp, rapid_rate=3000.0, start=(None, None, None), cache=None):
     for key, i0, i1 in (getattr(tp, "spans", None) or []) if cache is not None else []:
         run(tp.moves[i:i0])
         run(tp.moves[i0:i1], key)
+        own.append((key[1], parts[-1]["feed"]))
         i = i1
     run(tp.moves[i:])
 
@@ -124,6 +125,9 @@ def analyze(tp, rapid_rate=3000.0, start=(None, None, None), cache=None):
         "segments": [s for p in parts for s in p["segs"]],
         "bounds": merged("all"),
         "cut_bounds": merged("feed"),
+        # the same for each step ({step, min, max}: the tool's centre, feed moves), from the marks in tp.spans
+        "step_bounds": [{"step": n, "min": [round(v, 4) for v in lo], "max": [round(v, 4) for v in hi]}
+                        for n, (lo, hi) in own if lo[0] != math.inf],
         "time_s": round(sum(p["tf"] + p["tr"] for p in parts) * 60 + sum(p["td"] for p in parts), 1),
         "feed_distance": round(sum(p["dist"] for p in parts), 2),
     }

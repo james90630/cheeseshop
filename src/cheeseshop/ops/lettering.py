@@ -10,6 +10,7 @@ and carved by V-Carve Studio's engine, like the V-carve op."""
 from ..core.schema import ParamError
 from . import _engine as E
 from . import _lettering as L
+from .vcarve_design import vbit_angle
 
 META = {"id": "text.lettering", "name": "Lettering", "category": "Engraving",
         "blurb": "Engrave or carve text in any font",
@@ -60,16 +61,18 @@ def generate(p, ctx):
     engraving = p["mode"] == "engrave" or (p["mode"] == "auto" and single)
     if single and p["mode"] == "vcarve":
         raise ParamError("a single-line font has no outlines to V-carve: set Cut to auto or engrave, "
-                         "or pick an outline font")
+                         "or pick an outline font", fix={"set": {"mode": "auto"}})
     a = p["angle"] or ctx.tool.angle
     if not a:
         if not engraving:
-            raise ParamError(f"set the V-bit angle here, or make T{ctx.tool.number} a V-bit with its angle (Tools)",
-                         fix={"bit": "v60"})
+            vbit_angle(p, ctx, "carved lettering")   # says so, with the button that puts a V-bit in
         a = 90   # engraving on the line: the angle only sizes the width warning
+    if engraving and ctx.tool.kind in ("flat", "drill") and ctx.tool.diameter > p["height"] / 8:
+        ctx.warn(f"T{ctx.tool.number} cuts a line {ctx.tool.diameter:g} wide, too fat for letters {p['height']:g} high: "
+                 "a V-bit engraves them fine", {"bit": "v60"})
     q = L.engine_params(p, res=p["res"])
     q.update({k: p[k] for k in VKEYS})
     q.update(file="", fitWidth=0, angle=a, res=p["res"], safeZ=ctx.safe_z,
              toolDia=ctx.tool.diameter if ctx.tool.kind == "vbit" else 0)
-    r = E.call("vcarve", q)
+    r = E.call("vcarve", q, [("font not loaded", {"set": {"font": {"src": "single", "id": "hershey_script_1"}}})])
     return E.finish(r, ctx, E.pick(r))

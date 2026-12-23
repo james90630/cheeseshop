@@ -31,6 +31,13 @@ for (const [g, mats] of CSFeeds.MATERIALS) for (const [mat] of mats) for (const 
   }
 say(!fails, `${n} bit settings and ${n * OPS.length} step settings: finite, inside the machine's limits`);
 
+// the bits the operations ask for by key (BIT_FOR in core/job.py, and the fixes that go with their messages)
+const fs = require("fs"), PKG = path.join(__dirname, "..", "src", "cheeseshop"), asked = {};
+for (const f of ["core/job.py", ...fs.readdirSync(path.join(PKG, "ops")).filter(x => x.endsWith(".py")).map(x => "ops/" + x)])
+  for (const m of fs.readFileSync(path.join(PKG, f), "utf8").matchAll(/"(?:bit|add)":\s*"([^"]+)"(?:\s+if [^:}]*? else "([^"]+)")?/g)) for (const k of [m[1], m[2]]) if (k) (asked[k] ||= []).push(f);
+const lost = Object.keys(asked).filter(k => !CSFeeds.bitByKey(k)), odd = Object.keys(asked).filter(k => !lost.includes(k) && !k.startsWith({ vbit: "v" }[CSFeeds.bitByKey(k).type] || CSFeeds.bitByKey(k).type));
+say(Object.keys(asked).length >= 6 && !lost.length && !odd.length, `every bit an operation asks for is in the list: ${Object.keys(asked).sort().join(", ")}` + (lost.length || odd.length ? ` - not: ${lost} ${odd}` : ""));
+
 // spot checks against the sources
 const c = { material: "Red oak", level: "standard", mclass: "hobby", rpm_min: 10000, rpm_max: 30000, top: 4000 };
 const r14 = CSFeeds.tool({ d: 6.35, type: "flat", cut: "up", flutes: 2 }, c);

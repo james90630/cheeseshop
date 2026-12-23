@@ -194,7 +194,14 @@ label.chk{flex-direction:row;align-items:center;gap:8px;color:var(--text)}
 .step{border:1px solid var(--line);border-radius:5px;background:var(--panel)}
 .step.off .step-h .name,.step.off .step-h .n,.step.off .step-h .si{opacity:.4}
 .step.bad{border-color:var(--stop)}
-.step-e{color:var(--stop);font-size:12.5px;padding:0 8px 6px}
+.step-m,.job-m{font-size:12.5px;padding:0 8px 6px}
+.step-m:empty,.job-m:empty,.job-m{display:none}
+.step-m .err,.job-m .err{color:var(--stop)}
+.step-m .warn,.job-m .warn{color:var(--gold)}
+.todo{color:var(--text)}
+/* what puts a message right, in one tap */
+.fixit{display:inline-block;margin:3px 0 3px 8px;padding:2px 10px;border:1px solid var(--gold);border-radius:4px;background:rgba(214,170,74,.12);color:var(--gold-hi);font:600 12.5px var(--label);text-align:left;vertical-align:middle;cursor:pointer}
+.fixit:hover{background:rgba(214,170,74,.24)}
 .step-h{display:flex;align-items:center;gap:6px;padding:4px 5px 4px 8px;cursor:pointer}
 .step-h .n{font:700 15px var(--label);color:var(--gold);min-width:14px}
 .step-h .si svg{width:16px;height:16px;stroke:var(--gold);fill:none;stroke-width:1.6;display:block}
@@ -233,6 +240,7 @@ pre.g .w{color:var(--gold)}
 
 /* 600–899: icon rail */
 @container (max-width:899px){
+  .job-m:not(:empty){display:block}
   .app{grid-template-columns:76px 1fr;grid-template-rows:1fr;grid-template-areas:"nav main"}
   .pane{grid-area:main;display:none;border:0}
   .pane.active{display:flex}
@@ -295,7 +303,7 @@ label.f.auto .amk button,label.f.mine .amk i{display:none}
 <body>
 <div class="shell">
   <header class="bar">
-    <div class="brand">G-code Scanner</div><div class="tag">from Cheese Shop</div><div class="ver" title="Cheese Shop version">1.10.4</div>
+    <div class="brand">G-code Scanner</div><div class="tag">from Cheese Shop</div><div class="ver" title="Cheese Shop version">1.11.0</div>
     <div class="acts" id="proj"></div>
     <div class="status" id="status" data-state="loading" role="status">Loading</div>
   </header>
@@ -446,6 +454,12 @@ var CSFeeds = (function () {
     ["90° V-bit 1/2 in", "vbit", "", 12.7, 2, 90],
     ["Surfacing bit 1 in", "flat", "up", 25.4, 2], ["Drill 1/8 in", "drill", "", 3.175, 2], ["Drill 1/4 in", "drill", "", 6.35, 2]
   ].map(function (b) { return { name: b[0], type: b[1], cut: b[2], d: b[3], flutes: b[4], angle: b[5] || 0 }; });
+  // the bits an operation can ask for (BIT_FOR in core/job.py, and the fixes its errors offer)
+  var KEYS = {
+    "flat-1/4": "Upcut 1/4 in", "flat-1/8": "Upcut 1/8 in", "ball-1/4": "Ball nose 1/4 in", "ball-1/8": "Ball nose 1/8 in",
+    v60: "60° V-bit 1/2 in", v90: "90° V-bit 1/2 in", v30: "30° engraving V-bit", "drill-1/8": "Drill 1/8 in"
+  };
+  function bitByKey(k) { return BITS.filter(function (b) { return b.name === KEYS[k]; })[0] || null; }
 
   // what each operation does with a bit
   var KIND = {
@@ -607,7 +621,7 @@ var CSFeeds = (function () {
     if (FAM[fam] && FAM[fam].inferred) n.push("Starting point: inferred, not straight from a chart. Air-cut first.");
     return n;
   }
-  return { FAM: FAM, MATERIALS: MATERIALS, BY_NAME: BY_NAME, CLASSES: CLASSES, LEVELS: LEVELS, DIALS: DIALS, CUTS: CUTS, BITS: BITS,
+  return { FAM: FAM, MATERIALS: MATERIALS, BY_NAME: BY_NAME, CLASSES: CLASSES, LEVELS: LEVELS, DIALS: DIALS, CUTS: CUTS, BITS: BITS, KEYS: KEYS, bitByKey: bitByKey,
            KIND: KIND, famOf: famOf, chipAt: chipAt, chipRange: chipRange, cutWidth: cutWidth, flutesOf: flutesOf, tool: tool, step: step,
            fit: fit, rank: rank, notes: notes };
 })();
@@ -2121,6 +2135,12 @@ var CSFeeds = (function () {
     ["90° V-bit 1/2 in", "vbit", "", 12.7, 2, 90],
     ["Surfacing bit 1 in", "flat", "up", 25.4, 2], ["Drill 1/8 in", "drill", "", 3.175, 2], ["Drill 1/4 in", "drill", "", 6.35, 2]
   ].map(function (b) { return { name: b[0], type: b[1], cut: b[2], d: b[3], flutes: b[4], angle: b[5] || 0 }; });
+  // the bits an operation can ask for (BIT_FOR in core/job.py, and the fixes its errors offer)
+  var KEYS = {
+    "flat-1/4": "Upcut 1/4 in", "flat-1/8": "Upcut 1/8 in", "ball-1/4": "Ball nose 1/4 in", "ball-1/8": "Ball nose 1/8 in",
+    v60: "60° V-bit 1/2 in", v90: "90° V-bit 1/2 in", v30: "30° engraving V-bit", "drill-1/8": "Drill 1/8 in"
+  };
+  function bitByKey(k) { return BITS.filter(function (b) { return b.name === KEYS[k]; })[0] || null; }
 
   // what each operation does with a bit
   var KIND = {
@@ -2282,7 +2302,7 @@ var CSFeeds = (function () {
     if (FAM[fam] && FAM[fam].inferred) n.push("Starting point: inferred, not straight from a chart. Air-cut first.");
     return n;
   }
-  return { FAM: FAM, MATERIALS: MATERIALS, BY_NAME: BY_NAME, CLASSES: CLASSES, LEVELS: LEVELS, DIALS: DIALS, CUTS: CUTS, BITS: BITS,
+  return { FAM: FAM, MATERIALS: MATERIALS, BY_NAME: BY_NAME, CLASSES: CLASSES, LEVELS: LEVELS, DIALS: DIALS, CUTS: CUTS, BITS: BITS, KEYS: KEYS, bitByKey: bitByKey,
            KIND: KIND, famOf: famOf, chipAt: chipAt, chipRange: chipRange, cutWidth: cutWidth, flutesOf: flutesOf, tool: tool, step: step,
            fit: fit, rank: rank, notes: notes };
 })();
@@ -2388,7 +2408,7 @@ function cheeseHost(post) {
   };
 }
 const PYODIDE = "";   // never loaded here
-let worker = null, runId = 0, busy = false, queued = false, alive = false;
+let worker = null, runId = 0, busy = false, queued = false, alive = false, runSteps = [];   // runSteps: ids of the running job's steps
 const pyFiles = () => [...document.querySelectorAll('script[type="text/x-python"]')].map(b => [b.dataset.path, b.textContent.replace(/^\n/, "")]);
 const engineCode = () => [...document.querySelectorAll("script[data-engine]")].map(b => b.textContent).join("\n;\n");
 function bootFailed(msg) {
@@ -2410,7 +2430,11 @@ function onHost(m) {
   } else if (m.type === "result") {
     busy = false;
     lastRunMs = m.ms;
-    if (m.id === runId) { result = m.result; renderOutput(); }
+    if (m.id === runId) {
+      result = m.result; result.ids = runSteps;
+      if (settle()) return;   // a step just added was put right: its new run is under way
+      renderOutput();
+    }
     if (queued) { queued = false; run(); } else setStatus(api || SCAN_ONLY ? "ready" : "loading", api || SCAN_ONLY ? "Ready" : "Loading Python");
   }
 }
@@ -2830,6 +2854,7 @@ function run() {   // one run at a time; edits made meanwhile are run once it's 
   runId++;
   setStatus("loading", "Working…");
   const id = runId, text = JSON.stringify(job), post = job.post || "grbl";
+  runSteps = job.steps.map(s => s.id);
   jobFonts(job).catch(() => ({})).then(extra => worker.postMessage({ type: "run", id, job: text, post, ...extra }));
 }
 
@@ -2838,7 +2863,8 @@ const UNIT = t => ({ mmv: "mm", mmf: "mm/min", length: job.units === "in" ? "in"
 const IN = () => job.units === "in";
 const SCALED_T = new Set(["length", "feed"]);
 const toUnits = (spec, v) => IN() && SCALED_T.has(spec.type) && !spec.mm_only && typeof v === "number" ? +(v / 25.4).toFixed(4) : v;
-const dflt = spec => toUnits(spec, spec.default);
+const dflt = spec => spec.type === "points" && IN() && typeof spec.default === "string"
+  ? spec.default.split(";").map(c => c.split(",").map(v => +(v / 25.4).toFixed(4)).join(",")).join("; ") : toUnits(spec, spec.default);
 function convertParams(op, params, f, dp) {        // a step's (or remembered) settings into the other units
   const cv = v => v === "" || v == null || isNaN(+v) ? v : +(+v * f).toFixed(dp);
   for (const [k, v] of Object.entries(params || {})) {
@@ -2851,15 +2877,13 @@ function convertParams(op, params, f, dp) {        // a step's (or remembered) s
   }
   return params;
 }
-function convertUnits(to) {   // every size, depth and feed of the job (and of remembered settings) into the other units
+function convertJob(j, to) {   // every size, depth and feed of a job into the other units
   const f = to === "in" ? 1 / 25.4 : 25.4, dp = to === "in" ? 5 : 3;   // 5 places: mm -> in -> mm comes back exact
   const cv = v => v === "" || v == null || isNaN(+v) ? v : +(+v * f).toFixed(dp);
-  for (const k of ["stock_w", "stock_d", "stock_t", "safe_z", "clearance", "rapid_rate", "travel_x", "travel_y", "travel_z", "cut_max"]) if (job[k] != null) job[k] = cv(job[k]);
-  for (const t of Object.values(job.tools)) for (const k of ["diameter", "feed", "plunge"]) if (t[k] != null) t[k] = cv(t[k]);
-  for (const st of job.steps) convertParams(OPMAP[st.op], st.params, f, dp);
-  for (const [id, m] of Object.entries(opMem)) convertParams(OPMAP[id], m.params, f, dp);
-  memSave();
-  job.units = to;
+  for (const k of ["stock_w", "stock_d", "stock_t", "safe_z", "clearance", "rapid_rate", "travel_x", "travel_y", "travel_z", "cut_max"]) if (j[k] != null) j[k] = cv(j[k]);
+  for (const t of Object.values(j.tools)) for (const k of ["diameter", "feed", "plunge"]) if (t[k] != null) t[k] = cv(t[k]);
+  for (const st of j.steps) { convertParams(OPMAP[st.op], st.params, f, dp); if (st.put) convertParams(OPMAP[st.op], st.put, f, dp); }
+  j.units = to;
 }
 
 function field(spec, key, value, path) {
@@ -2914,9 +2938,9 @@ const labelFor = (spec, vals, all) => {
 
 // a row of buttons that sets job[path]; replaces every <select>
 function seg(path, type, opts, cur) {
-  return `<span class="seg pick">${opts.map(([v, lab]) => `<button type="button" data-act="pick" data-path="${path}" data-type="${type}" data-v="${esc(v)}" aria-pressed="${String(v) === String(cur)}">${esc(lab)}</button>`).join("")}</span>`;
+  return `<span class="seg pick">${opts.map(([v, lab, tip]) => `<button type="button" data-act="pick" data-path="${path}" data-type="${type}" data-v="${esc(v)}" aria-pressed="${String(v) === String(cur)}"${tip ? ` title="${esc(tip)}"` : ""}>${esc(lab)}</button>`).join("")}</span>`;
 }
-const toolSeg = (i, sel) => seg(`steps.${i}.tool`, "int", Object.keys(job.tools).sort((a, b) => a - b).map(n => [n, "T" + n]), sel);
+const toolSeg = (i, sel) => seg(`steps.${i}.tool`, "int", Object.keys(job.tools).sort((a, b) => a - b).map(n => [n, "T" + n, `T${n}: ${job.tools[n].name || "bit"}`]), sel);
 const POSTSHORT = { grbl: "GRBL", fluidnc: "FluidNC", fluidnc_m6: "FluidNC M6", linuxcnc: "LinuxCNC", mach: "Mach3/4" };
 
 // Machine presets: [make, model, controller, X, Y, Z travel in mm (0 = built to size), spindle rpm low, high
@@ -3370,8 +3394,8 @@ function renderJob() {
       .map(([k, spec]) => spec.stock && +job.stock_t > 0
         ? field(Object.assign({}, spec, { label: spec.label + " (Stock)", help: "the job's stock thickness, shared with the Stock step and every operation that uses one" }), k, job.stock_t, "stock_t")
         : tagField(field(spec, k, s.params[k], `steps.${i}.params.${k}`), stepState(s, k, auto), `steps.${i}.params.${k}`)).join("");
-    const se = result?.ok && (result.step_errors || []).find(e => e.step === i + 1);
-    return `<div class="step ${isOpen ? "open" : ""} ${s.enabled ? "" : "off"} ${se ? "bad" : ""}" data-id="${s.id}">
+    const said = stepMsgs(s);
+    return `<div class="step ${isOpen ? "open" : ""} ${s.enabled ? "" : "off"} ${said.bad ? "bad" : ""}" data-id="${s.id}">
       <div class="step-h" data-act="toggle" data-i="${i}" title="${esc(op.description || "")}">
         <span class="n">${i + 1}</span><span class="si">${opIcon(s.op)}</span><span class="name">${esc(op.name)}</span>
         ${toolSeg(i, s.tool)}
@@ -3382,8 +3406,8 @@ function renderJob() {
           ${ib("del", i, "del", "Delete", "del")}
         </span>
       </div>
-      ${se ? `<div class="err step-e">${esc(se.error)}: left out of the G-code</div>` : ""}
-      <div class="step-b"><div class="tool-bit">${bitPick(`data-bit-step="${i}"`)}</div><div class="grid">${fields}</div></div></div>`;
+      <div class="step-m">${said.html}</div>
+      <div class="step-b"><div class="tool-bit">${bitPick(`data-bit-step="${i}"`, s.tool)}</div><div class="grid">${fields}</div></div></div>`;
   }).join("").replace(/data-act="up" data-i="0"/, '$& disabled').replace(new RegExp(`data-act="down" data-i="${last}"`), '$& disabled');
 
   const tools = Object.keys(job.tools).sort((a, b) => a - b).map(n => {
@@ -3442,6 +3466,7 @@ function renderJob() {
       <div class="opbar">${opRow()}</div>
       ${opGroup && isGroup(opGroup) ? `<div class="opbar sub">${OPS.filter(o => o.category === opGroup).map(opBtn).join("")}</div>` : ""}
       ${stockSet ? "" : `<div class="help" style="display:flex;align-items:center;gap:8px;margin-bottom:6px">No stock size yet: set it to see the block in the preview and catch cuts that run off it. <button class="ib" data-act="sec" data-v="stock">Stock</button></div>`}
+      <div class="job-m">${jobMsgs()}</div>
       <div class="steps">${steps || `<div class="empty">Tap an operation above.</div>`}</div>`,
   };
   $("#pane-job").innerHTML = `
@@ -3453,7 +3478,7 @@ function renderJob() {
 
 // Change bit: swap the bit of a tool, or of one step, without starting over. A step that shares its
 // tool gets a new tool of its own, so the other steps keep theirs.
-const bitPick = attrs => `<select class="bitpick" ${attrs} aria-label="Change bit" title="Change bit: sets the name, size, type, cut and flutes"><option value="">Change bit…</option>${CSFeeds.BITS.map((b, i) => `<option value="${i}">${esc(b.name)}</option>`).join("")}</select>`;
+const bitPick = (attrs, n) => `<select class="bitpick" ${attrs} aria-label="Change bit" title="Change bit: sets the name, size, type, cut and flutes"><option value="">${job.tools[n] ? `T${n}: ${esc(job.tools[n].name || "bit")} (change…)` : "Change bit…"}</option>${CSFeeds.BITS.map((b, i) => `<option value="${i}">${esc(b.name)}</option>`).join("")}</select>`;
 function setBit(t, b) {
   Object.assign(t, { name: b.name, diameter: fromMm(b.d, 4), type: b.type, angle: b.angle || 0, cut: b.cut || "up", flutes: b.flutes, center_cut: !/^Surfacing/.test(b.name) });
   if (t.mine) t.mine = {};
@@ -3467,6 +3492,7 @@ function changeBit(el) {
   if (el.dataset.bitTool !== undefined) {
     const n = +el.dataset.bitTool;
     setBit(job.tools[n], b);
+    stepsUsing(n).forEach(k => tipFollows(job.steps[k - 1]));
     said = `T${n} is now ${b.name}`;
   } else {
     const i = +el.dataset.bitStep, st = job.steps[i], cur = +st.tool, others = stepsUsing(cur).filter(x => x !== i + 1);
@@ -3474,11 +3500,13 @@ function changeBit(el) {
     else {
       const n = Math.max(0, ...toolNums()) + 1;
       job.tools[n] = setBit(job.tools[cur] ? JSON.parse(JSON.stringify(job.tools[cur])) : { rpm: 18000, feed: fromMm(1000, 1), plunge: fromMm(300, 1) }, b);
-      st.tool = n; remember(st);
+      st.tool = n;
       said = `Step ${i + 1} now uses T${n}, ${b.name}` + (others.length ? ` (T${cur} stays for ${stepList(others)})` : "");
     }
+    tipFollows(st); remember(st, true);
   }
   if (job.feeds) applyAuto();
+  fresh = null;
   renderJob(); schedule(); undoBar(said, before);
 }
 
@@ -3491,28 +3519,326 @@ function undoBar(said, before) {
   bar.innerHTML = `<span>${esc(said)}</span><button type="button">Undo</button>`;
   bar.hidden = false;
   bar.querySelector("button").onclick = () => {
-    job = normalize(before.job); section = before.section; bar.hidden = true; clearTimeout(undoTimer);
+    job = normalize(before.job); section = before.section; fresh = null; bar.hidden = true; clearTimeout(undoTimer);
     renderJob(); schedule();
   };
   clearTimeout(undoTimer); undoTimer = setTimeout(() => { bar.hidden = true; }, 10000);
 }
 $("#pane-job").addEventListener("change", e => { if (e.target.matches("select.bitpick")) changeBit(e.target); });
 
+/* ---------- A new step: the right bit, on the stock ---------- */
+// Tapping an operation gives a step that cuts as it stands: with a bit that suits it (one the job has, or a new
+// tool), on the middle of the stock, no bigger and no deeper than the stock is. The library says which bits suit
+// (BIT_FOR in core/job.py) and, when something is wrong, what settles it (ParamError.fix in core/schema.py). The
+// first run of a new step settles that by itself; after that it is a button under the message.
+const typeOf = t => t?.type || "flat";
+const wants = opId => OPMAP[opId]?.bit || { types: ["flat"], add: "flat-1/4" };
+function suits(opId, n, types) {   // would tool n cut this operation, being one of these types?
+  const t = job.tools[n], w = wants(opId), d = mmOf(+t?.diameter || 0);
+  return !!t && d > 0 && types.includes(typeOf(t)) && !(w.max && d > w.max + 1e-6) && !(w.angle && Math.abs((+t.angle || 0) - w.angle) > .01);
+}
+function addBit(b) {   // a new tool with this bit in it; its number
+  const n = Math.max(0, ...toolNums()) + 1, fine = b.d < 1, lo = +job.spindle_min || 0, hi = +job.spindle_max || 0;
+  job.tools[n] = setBit({ rpm: hi > 0 ? Math.min(hi, Math.max(lo, 18000)) : 18000, feed: fromMm(fine ? 400 : 1000, 1), plunge: fromMm(fine ? 50 : 300, 1) }, b);
+  return n;
+}
+function pickBit(opId, last) {   // a new step's tool: the best type (any type the operation takes, for a hole or a slot)
+  const w = wants(opId), best = [w.types[0]], have = types => toolNums().filter(n => suits(opId, n, types));
+  const widest = w.widest && have(w.types).sort((a, b) => job.tools[b].diameter - job.tools[a].diameter)[0];
+  // the tool it had last time, when it is that kind of bit, or one chosen by hand
+  const again = last.tool && suits(opId, last.tool, w.any || last.kind && last.kind === typeOf(job.tools[last.tool]) ? w.types : best) && last.tool;
+  const tool = widest || again || have(best)[0] || w.any && have(w.types)[0];
+  return tool ? { tool } : { tool: addBit(CSFeeds.bitByKey(w.add)), added: true };
+}
+
+// operations that lay their parts out on a sheet: the sheet is the stock, until another size is typed
+const SHEET = { "box.panels": ["stockW", "stockH"], "box.vmitre": ["stockW", "stockH"], "box.speaker": ["sheetW", "sheetH"], "stand.landscape": ["sheetW", "sheetH"] };
+let stockSteps = null;   // the steps on the stock's own size while its width or depth is being typed
+function sheetIsStock(s) {
+  const k = SHEET[s.op], at = [+job.stock_w || 0, +job.stock_d || 0];
+  return !!k && k.every((p, j) => s.params[p] == null || s.params[p] === "" || Math.abs(+s.params[p] - at[j]) < 1e-6);
+}
+function useStockSheet(s) { const k = SHEET[s.op]; if (k) { s.params[k[0]] = +job.stock_w; s.params[k[1]] = +job.stock_d; } }
+
+// the settings that make each operation bigger or smaller ([] = its points). Text and drawings: see scaleParams
+const TEXT = ["height", "radius", "shapeW", "shapeH", "corner", "waveAmp", "waveLen"];
+const RECT = ["width", "length"];
+const SIZES = { "pocket.rect": RECT, "profile.rect": RECT, "facing.zigzag": RECT, "drill.grid": RECT, "test.grid": RECT, "drill.grill": RECT,
+  "pocket.circle": ["diameter"], "path.arc": ["diameter"], "surface.dome": ["diameter"], "drill.boltcircle": ["circle"],
+  "engrave.bezel": ["radius", "minor_len", "major_len"], "engrave.ruler": ["length"], "relief.image": ["width"],
+  "slot.line": [], "drill.points": [], "pocket.counterbore": [], "frame.scroll": ["width", "height"],
+  "text.lettering": TEXT, "vcarve.inlay": TEXT, "profile.shape": TEXT, "vcarve.design": ["size"] };
+const canShrink = s => s.op === "frame.scroll" ? s.params.around === "rectangle" : !!SIZES[s.op];
+const tidy = v => +(+v).toFixed(IN() ? 3 : 1), exact = v => +(+v).toFixed(IN() ? 4 : 2);   // a size, a position
+const valueOf = (opId, p) => k => +(p[k] ?? dflt(OPMAP[opId].params[k]));
+function mapPoints(opId, p, fn) {   // the coordinates of a step set by a list of points or by two ends
+  const P = OPMAP[opId].params, g = valueOf(opId, p);
+  if (P.x0) { const [a, b] = fn([[g("x0"), g("y0")], [g("x1"), g("y1")]]); Object.assign(p, { x0: exact(a[0]), y0: exact(a[1]), x1: exact(b[0]), y1: exact(b[1]) }); return; }
+  const v = p.points ?? dflt(P.points);
+  const a = Array.isArray(v) ? v : String(v).split(/[;\n]/).map(c => c.trim()).filter(Boolean).map(c => c.split(/[\s,]+/).filter(Boolean).map(Number));
+  if (a.length && a.every(q => q.length === 2 && q.every(Number.isFinite))) p.points = fn(a).map(q => q.map(exact).join(",")).join("; ");
+}
+const spanOf = a => { const lo = [0, 1].map(k => Math.min(...a.map(q => q[k]))), hi = [0, 1].map(k => Math.max(...a.map(q => q[k]))); return { size: [hi[0] - lo[0], hi[1] - lo[1]], mid: [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2] }; };
+function extentOf(opId, p) {   // [X, Y] size, where the settings give it (null: only the cut shows it)
+  const P = OPMAP[opId].params, g = valueOf(opId, p), sq = v => [v, v];
+  if (P.points || P.x0) { let e = null; mapPoints(opId, { ...p }, a => (e = spanOf(a).size, a)); return e; }
+  switch (opId) {
+    case "pocket.circle": case "path.arc": case "surface.dome": return sq(g("diameter"));
+    case "drill.boltcircle": return sq(g("circle"));
+    case "drill.grill": return (p.shape ?? P.shape.default) === "circle" ? sq(g("width")) : [g("width"), g("length")];
+    case "engrave.bezel": return sq(2 * (g("radius") + (p.outward === false ? 0 : g("major_len"))));
+    case "engrave.ruler": return (p.axis ?? P.axis.default) === "Y" ? [g("major_len"), g("length")] : [g("length"), g("major_len")];
+  }
+  return SIZES[opId] === RECT ? [g("width"), g("length")] : null;
+}
+function scaleParams(opId, p, f, drawn) {   // drawn: how wide its cut came out, for a drawing left at its own size
+  const P = OPMAP[opId].params, g = valueOf(opId, p);
+  if (P.points || P.x0) return mapPoints(opId, p, a => { const m = spanOf(a).mid; return a.map(q => q.map((v, k) => m[k] + (v - m[k]) * f)); });
+  if (P.fitWidth && (p.source ?? P.source.default) === "file") {
+    const set = ["fitWidth", "fitHeight"].filter(k => P[k] && g(k) > 0);
+    if (set.length) set.forEach(k => { p[k] = tidy(g(k) * f); }); else p.fitWidth = tidy(drawn * f);
+    return;
+  }
+  for (const k of SIZES[opId]) if (P[k] && shown(P[k], p, P) && g(k) > 0) p[k] = tidy(g(k) * f);
+}
+function toMiddle(opId, p) {   // onto the middle of the stock
+  const at = [job.stock_w / 2, job.stock_d / 2], P = OPMAP[opId].params;
+  if (P.points || P.x0) return mapPoints(opId, p, a => { const m = spanOf(a).mid; return a.map(q => q.map((v, k) => v - m[k] + at[k])); });
+  if (P.cx) return Object.assign(p, { cx: exact(at[0]), cy: exact(at[1]) });
+  if (opId === "relief.image") return Object.assign(p, { origin: "centre", x: exact(at[0]), y: exact(at[1]) });
+  const e = extentOf(opId, p);
+  if (e) Object.assign(p, { x: exact(at[0] - e[0] / 2), y: exact(at[1] - e[1] / 2) });
+}
+function frameOnStock(p) {   // a frame round nothing runs along the edge of the stock
+  const g = valueOf("frame.scroll", p), W = +job.stock_w, D = +job.stock_d, small = Math.min(W, D);
+  if (g("band") > small * .2) p.band = tidy(small * .2);
+  if (g("margin") > small * .06) p.margin = tidy(small * .06);
+  const e = g("band") + g("margin") + small * .03;
+  Object.assign(p, { around: "rectangle", x: exact(e), y: exact(e), width: exact(W - 2 * e), height: exact(D - 2 * e) });
+}
+// in an inch job the usual sizes are even fractions, not 2.3622 (60 mm)
+const evenInch = v => v >= .15 ? Math.round(v * 16) / 16 : v >= .04 ? Math.round(v * 32) / 32 : v;
+const INCH_START = { "engrave.ruler": { length: 4, spacing: .0625, mid_every: 8, major_every: 16 },   // marks every 1/16
+  "pocket.counterbore": { cb_dia: .4375, cb_depth: .25, hole_dia: .2656, hole_depth: .625 } };   // a 1/4 in cap screw
+const EVEN = ["width", "length", "diameter", "circle", "radius", "height", "depth", "stepdown", "spacing", "spacing_x", "spacing_y", "margin", "minor_len", "major_len"];
+function startParams(opId, last, n, above) {   // a new step's settings: what this operation was last set to, on this stock
+  const P = OPMAP[opId].params, p = { ...last }, g = valueOf(opId, p), W = +job.stock_w || 0, D = +job.stock_d || 0, T = +job.stock_t || 0;
+  const stock = W > 0 && D > 0, mm = v => IN() ? v / 25.4 : v;
+  if (IN() && !Object.keys(last).length && (P.points || P.x0 || extentOf(opId, p) || opId === "text.lettering")) {
+    Object.assign(p, INCH_START[opId]);
+    for (const k of EVEN) if (P[k]?.type === "length" && p[k] === undefined) p[k] = evenInch(g(k));
+    if (P.points || P.x0) mapPoints(opId, p, a => a.map(q => q.map(evenInch)));
+  }
+  if (opId === "surface.dome") p.tip = typeOf(job.tools[n]) === "ball" ? "ball" : "flat";
+  if (opId === "frame.scroll") {
+    if (above.some(s => s.enabled && OPMAP[s.op])) { if (p.around === "rectangle") delete p.around; }
+    else if (stock) frameOnStock(p);
+    else if (p.around !== "rectangle") Object.assign(p, { around: "rectangle", x: exact(mm(30)), y: exact(mm(30)) });
+  } else if (SHEET[opId]) { if (stock) { useStockSheet({ op: opId, params: p }); if (p.x) p.x = 0; if (p.y) p.y = 0; } }
+  else if (opId === "facing.zigzag" && stock) Object.assign(p, { x: 0, y: 0, width: W, length: D });
+  else if (stock && (p.place ?? "as set") === "as set") {
+    const e = extentOf(opId, p), f = e ? Math.min(.8 * W / e[0], .8 * D / e[1]) : opId === "relief.image" ? .9 * W / g("width") : 1;
+    if (f < 1) scaleParams(opId, p, f);
+    toMiddle(opId, p);
+  } else if (!stock && (p.place ?? "as set") === "as set") {   // no stock size yet: clear of its corner
+    const at = v => exact(IN() ? evenInch(v / 25.4) : v);
+    if (opId === "pocket.circle") { p.cx ??= at(50); p.cy ??= at(50); }
+    else if (/^(pocket\.rect|profile\.rect|test\.grid|relief\.image)$/.test(opId)) { p.x ??= at(10); p.y ??= at(10); }
+    else if (opId === "slot.line" && !Object.keys(last).length) mapPoints(opId, p, a => a.map(q => q.map(v => v + at(10))));
+  }
+  if (opId === "box.panels" && T > 0 && g("rabbetWidth") < T) p.rabbetWidth = T;   // a rabbet takes the next panel's edge
+  if (T > 0 && !Object.values(P).some(sp => sp.stock)) {   // no deeper than the board
+    const most = (k, v, over = T) => { if (P[k] && g(k) > over + 1e-9) p[k] = exact(v); }, out = /^(drill|profile)\./.test(opId);
+    if (!p.through) most("depth", out ? T : T / 2, out ? T : T * .8);
+    most("hole_depth", T); most("maxDepth", T * .6, T * .8); most("pocketDepth", T * .6, T * .8);
+    if (P.cb_depth && g("cb_depth") >= g("hole_depth")) p.cb_depth = exact(g("hole_depth") / 2);
+    if (opId === "surface.dome") most("height", T / 2);
+    if (P.tab_height && !p.through && g("depth") >= T) {   // cut out of a thin board: held by tabs
+      if (P.tabs_per_side && !(g("tabs_per_side") > 0)) p.tabs_per_side = 2;
+      if (g("tab_height") > T / 2) p.tab_height = exact(T / 2);
+    }
+  }
+  return p;
+}
+const putHere = (s, was) => { for (const [k, v] of Object.entries(s.params)) if (v !== was[k]) (s.put ||= {})[k] = v; };   // see remember()
+let fresh = null;   // the step just added (all), or just given a drawing: {id, before, tries, done: fixes made, said, all}
+function addStep(opId) {
+  const before = snap(), last = recall(opId), bit = pickBit(opId, last);
+  const s = { id: uid(), op: opId, tool: bit.tool, enabled: true, params: startParams(opId, last.params, bit.tool, job.steps) };
+  putHere(s, last.params);
+  job.steps.push(s); open.clear(); open.add(s.id);
+  fresh = { id: s.id, before, tries: 0, done: [], said: bit.added ? [`Added T${bit.tool} for this step: ${job.tools[bit.tool].name}`] : [], all: true };
+  if (job.feeds) applyAuto();
+  renderJob(); schedule();
+  if (fresh.said.length) undoBar(fresh.said[0], before);
+  const el = $(`.step[data-id="${s.id}"]`), pane = $("#pane-job");   // bring it up only when it opened below the edge
+  if (el?.scrollIntoView && el.getBoundingClientRect().top > pane.getBoundingClientRect().bottom - 120) el.scrollIntoView({ block: "center" });
+}
+// The first run of a new step: what the library knows the answer to is settled at once (the page says what it did,
+// with Undo). True when that started another run.
+function settle() {
+  const f = fresh, i = f ? job.steps.findIndex(s => s.id === f.id) : -1, n = f ? (result.ids || []).indexOf(f.id) + 1 : 0;
+  if (!f || queued || scanOn) return false;
+  if (i < 0 || !n || f.tries++ >= 4) { fresh = null; return false; }
+  const own = runMsgs().filter(r => r.id === f.id && r.fix), err = own.find(r => r.cls !== "warn");
+  const does = x => x.move || x.shrink && canShrink(job.steps[i]) || f.all && (x.set || x.bit || x.bit_under || x.bit_size || x.tool || x.angle);
+  if (err?.fix.load) return false;   // waiting for its drawing
+  let fix = (err ? [err] : own).map(r => r.fix).find(does), quiet = !!fix?.move;
+  if (!fix && !err && f.all) { const by = freshSpot(job.steps[i], result.step_bounds?.find(b => b.step === n)); if (by) { fix = { move: by }; quiet = true; } }
+  if (!fix || f.done.includes(JSON.stringify(fix))) { fresh = null; return false; }   // right as it is, or no more to do
+  f.done.push(JSON.stringify(fix));
+  const was = { ...job.steps[i].params }, said = applyFix(i, fix, false);
+  putHere(job.steps[i], was);
+  if (job.feeds) applyAuto();
+  renderJob(); save(); run();
+  if (!quiet) { f.said.push(said); undoBar(f.said.join(". "), f.before); }
+  return true;
+}
+// A new step that only its cut shows the size of (a project's parts, a drawing): how far to move it so it is on the
+// middle of the stock or, with no stock size set, clear of the corner the job is zeroed on. null: it is fine there.
+function freshSpot(s, b) {
+  const P = OPMAP[s.op].params, parts = P.x && !P.cx && !SHEET[s.op] && !SIZES[s.op], sr = stockRect();
+  if (!b || !(parts || P.cx) || (s.params.place ?? "as set") !== "as set") return null;
+  if (sr) {
+    const by = [0, 1].map(k => exact((sr[k] + sr[k + 2] - b.min[k] - b.max[k]) / 2)), fits = [0, 1].every(k => b.max[k] - b.min[k] <= sr[k + 2] - sr[k]);
+    return parts && fits && Math.max(...by.map(Math.abs)) > fromMm(.5) ? by : null;
+  }
+  const edge = fromMm(5) + (+job.tools[s.tool]?.diameter || 0) / 2;
+  return Math.min(b.min[0], b.min[1]) < 0 ? [0, 1].map(k => exact(Math.max(0, edge - b.min[k]))) : null;
+}
+
+/* ---------- Put right with one tap ---------- */
+function bitFix(s, fix) {   // {tool} when the job has the bit a fix asks for, else {bit} to add
+  if (fix.tool) return { tool: fix.tool };
+  const w = wants(s.op), now = typeOf(job.tools[s.tool]), d = n => mmOf(+job.tools[n].diameter), have = ty => toolNums().filter(n => n !== +s.tool && suits(s.op, n, [ty]));
+  if (fix.bit) { const bit = CSFeeds.bitByKey(fix.bit), n = have(bit.type)[0]; return n ? { tool: n } : { bit }; }
+  const ty = w.types.includes(now) ? now : w.types[0], size = mmOf(fix.bit_size ?? fix.bit_under), ok = fix.bit_size ? v => Math.abs(v - size) < .02 : v => v <= size + 1e-6;
+  const n = have(ty).filter(k => ok(d(k))).sort((a, b) => d(b) - d(a))[0];
+  if (n) return { tool: n };
+  const bit = CSFeeds.BITS.filter(b => b.type === ty && !/oflute|alu/.test(b.cut) && ok(b.d)).sort((a, b) => b.d - a.d)[0];
+  if (bit) return { bit };
+  const own = fix.bit_size ? size : Math.max(.2, Math.floor(size * 10 + 1e-6) / 10);   // no such bit in the list: a plain one
+  return { bit: { name: `${IN() ? +(own / 25.4).toFixed(3) + " in" : +own.toFixed(2) + " mm"} ${{ flat: "end mill", ball: "ball nose", drill: "drill", vbit: "V-bit" }[ty]}`, type: ty, d: own, flutes: 2, angle: ty === "vbit" ? 60 : 0, cut: /flat|ball/.test(ty) ? "up" : "" } };
+}
+function sayValue(s, k, v) {   // "Depth 5 mm"
+  const P = OPMAP[s.op].params, sp = labelFor(P[k] || {}, s.params, P);
+  return `${sp.label || k} ${sp.type === "bool" ? (v ? "on" : "off") : sp.type === "font" ? fontLabel(fontValue(v)) : v}${UNIT(sp.type) ? (sp.type === "percent" || sp.type === "angle" ? "" : " ") + UNIT(sp.type) : ""}`;
+}
+const GOTO = { stock: "Set the stock", tools: "Open Tools", setup: "Open Machine" };
+function fixLabel(s, fix) {
+  if (fix.goto) return GOTO[fix.goto];
+  if (fix.move) return "Move it onto the stock";
+  if (fix.shrink) return "Fit it to the stock";
+  if (fix.rpm) return `Set T${fix.rpm.tool} to ${fix.rpm.to.toLocaleString()} rpm`;
+  if (fix.angle) return `Set T${fix.angle.tool} to ${fix.angle.to}°`;
+  if (fix.set) return "Set " + Object.entries(fix.set).map(([k, v]) => sayValue(s, k, v)).join(", ");
+  const b = bitFix(s, fix);
+  return `Use ${b.tool ? `T${b.tool}: ${job.tools[b.tool]?.name || "bit"}` : b.bit.name}`;
+}
+const tipFollows = s => { if (s.op === "surface.dome" && job.tools[s.tool]) s.params.tip = typeOf(job.tools[s.tool]) === "ball" ? "ball" : "flat"; };   // its Bit end goes with the bit
+function moveStep(s, dx, dy) {
+  const P = OPMAP[s.op].params, p = s.params, g = valueOf(s.op, p), by = [dx, dy];
+  const go = (x, y) => Object.assign(p, { [x]: exact(g(x) + dx), [y]: exact(g(y) + dy) });
+  if ((p.place ?? "as set") !== "as set") go("place_x", "place_y");
+  else if (P.points || P.x0) mapPoints(s.op, p, a => a.map(q => q.map((v, k) => v + by[k])));
+  else P.cx ? go("cx", "cy") : go("x", "y");
+}
+function applyFix(i, fix, keep = true) {   // makes the change (not the redraw); what it did, in words. keep: remember it for next time
+  const s = job.steps[i], who = `Step ${i + 1}`;
+  if (fix.angle) { job.tools[fix.angle.tool].angle = fix.angle.to; return `T${fix.angle.tool} set to ${fix.angle.to}°: check it against your bit`; }
+  if (fix.rpm) { const t = job.tools[fix.rpm.tool]; t.rpm = fix.rpm.to; if (t.mine) delete t.mine.rpm; return `T${fix.rpm.tool} set to ${fix.rpm.to.toLocaleString()} rpm`; }
+  let said = "";
+  if (fix.set) {
+    Object.assign(s.params, fix.set);
+    if (job.feeds) for (const k of Object.keys(fix.set)) if (k in stepAuto(s)) (s.mine ||= {})[k] = true;
+    if (s.op === "frame.scroll" && fix.set.around === "rectangle" && +job.stock_w > 0 && +job.stock_d > 0) frameOnStock(s.params);
+    said = `${who}: ${Object.entries(fix.set).map(([k, v]) => sayValue(s, k, v)).join(", ")}`;
+  } else if (fix.move) { moveStep(s, ...fix.move); said = `${who} moved onto the stock`; }
+  else if (fix.shrink) {
+    const was = { ...s.params }, b = (result.step_bounds || []).find(x => x.step === i + 1), P = OPMAP[s.op].params;
+    if (s.op === "frame.scroll") frameOnStock(s.params);
+    else { scaleParams(s.op, s.params, fix.shrink, b ? b.max[0] - b.min[0] : 0); if ((s.params.place ?? "as set") === "as set") toMiddle(s.op, s.params); }
+    const k = [...SIZES[s.op], "fitWidth"].find(x => P[x] && s.params[x] !== was[x]);
+    said = `${who} fitted to the stock${k ? ": " + sayValue(s, k, s.params[k]) : ""}`;
+  } else {
+    const b = bitFix(s, fix);
+    s.tool = b.tool || addBit(b.bit); tipFollows(s);
+    said = `${who} uses T${s.tool}, ${job.tools[s.tool]?.name || "bit"}${b.bit ? ", added to your tools" : ""}`;
+  }
+  if (keep) remember(s);
+  return said;
+}
+function onFix(t) {
+  const fix = JSON.parse(t.dataset.fix), before = snap();
+  if (fix.goto) return goTo(fix.goto);
+  const said = applyFix(job.steps.findIndex(s => s.id === t.dataset.id), fix);
+  fresh = null;
+  (result.settled ||= new Set()).add(t.dataset.msg);   // its message goes now, not after the next run
+  if (job.feeds) applyAuto();
+  renderJob(); schedule(); undoBar(said, before);
+  if (t.closest("#msgs")) t.parentElement.remove();
+}
+function goTo(sec) {   // the tab a fix points to; on a phone that is behind the Job button
+  if (sec === "setup" && section !== "setup") machBack = section;
+  section = sec; renderJob();
+  const nav = $(".nav");
+  if (nav && getComputedStyle(nav).display !== "none") nav.querySelector('button[data-tab="job"]')?.click();
+  $("#pane-job").scrollTop = 0;
+}
+// what the last run said: {cls: err | warn | todo (waiting for a file), text, fix, id: the step's (none: the whole job)}
+function runMsgs() {
+  const R = result || {}, out = [], ids = R.ids || [];
+  const add = (cls, text, step, fix) => { const id = ids[step - 1] || ""; if (!R.settled?.has(id + JSON.stringify(fix))) out.push({ cls: fix?.load ? "todo" : cls, text, fix, id }); };
+  for (const e of R.step_errors || []) add("err", e.error + (R.ok && !e.fix?.load ? ": left out" : ""), e.step, e.fix);
+  if (!R.ok && R.error && !out.length) add("err", R.error, R.step, R.fix);
+  if (R.ok) for (const w of R.warnings || []) add("warn", w, R.warning_fixes?.[w]?.step, R.warning_fixes?.[w]?.fix);
+  return out;
+}
+function fixBtn(r) {
+  const i = job.steps.findIndex(s => s.id === r.id), s = job.steps[i];
+  if (!r.fix || r.id && !s) return "";
+  if (r.fix.load) {
+    const sp = OPMAP[s.op].params[r.fix.load];
+    return `<button type="button" class="fixit" data-act="loadfile" data-path="steps.${i}.params.${r.fix.load}" data-type="${sp.type}" data-accept="${esc(sp.accept || (sp.type === "image" ? "image/*" : ""))}">Load a ${sp.type === "image" ? "picture" : "drawing"}</button>`;
+  }
+  const { or, ...main } = r.fix.shrink && !canShrink(s) ? { goto: "stock" } : r.fix;
+  return [main, or].filter(Boolean).map(fix => `<button type="button" class="fixit" data-act="fix" data-id="${esc(r.id)}" data-msg="${esc(r.id + JSON.stringify(r.fix))}" data-fix="${esc(JSON.stringify(fix))}">${esc(fixLabel(s, fix))}</button>`).join("");
+}
+const msgRow = r => `<div class="${r.cls}">${esc(r.text)}${fixBtn(r)}</div>`;
+function stepMsgs(s) {   // the step's own, under its title: errors, and warnings with something to do about them
+  const rows = scanOn || !s.enabled ? [] : runMsgs().filter(r => r.id === s.id && (r.cls !== "warn" || r.fix));
+  const tell = x => { x = x.replace(/^step \d+ \(.*?\): /, ""); return x.charAt(0).toUpperCase() + x.slice(1); };
+  return { html: rows.map(r => msgRow({ ...r, text: tell(r.text) })).join(""), bad: rows.some(r => r.cls === "err") };
+}
+// the whole job's messages with a button, above the steps where the preview (and its messages) is on another tab
+const jobMsgs = () => scanOn ? "" : runMsgs().filter(r => !r.id && r.fix).map(msgRow).join("");
+
 const MEM_KEY = "cheeseshop.opmem.v1";
 const MEM_SKIP = new Set(["file", "image"]);      // big or file-bound: not carried to new steps
 let opMem = (() => { try { return JSON.parse(localStorage.getItem(MEM_KEY) || "{}") || {}; } catch (e) { return {}; } })();
+// entries carry their units (u); ones from before 1.11 are in the job's
+for (const m of Object.values(opMem)) if (m && !m.u) m.u = IN() ? "in" : "mm";
 function memSave() { try { localStorage.setItem(MEM_KEY, JSON.stringify(opMem)); } catch (e) {} }
-function remember(s) {
+function remember(s, picked) {   // picked: the bit was chosen by hand, not given to the step
   const op = OPMAP[s.op];
   if (!op) return;
-  const params = {};
-  for (const [k, v] of Object.entries(s.params || {})) if (!MEM_SKIP.has(op.params[k]?.type)) params[k] = v;
-  opMem[s.op] = { params, tool: s.tool };
+  const params = {}, was = opMem[s.op] || {}, u = IN() ? "in" : "mm";
+  for (const [k, v] of Object.entries(s.params || {})) {
+    if (MEM_SKIP.has(op.params[k]?.type)) continue;
+    if (s.put?.[k] !== v) params[k] = v;   // put there by the page (its place on this stock, a size that fits it): not a choice
+    else if (was.u === u && was.params?.[k] !== undefined) params[k] = was.params[k];
+  }
+  const kind = picked ? typeOf(job.tools[s.tool]) : +was.tool === +s.tool ? was.kind : undefined;
+  opMem[s.op] = { params, tool: s.tool, u, ...(kind ? { kind } : {}) };
   memSave();
 }
 function recall(opId) {
-  const m = opMem[opId];
-  return m ? { params: structuredClone(m.params || {}), tool: job.tools[m.tool] ? +m.tool : null } : { params: {}, tool: null };
+  const m = opMem[opId], u = IN() ? "in" : "mm";
+  // a ruler's marks are 1 mm or 1/16 in apart: one unit's are no use in the other
+  if (!m || m.u !== u && opId === "engrave.ruler") return { params: {}, tool: null };
+  const params = structuredClone(m.params || {});
+  if (m.u !== u) convertParams(OPMAP[opId], params, IN() ? 1 / 25.4 : 25.4, IN() ? 4 : 3);
+  return { params, tool: job.tools[m.tool] ? +m.tool : null, kind: m.kind };
 }
 function setPath(path, raw, type, el) {
   const keys = path.split(".");
@@ -3520,18 +3846,21 @@ function setPath(path, raw, type, el) {
   if (keys[0] === "scan") { keys.shift(); o = scanOpts; }
   else if (keys[0] === "mdraft") { keys.shift(); o = mdraft || {}; }
   for (let i = 0; i < keys.length - 1; i++) o = o[keys[i]] ??= {};
+  const onStock = /^stock_[wd]$/.test(path) ? job.steps.filter(s => stockSteps ? stockSteps.has(s.id) : sheetIsStock(s)) : [];
   let v = raw;
   if (type === "bool") v = el.checked;
   else if (type === "int") v = raw === "" ? "" : parseInt(raw, 10);
   else if (!["text", "longtext", "choice", "points", "font"].includes(type)) v = raw === "" ? "" : parseFloat(raw);
   o[keys.at(-1)] = v;
-  if (keys[0] === "steps" && (keys[2] === "params" || keys[2] === "tool") && job.steps[+keys[1]]) remember(job.steps[+keys[1]]);
+  if (+job.stock_w > 0 && +job.stock_d > 0) onStock.forEach(useStockSheet);
+  if (keys[0] === "steps" && (keys[2] === "params" || keys[2] === "tool") && job.steps[+keys[1]]) remember(job.steps[+keys[1]], keys[2] === "tool");
 }
 
 $("#pane-job").addEventListener("input", e => {
   const el = e.target;
   if (!el.dataset.path) return;
   setPath(el.dataset.path, el.value, el.dataset.type, el);
+  fresh = null;
   if (job.feeds) {   // a number typed over an Auto one is yours from now on
     let m = /^tools\.(\d+)\.(rpm|feed|plunge)$/.exec(el.dataset.path), o = null, k = null;
     if (m) { o = job.tools[m[1]]; k = m[2]; }
@@ -3610,25 +3939,27 @@ function onAct(e) {
   if (a === "pick") {
     if (t.dataset.path === "post") pickMachine();
     const v = t.dataset.type === "bool" ? t.dataset.v === "true" : t.dataset.v;
-    if (t.dataset.path === "units") { if (v !== (IN() ? "in" : "mm")) convertUnits(v); }
+    if (t.dataset.path === "units") { if (v !== (IN() ? "in" : "mm")) convertJob(job, v); }
     else setPath(t.dataset.path, v, t.dataset.type === "bool" ? "text" : t.dataset.type, t);
+    const m = /^tools\.(\d+)\.type$/.exec(t.dataset.path || "");
+    if (m && v === "vbit" && !(+job.tools[m[1]].angle > 0)) job.tools[m[1]].angle = 60;
+    if (m) stepsUsing(m[1]).forEach(k => tipFollows(S[k - 1]));
+    const st = /^steps\.(\d+)\.tool$/.exec(t.dataset.path || "");
+    if (st) tipFollows(S[+st[1]]);
   }
+  if (a === "fix") return onFix(t);
   if (a === "pickfont") return FontPicker.open(t.dataset.path);
   if (a === "loadfile") { fileTarget = { path: t.dataset.path, type: t.dataset.type }; $("#paramfile").accept = t.dataset.accept || ""; $("#paramfile").click(); return; }
   if (a === "clearfile") setPath(t.dataset.path, "", "text", t);
   if (a === "en") S[i].enabled = !S[i].enabled;
-  if (a === "add") {
-    const m = recall(t.dataset.op);
-    const ns = { id: uid(), op: t.dataset.op, tool: m.tool || +Object.keys(job.tools)[0] || 1, enabled: true, params: m.params };
-    S.push(ns); open.clear(); open.add(ns.id);
-  }
+  if (a === "add") return addStep(t.dataset.op);
   const before = /^(del|reset|deltool|new)$/.test(a) ? snap() : null;
   let undone = "";
   if (a === "del") { undone = `Deleted step ${i + 1}`; S.splice(i, 1); }
   if (a === "up") [S[i - 1], S[i]] = [S[i], S[i - 1]];
   if (a === "down") [S[i + 1], S[i]] = [S[i], S[i + 1]];
   if (a === "dup") { const c = structuredClone(S[i]); c.id = uid(); S.splice(i + 1, 0, c); open.add(c.id); }
-  if (a === "reset") { undone = `Step ${i + 1} reset to defaults`; S[i].params = {}; S[i].mine = {}; delete opMem[S[i].op]; memSave(); }
+  if (a === "reset") { undone = `Step ${i + 1} reset to defaults`; S[i].params = startParams(S[i].op, {}, S[i].tool, S.slice(0, i)); S[i].mine = {}; delete S[i].put; putHere(S[i], {}); delete opMem[S[i].op]; memSave(); }
   if (a === "addtool") { const n = Math.max(0, ...Object.keys(job.tools).map(Number)) + 1; job.tools[n] = { name: `Tool ${n}`, diameter: fromMm(3.175), rpm: 18000, type: "flat", angle: 0, feed: fromMm(1000, 1), plunge: fromMm(300, 1) }; }
   if (a === "deltool") {   // steps on it move to the nearest tool left; the last tool gives way to a fresh T1
     const n = +t.dataset.n, used = stepsUsing(n);
@@ -3637,7 +3968,7 @@ function onAct(e) {
     if (!toolNums().length) { job.tools[1] = { name: "Tool 1", diameter: fromMm(3.175), rpm: 18000, type: "flat", angle: 0, feed: fromMm(1000, 1), plunge: fromMm(300, 1) }; said += "; T1 is a new blank tool"; }
     if (used.length) {
       const to = toolNums().reduce((p, c) => Math.abs(c - n) < Math.abs(p - n) ? c : p);
-      job.steps.forEach(s => { if (+s.tool === n) s.tool = to; });
+      job.steps.forEach(s => { if (+s.tool === n) { s.tool = to; tipFollows(s); } });
       said += `; ${stepList(used)} now use${used.length > 1 ? "" : "s"} T${to}`;
     }
     undone = said;
@@ -3646,15 +3977,18 @@ function onAct(e) {
   if (a === "import") return $("#importer").click();
   if (a === "new") {
     if (!confirm("Start a new job? The current job is replaced.")) return;
-    const keep = ["machine_id", "travel_x", "travel_y", "travel_z", "spindle_min", "spindle_max", "cut_max", "mclass", "dial", "feeds"].filter(k => job[k] != null);
+    const keep = ["machine_id", "travel_x", "travel_y", "travel_z", "spindle_min", "spindle_max", "cut_max", "mclass", "dial", "feeds",
+      "direction", "safe_z", "clearance", "rapid_rate", "slot_feed", "arc_fit", "spinup"].filter(k => job[k] != null);
     const was = job;
     job = normalize(blankJob(job.post || "grbl"));
-    for (const k of keep) job[k] = was[k];   // the machine stays: it's the same machine
+    if (was.units === "in") convertJob(job, "in");
+    for (const k of keep) job[k] = was[k];   // the machine and its settings stay: it's the same machine
     open.clear();
     section = "stock";
     undone = "Started a new job";
   }
-  if (job.feeds && /^(auto|add|dup|reset|addtool|deltool|new)/.test(a) || job.feeds && a === "pick" && /^(tools\.\d+\.(type|cut|flutes)|steps\.\d+\.tool|units)$/.test(t.dataset.path || "")) applyAuto();
+  fresh = a === "reset" ? { id: S[i].id, before, tries: 0, done: [], said: [undone], all: true } : null;
+  if (job.feeds && /^(auto|dup|reset|addtool|deltool|new)/.test(a) || job.feeds && a === "pick" && /^(tools\.\d+\.(type|cut|flutes)|steps\.\d+\.tool|units)$/.test(t.dataset.path || "")) applyAuto();
   renderJob(); schedule();
   if (before && undone) undoBar(undone, before);
 }
@@ -3665,6 +3999,7 @@ $("#pane-job").addEventListener("focusin", e => {
   const el = e.target;
   if (!el.matches("input:not([type=checkbox]),textarea") || !el.dataset.path) return;
   el.dataset.prev = el.value; el.select(); justFocused = el;
+  if (/^stock_[wd]$/.test(el.dataset.path)) stockSteps = new Set(job.steps.filter(sheetIsStock).map(s => s.id));
 });
 $("#pane-job").addEventListener("mouseup", e => {
   if (e.target === justFocused) { e.preventDefault(); justFocused = null; }  // keep the highlight after the focusing click
@@ -3675,6 +4010,7 @@ $("#pane-job").addEventListener("focusout", e => {
   const changed = el.value !== el.dataset.prev;
   if (el.value === "") { el.value = el.dataset.prev; setPath(el.dataset.path, el.value, el.dataset.type, el); schedule(); }
   delete el.dataset.prev;
+  stockSteps = null;
   if (justFocused === el) justFocused = null;
   // a number other fields depend on (a tab count, say): redraw the step so they show or hide,
   // and keep the cursor in the field it moved to
@@ -3737,23 +4073,44 @@ function download(name, text, type) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 const slug = () => (job.name || "job").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "job";
-function exportJob() { const { ...j } = job; download(slug() + ".json", JSON.stringify({ ...j, steps: j.steps.map(({ id, ...s }) => s) }, null, 2), "application/json"); }
+function exportJob() { const { ...j } = job; download(slug() + ".json", JSON.stringify({ ...j, steps: j.steps.map(({ id, put, ...s }) => s) }, null, 2), "application/json"); }
 // file and picture fields: a file is kept in the job as text; a picture as greyscale, at most
 // IMG_MAX px on its longer side (transparency on white), base64 - so jobs export whole
 const IMG_MAX = 600;
 let fileTarget = null;
+function importer() {   // the engines' SVG, DXF and STL readers, on the page (a worker has no DOMParser)
+  if (typeof CSEngine === "undefined" || !CSEngine.importShapes)
+    (0, eval)(["csengine.js", "vcarve.js"].map(n => document.querySelector(`script[data-engine="${n}"]`).textContent).join("\n;\n"));
+  return CSEngine;
+}
+// A drawing or picture just loaded that is bigger than the stock is fitted to it before it is cut: what was set, or ""
+function fitLoaded(s, k, v) {
+  const P = OPMAP[s.op].params, p = s.params, g = valueOf(s.op, p), W = +job.stock_w, D = +job.stock_d;
+  if (!(W > 0 && D > 0)) return "";
+  let key = "", to = 0;
+  if (s.op === "relief.image" && k === "image" && v.w > 0) {
+    if (g("width") * v.h / v.w > D) { key = "width"; to = .9 * D * v.w / v.h; }
+  } else if (k === "file" && P.fitWidth && !(g("fitWidth") > 0) && !(P.fitHeight && g("fitHeight") > 0)) {
+    let q;
+    try { q = (v.shapes || importer().importShapes(v.name, v.text)).paths.flatMap(x => x.pts); } catch (e) { return ""; }   // the run says what is wrong with it
+    const xy = [0, 1].map(j => q.reduce((m, z) => [Math.min(m[0], z[j]), Math.max(m[1], z[j])], [1 / 0, -1 / 0]));
+    // a DXF that doesn't say its units counts as drawn in the job's
+    const units = +(/\$INSUNITS\s*\n\s*70\s*\n\s*(\d+)/.exec(v.text || "")?.[1] || 0), own = !v.shapes && /\.dxf$/i.test(v.name) && ![1, 2, 4, 5, 6].includes(units);
+    const [w, h] = xy.map(m => (m[1] - m[0]) / (IN() && !own ? 25.4 : 1));
+    if (w > W || h > D) { key = "fitWidth"; to = .9 * w * Math.min(W / w, D / h); }
+  }
+  if (!(to > 0)) return "";
+  p[key] = tidy(to);
+  return `Step ${job.steps.indexOf(s) + 1} fitted to the stock: ${sayValue(s, key, p[key])}`;
+}
 async function readParamFile(f, type) {
   if (type === "image" && /\.stl$/i.test(f.name)) {   // an STL relief: its top, seen from above
-    if (typeof CSEngine === "undefined" || !CSEngine.stlHeightmap)   // the reader, on the page
-      (0, eval)(["csengine.js", "vcarve.js"].map(n => document.querySelector(`script[data-engine="${n}"]`).textContent).join("\n;\n"));
-    return CSEngine.stlHeightmap(f.name, new Uint8Array(await f.arrayBuffer()));
+    return importer().stlHeightmap(f.name, new Uint8Array(await f.arrayBuffer()));
   }
   if (type !== "image") {
     const text = await f.text(), out = { name: f.name, text };
     if (/\.svg$/i.test(f.name) || /<svg[\s>]/i.test(text.slice(0, 2000))) {
-      if (typeof CSEngine === "undefined" || !CSEngine.importShapes)   // the V-carve importer, on the page
-        (0, eval)(["csengine.js", "vcarve.js"].map(n => document.querySelector(`script[data-engine="${n}"]`).textContent).join("\n;\n"));
-      out.shapes = CSEngine.importShapes(f.name, text);
+      out.shapes = importer().importShapes(f.name, text);
       if (!out.shapes.paths.length) throw new Error("no shapes found in it");
     }
     return out;
@@ -3773,12 +4130,21 @@ $("#paramfile").addEventListener("change", async e => {
   const f = e.target.files[0]; e.target.value = "";
   if (!f || !fileTarget) return;
   const { path, type } = fileTarget; fileTarget = null;
-  try { setPath(path, await readParamFile(f, type), "text"); renderJob(); schedule(); }
+  try {
+    const got = await readParamFile(f, type), before = snap(), at = path.split("."), s = job.steps[+at[1]], was = { ...s?.params };
+    setPath(path, got, "text");
+    const said = s ? fitLoaded(s, at[3], got) : "";
+    if (said) putHere(s, { ...was, [at[3]]: got });
+    // the first run looks after it too: all it does for a step just added, the fit alone for an older one
+    if (s) fresh = { id: s.id, tries: 0, done: [], said: said ? [said] : [], before, all: fresh?.id === s.id && fresh.all };
+    renderJob(); schedule();
+    if (said) undoBar(said, before);
+  }
   catch (err) { alert(`Couldn't read ${f.name}: ${err.message}`); }
 });
 $("#importer").addEventListener("change", async e => {
   const f = e.target.files[0]; if (!f) return;
-  try { job = normalize(JSON.parse(await f.text())); if (job.post) pickMachine(); open.clear(); section = job.steps.length ? "ops" : "stock"; renderJob(); schedule(); }
+  try { job = normalize(JSON.parse(await f.text())); fresh = null; if (job.post) pickMachine(); open.clear(); section = job.steps.length ? "ops" : "stock"; renderJob(); schedule(); }
   catch (err) { alert("That file isn't a valid job: " + err.message); }
   e.target.value = "";
 });
@@ -3787,28 +4153,42 @@ $("#importer").addEventListener("change", async e => {
 function fmtTime(s) { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), r = s % 60; return h ? `${h}h ${m}m` : m ? `${m}m ${r}s` : `${r}s`; }
 function rng(b, i) { return b ? `${+b.min[i].toFixed(2)} to ${+b.max[i].toFixed(2)}` : "–"; }
 
-let lastBad = "";
+let lastCut = "";   // the steps of the last job that made G-code, for keeping its picture through a passing error
 function renderOutput() {
   renderOutput0();
   if (scanOn) return renderScanRes();
-  const bad = JSON.stringify(result?.ok ? (result.step_errors || []).map(e => [e.step, e.error]) : []);
-  if (bad !== lastBad && !$("#pane-job").contains(document.activeElement)) { lastBad = bad; renderJob(); }
+  for (const el of document.querySelectorAll("#pane-job .step[data-id]")) {   // each step's own messages, in place
+    const s = job.steps.find(x => x.id === el.dataset.id), box = $(".step-m", el);
+    if (!s || !box) continue;
+    const said = stepMsgs(s);
+    box.innerHTML = said.html; el.classList.toggle("bad", said.bad);
+  }
+  const all = $("#pane-job .job-m");
+  if (all) all.innerHTML = jobMsgs();
 }
 function renderOutput0() {
   const m = $("#msgs"), st = $("#stats"), g = $("#gcode");
+  const full = saveFailed ? `<div class="warn">This job is too big for the browser to keep (or storage is off) - use Export to save it.</div>` : "";
+  $("#dl").disabled = $("#copy").disabled = !result.ok;
+  $("#resume").disabled = !result.ok && !(scanOn && scanFile);
+  const cut = job.steps.filter(s => s.enabled).map(s => s.id).join();
   if (!result.ok) {
     const empty = scanOn ? !scanFile || !result.error : !job.steps.some(s => s.enabled);
-    m.innerHTML = empty ? `<div style="color:var(--muted)">${scanOn ? (scanFile ? "" : "Load a G-code file to scan it.") : "Add an operation to start."}</div>` : `<div class="err">${esc(result.error)}</div>`;
-    if (empty) { st.innerHTML = ""; g.innerHTML = ""; draw(); }
-    $("#cv").style.opacity = .35;
+    m.innerHTML = empty ? `<div style="color:var(--muted)">${scanOn ? (scanFile ? "" : "Load a G-code file to scan it.") : "Add an operation to start."}</div>`
+      : scanOn ? `<div class="err">${esc(result.error)}</div>` : full + runMsgs().map(msgRow).join("");
+    st.innerHTML = ""; g.innerHTML = "";   // nothing old is left looking like this job's
+    if (empty || scanOn || cut !== lastCut) { if (!view.userMoved) fit(); draw(); $("#cv").style.opacity = 1; }
+    else $("#cv").style.opacity = .35;
     return;
   }
+  lastCut = cut;
   $("#cv").style.opacity = 1;
-  m.innerHTML = (saveFailed ? `<div class="warn">This job is too big for the browser to keep (or storage is off) - use Export to save it.</div>` : "") +
-    ((result.step_errors || []).length ? `<div class="err">INCOMPLETE: ${result.step_errors.length} step${result.step_errors.length > 1 ? "s" : ""} left out of the G-code</div>` : "") +
-    (result.step_errors || []).map(e => `<div class="err">${esc(e.error)}: left out</div>`).join("") +
+  const left = (result.step_errors || []).length, rows = scanOn ? [] : runMsgs();
+  m.innerHTML = full +
+    (left ? `<div class="err">INCOMPLETE: ${left} step${left > 1 ? "s" : ""} left out of the G-code</div>` : "") +
+    rows.filter(r => r.cls !== "warn").map(msgRow).join("") +
     (result.notes || []).map(n => `<div class="note">${esc(n)}</div>`).join("") +
-    result.warnings.map(w => `<div class="warn">${esc(w)}</div>`).join("");
+    (scanOn ? result.warnings.map(w => `<div class="warn">${esc(w)}</div>`) : rows.filter(r => r.cls === "warn").map(msgRow)).join("");
   const b = result.cut_bounds || result.bounds;
   st.innerHTML = [["Lines", result.lines], ["Cycle time", "~" + fmtTime(result.time_s)], ["X cut", rng(b, 0)], ["Y cut", rng(b, 1)], ["Z cut", rng(b, 2)]]
     .map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${k}</span></div>`).join("");
@@ -3816,6 +4196,7 @@ function renderOutput0() {
   if (!view.userMoved) fit();
   draw();
 }
+$("#msgs").addEventListener("click", onAct);
 
 // the G-code pane shows 6000 lines at a time (from codeStart); scanned files mark the lines the fixes changed
 function showCode(lines) {
@@ -3914,10 +4295,11 @@ function stockRect() {
   return [-zx, -zy, w - zx, d - zy];
 }
 function fit() {
-  if (!result?.ok || !result.bounds) return;
+  const sr = stockRect(), t = +(scanOn ? scanOpts.stock_t : job.stock_t) || 0, cut = result?.ok && result.bounds;
+  if (!cut && !sr) return;
   const r = cv.getBoundingClientRect(); if (!r.width) return;
-  const a = view.mode !== "side" ? [0, 1] : [0, 2], sr = stockRect(), t = +(scanOn ? scanOpts.stock_t : job.stock_t) || 0;
-  const b = { min: result.bounds.min.slice(), max: result.bounds.max.slice() };
+  const a = view.mode !== "side" ? [0, 1] : [0, 2];
+  const b = cut ? { min: result.bounds.min.slice(), max: result.bounds.max.slice() } : { min: [sr[0], sr[1], 0], max: [sr[2], sr[3], +job.safe_z || 5] };
   if (sr) { b.min[0] = Math.min(b.min[0], sr[0]); b.max[0] = Math.max(b.max[0], sr[2]); b.min[1] = Math.min(b.min[1], sr[1]); b.max[1] = Math.max(b.max[1], sr[3]); }
   if (t > 0) b.min[2] = Math.min(b.min[2], -t);
   const w = Math.max(1e-3, b.max[a[0]] - b.min[a[0]]), h = Math.max(1e-3, b.max[a[1]] - b.min[a[1]]);
@@ -3933,7 +4315,7 @@ function niceStep(px) { const raw = 60 / view.s, p = 10 ** Math.floor(Math.log10
 function draw() {
   const r = size();
   ctx.clearRect(0, 0, r.width, r.height);
-  if (!result?.ok) return;
+  if (!result?.ok && !stockRect()) return;
   // grid
   const st = niceStep();
   ctx.lineWidth = 1; ctx.strokeStyle = "rgba(214,170,74,.06)"; ctx.beginPath();
@@ -3948,6 +4330,7 @@ function draw() {
   ctx.fillText(`grid ${+st.toPrecision(3)} ${scanOn ? "mm" : job.units}`, 10, r.height - 10);
 
   drawStock();
+  if (!result?.ok) return;
   if (view.mode === "sim") return drawSim(r);
   const zmin = result.bounds.min[2], zr = Math.max(1e-6, 0 - zmin);
   const side = view.mode === "side";
@@ -4003,7 +4386,7 @@ function drawStock() {
   let x0, y0, x1, y1;
   if (side) {
     const xs = sr ? [sr[0], sr[2]] : [result.bounds.min[0], result.bounds.max[0]];
-    [x0, x1] = xs; y0 = t > 0 ? -t : result.bounds.min[2]; y1 = 0;
+    [x0, x1] = xs; y0 = t > 0 ? -t : result?.bounds?.min[2] ?? 0; y1 = 0;
   } else {
     if (!sr) return;
     [x0, y0, x1, y1] = sr;
@@ -4014,7 +4397,7 @@ function drawStock() {
   ctx.setLineDash([]);
   ctx.fillStyle = "rgba(214,170,74,.6)"; ctx.font = "11px JetBrains Mono, monospace";
   const lab = side ? `stock ${t > 0 ? +t.toFixed(2) + " thick" : ""}` : `stock ${+(+job.stock_w).toFixed(1)} × ${+(+job.stock_d).toFixed(1)}${t > 0 ? " × " + +t.toFixed(2) : ""}`;
-  ctx.fillText(lab, X(x0) + 4, Y(y1) - 5);
+  ctx.fillText(lab, X(x0) + 4, Y(y1) + (view.mode === "sim" && Y(y1) < 34 ? 14 : -5));   // clear of the simulation's own line
 }
 
 // ---- simulated cut: every feed stamped into a heightmap with its tool's shape ----

@@ -92,9 +92,12 @@ def generate(p, ctx):
     q = {k: p[k] for k in ("file", "cx", "cy", "fitWidth", "fitHeight", "rotate", "mirror", "side")}
     if p["source"] == "lettering":
         q.update(LT.engine_params(p), file="", fitWidth=0, fitHeight=0)
+    elif not p["file"]:
+        raise ParamError("load an SVG or DXF drawing to cut out, or set Shapes to lettering", fix={"load": "file"})
     q["toolDia"] = ctx.tool.diameter
     q["dogbone"] = "none" if p["dogbone"] == "round" else p["dogbone"]
-    r = E.call("profilecut", q)
+    r = E.call("profilecut", q, [("too big to cut", {"set": {"fitWidth": 200}})]
+               + ([("is smaller than the", {"bit": "flat-1/8"})] if ctx.tool.diameter > 3.2 else []))
     for w in r.get("warnings", []):
         ctx.warn(w)
     if r.get("notes"):

@@ -15,6 +15,7 @@ from ..core.schema import ParamError
 from . import _engine as E
 from ._contour import cut_loop
 from . import _lettering as LT
+from .vcarve_design import vbit_angle
 
 PARTS = ["pocket", "plug", "pocket clearing", "plug clearing"]
 V_PARTS = ["pocket", "plug"]
@@ -84,9 +85,9 @@ def _angle(p, ctx):
     a = p["angle"] or (ctx.tool.angle if ctx.tool.kind == "vbit" else 0)
     if not a:
         if p["part"] in CLEARING:
-            raise ParamError("set the V-bit angle here: the angle of the V-bit that cuts the walls in the other step")
-        raise ParamError(f"set the V-bit angle here, or make T{ctx.tool.number} a V-bit with its angle (Tools)",
-                         fix={"bit": "v60"})
+            raise ParamError("set the V-bit angle here: the angle of the V-bit that cuts the walls in the other step",
+                             fix={"set": {"angle": 60}})
+        return vbit_angle(p, ctx, "an inlay's " + p["part"])
     return a
 
 
@@ -97,16 +98,20 @@ PARAMS["sawGap"] = {**PARAMS["sawGap"], "when": {"part": ["plug", "plug clearing
 def generate(p, ctx):
     part = p["part"]
     if part in V_PARTS and ctx.tool.kind != "vbit":
-        ctx.warn(f"the {part} walls need a V-bit; T{ctx.tool.number} is not one (a flat bit belongs in a clearing step)")
+        ctx.warn(f"the {part} walls need a V-bit; T{ctx.tool.number} is not one (a flat bit belongs in a clearing step)",
+                 {"bit": "v60"})
     if part in CLEARING and ctx.tool.kind == "vbit":
-        ctx.warn(f"a clearing step is meant for a flat end mill; T{ctx.tool.number} is a V-bit (the {part[:-9]} step can clear on its own)")
+        ctx.warn(f"a clearing step is meant for a flat end mill; T{ctx.tool.number} is a V-bit (the {part[:-9]} step can clear on its own)",
+                 {"bit": "flat-1/8"})
     keys = ("file", "cx", "cy", "fitWidth", "rotate", "mirror", "part", "tipDia", "pocketDepth", "glueGap", "sawGap",
             "border", "passDepth", "vClear", "clearStepover", "flatStepover", "res", "feed", "plunge")
     q = {k: p[k] for k in keys}
     if p["source"] == "lettering":
         q.update(LT.engine_params(p, res=p["res"]), file="", fitWidth=0)
     q.update(angle=_angle(p, ctx), safeZ=ctx.safe_z, toolDia=ctx.tool.diameter)
-    r = E.call("inlay", q)
+    if p["source"] == "file" and not p["file"]:
+        raise ParamError("load an SVG or DXF drawing for the inlay, or set Shapes to lettering", fix={"load": "file"})
+    r = E.call("inlay", q, [("too big to cut", {"set": {"fitWidth": 200}})])
     if part in V_PARTS:
         return E.finish(r, ctx, E.pick(r, "inlay.nc"))
 

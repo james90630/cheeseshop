@@ -196,7 +196,7 @@ for rr, key in ((r1, "_1_rabbets"), (r2, "_2_profile")):
 r = api.run_job(job("box.panels", {"cut": "rabbets (bit 1)", "rabbetOn": False}))
 check(not r["ok"] and "everything" in r["error"], "box panels: rabbets step with rabbets off is refused")
 r = api.run_job(job("box.panels", {"stockW": 300, "stockH": 300}))
-check(not r["ok"] and "DOES NOT FIT" in r["error"], "box panels: too-small sheet reported")
+check(not r["ok"] and "don't all fit" in r["error"], "box panels: too-small sheet reported")
 
 # ---- V-bit mitre box ----
 V = tooled(validate(ops.get("box.vmitre").PARAMS, {"holdMode": "tabs", "x": 5, "y": 5}))
@@ -896,10 +896,10 @@ if r["ok"]:
     check(max(near) < 2.2, f"guitar: six tuner bores at the 4-11/16in spread (worst {max(near):.2f} from its post)")
 else:
     check(False, f"guitar neck front builds ({r['error']})")
-t0 = time.time()
+t0 = time.process_time()   # its own work, whatever else is running
 jf = gjob("neck back finish", kind="ball")
 r = api.run_job(jf)
-dt = time.time() - t0
+dt = time.process_time() - t0
 if r["ok"]:
     fr, sp, P = gframe("neck back finish")
     mv = [m for m in motions(r["gcode"]) if m[0] == 1 and None not in m[1:]]
@@ -1699,6 +1699,65 @@ check(po["time_s"] > off["time_s"] and po["cut_bounds"] == off["cut_bounds"], f"
 pg = api.run_job(dict(job("profile.shape", {"file": {"name": "c.dxf", "text": CIRC}, "depth": 3, "tabs": 0, "side": "on"}), slot_feed=60))
 share = feed_share(pg.get("gcode", ""), 1000)
 check(pg["ok"] and share > 0.9, f"full-width feed: a groove on the line is full width nearly all the way ({share:.0%} at the eased feed)")
+
+# ---- 1.11.0: what is wrong with a step comes with what puts it right ----
+FLAT, VEE = {"name": "F", "diameter": 6.35, "rpm": 18000}, {"name": "V", "diameter": 12.7, "rpm": 18000, "type": "vbit", "angle": 60}
+SIZED = {"stock_w": 300, "stock_d": 200, "stock_t": 19}
+def said(op, params, tool=FLAT, **more):
+    return api.run_job({"name": "t", "units": "mm", "safe_z": 7, "clearance": 1, "rapid_rate": 3000, "tools": {"1": tool}, **more,
+                        "steps": [{"op": op, "tool": 1, "params": params}]})
+def fixes(r):
+    return [x["fix"] for x in (r.get("warning_fixes") or {}).values()]
+def mended(op, params, r, tool=FLAT, **more):
+    """The same step with the change its message offers: does it now cut with nothing left to put right?"""
+    fix = r["fix"] if not r["ok"] else fixes(r)[0]
+    P = dict(params, **fix.get("set", {}))
+    if "move" in fix:
+        P.update(x=P["x"] + fix["move"][0], y=P["y"] + fix["move"][1])
+    if "shrink" in fix:
+        P.update(width=P["width"] * fix["shrink"], length=P["length"] * fix["shrink"], x=20, y=20)
+    q = said(op, P, tool, **more)
+    return q["ok"] and not fixes(q)
+two = api.run_job({"name": "t", "units": "mm", "safe_z": 7, "clearance": 1, "rapid_rate": 3000, "tools": {"1": FLAT, "2": VEE}, "zero": "centre", **SIZED, "steps": [
+    {"op": "pocket.rect", "tool": 1, "params": {"x": 10, "y": 10}}, {"op": "engrave.bezel", "tool": 2, "enabled": False, "params": {}},
+    {"op": "engrave.bezel", "tool": 2, "params": {"cx": 150, "cy": 100}}]})
+sb = two.get("step_bounds") or []
+check([b["step"] for b in sb] == [1, 3] and sb[0]["min"] == [-136.825, -86.825, -5.0] and sb[1]["max"][:2] == [36.0, 36.0],
+      f"each cut step's own extent is reported, in the G-code's coordinates, by its place in the job ({sb})")
+A = {"x": 280, "y": 10, "width": 60, "length": 40, "depth": 3}
+r = said("pocket.rect", A, **SIZED)
+check(fixes(r) == [{"move": [-40.0, 0.0]}] and mended("pocket.rect", A, r, **SIZED), f"off the stock: how far to move it, and then it is on ({fixes(r)})")
+A = {"x": 10, "y": 10, "width": 600, "length": 40, "depth": 3}
+r = said("pocket.rect", A, **SIZED)
+check("more than the 300 x 200 stock" in r["warnings"][0] and "shrink" in fixes(r)[0] and mended("pocket.rect", A, r, **SIZED), f"bigger than the stock: the share of its size that fits ({fixes(r)})")
+A = {"points": "10,10", "depth": 25}
+r = said("drill.points", A, **SIZED)
+check(fixes(r) == [{"set": {"depth": 19.0}}] and mended("drill.points", A, r, **SIZED), f"deep into the spoilboard: the depth that goes just through ({fixes(r)})")
+r = said("pocket.rect", {}, spindle_max=10000)
+check(fixes(r) == [{"rpm": {"tool": 1, "to": 10000.0}}], f"too many rpm for the spindle: the most it does ({fixes(r)})")
+r = said("vcarve.design", {"file": {"name": "a.dxf", "text": PART}})
+check(not r["ok"] and r["fix"] == {"bit": "v60"} and "cut with a V-bit, and T1 is a flat end mill" in r["error"], f"a V-carve with a flat bit names the bit it takes ({r.get('error')})")
+wide = {"name": "wide.dxf", "text": dxf_of(lwrect(0, 0, 6000, 300))}
+for op, tl in (("vcarve.design", VEE), ("vcarve.inlay", VEE), ("profile.shape", FLAT)):
+    t0 = time.time()
+    r = said(op, {"file": wide}, tl)
+    check(not r["ok"] and "6000 x 300 mm, too big to cut" in r["error"] and r["fix"] == {"set": {"fitWidth": 200}} and time.time() - t0 < 5,
+          f"{op}: metres of drawing are refused at once, with a size to set ({r.get('error')})")
+    check(mended(op, {"file": wide}, r, tl), f"{op}: at that size it cuts")
+A = {"boxL": 300, "stockW": 300, "stockH": 300}
+BOARD = {"stock_w": 300, "stock_d": 300, "stock_t": 12}
+r = said("box.panels", A, **BOARD)
+check(not r["ok"] and set(r["fix"].get("set", {})) == {"boxL", "boxW", "boxH"} and r["fix"]["or"] == {"goto": "stock"} and mended("box.panels", A, r, **BOARD),
+      f"panels that don't fit the sheet: the same box at a size that does, or a bigger stock ({r.get('fix')})")
+r = said("box.panels", dict(A, stockW=60, stockH=60), stock_w=60, stock_d=60, stock_t=12)
+check(not r["ok"] and r["fix"] == {"goto": "stock"}, f"a sheet too small for any such box: only a bigger stock ({r.get('fix')})")
+IN = {"units": "in", "safe_z": .25, "clearance": .04, "rapid_rate": 120, "stock_w": 24, "stock_d": 24, "stock_t": .75}
+r = said("drill.points", {"points": "1,1", "depth": 1}, dict(FLAT, diameter=.25), **IN)
+check("0.25 in below the 0.75 in stock" in r["warnings"][0] and fixes(r) == [{"set": {"depth": .75}}], f"an inch job is told in inches ({r['warnings'][:1]})")
+small = {"name": "p.dxf", "text": dxf_of(lwrect(0, 0, 10, 6))}
+r = said("profile.shape", {"file": small, "cx": 12, "cy": 12}, dict(FLAT, diameter=.25), **IN)
+cb = r.get("cut_bounds") or {"min": [0, 0], "max": [0, 0]}
+check(r["ok"] and abs(cb["max"][0] - cb["min"][0] - 10.25) < 2e-3, f"a DXF without units in an inch job is drawn in inches ({cb})")
 
 # ---- 1.8.1: a field the page hides (its "when" doesn't hold) changes nothing in the G-code ----
 def _moves(r):

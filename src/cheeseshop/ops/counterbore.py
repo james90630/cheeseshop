@@ -31,9 +31,9 @@ PARAMS = {
 
 def generate(p, ctx):
     if p["hole_dia"] >= p["cb_dia"]:
-        raise ParamError("hole must be smaller than the counterbore")
+        raise ParamError("the hole must be smaller than the counterbore round it", fix={"set": {"hole_dia": round(p["cb_dia"] * 0.6, 3)}})
     if p["hole_depth"] <= p["cb_depth"]:
-        raise ParamError("total depth must be deeper than the counterbore")
+        raise ParamError("the hole must go deeper than the counterbore", fix={"set": {"hole_depth": round(p["cb_depth"] * 2, 3)}})
     common = {k: p[k] for k in ("stepdown", "pattern", "stepover", "feed", "plunge",
                                 "direction", "entry", "ramp_angle", "finish")}
     tp = Toolpath()

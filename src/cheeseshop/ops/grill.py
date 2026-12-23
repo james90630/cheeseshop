@@ -175,7 +175,7 @@ def points(p):
     a = p["width"] / 2 - p["hole"] / 2
     b = (p["width"] if p["shape"] == "circle" else p["length"]) / 2 - p["hole"] / 2
     if a < 0 or b < 0:
-        raise ParamError("outline is smaller than one hole")
+        raise ParamError("outline is smaller than one hole", fix={"set": {"hole": 0}})
     s = p["pitch"]
     rect = p["shape"] == "rectangle"
     if p["layout"] in ("rings", "sunflower"):
@@ -208,6 +208,9 @@ def points(p):
 
 def generate(p, ctx):
     pts = points(p)
-    if p["hole"] and p["pitch"] <= p["hole"]:
-        ctx.warn("hole spacing is not larger than the hole; holes will overlap")
+    d = ctx.tool.diameter
+    if p["pitch"] <= max(d, p["hole"]):   # the bit makes the holes; Hole dia only keeps them inside the outline
+        ctx.warn(f"the holes run into each other: {'T%d drills them' % ctx.tool.number if d >= p['hole'] else 'they are'} "
+                 f"{max(d, p['hole']):g} {ctx.units} wide, {p['pitch']:g} apart",
+                 {"bit_under": round(p["pitch"] * 0.75, 4)} if d >= p["hole"] else {"set": {"pitch": round(p["hole"] * 1.5, 4)}})
     return drill.generate({**p, "points": pts}, ctx)

@@ -79,7 +79,8 @@ def generate(p, ctx):
     q.update(plungeFeed=p["plunge"], spindle=ctx.tool.rpm, rbSpindle=ctx.tool.rpm)
     cut = p["cut"]
     if cut != "everything" and not p["rabbetOn"]:
-        raise ParamError("rabbets are off, so there is one file only: set 'This step cuts' to everything")
+        raise ParamError("rabbets are off, so there is one file only: set 'This step cuts' to everything",
+                         fix={"set": {"cut": "everything"}})
     if cut == "everything":
         q.update(toolDia=d, rbToolOn=False, rbToolDia=d)
         key = None
@@ -89,7 +90,13 @@ def generate(p, ctx):
     else:
         q.update(toolDia=d, rbToolOn=True, rbToolDia=p["rabbetBit"])
         key = "_2_profile"
-    r = E.call("boxpanels", q)
+    if p["rabbetOn"] and p["rabbetWidth"] < p["stockT"] - 1e-9:
+        raise ParamError(f"the {p['rabbetWidth']:g} rabbets are narrower than the {p['stockT']:g} sheet, so the panels wouldn't sit flush",
+                         fix={"set": {"rabbetWidth": round(p["stockT"], 3)}})
+    r = E.call_box("boxpanels", q, ("boxL", "boxW", "boxH"), [("Tab height must be", {"set": {"tabHeight": round(p["stockT"] / 4, 2)}}),
+                                ("Depth per pass must be", {"set": {"passDepth": round(q["toolDia"] / 2, 2)}}),
+                                ("is too small for", {"set": {"rabbetOn": False}}),
+                                ("is too large", {"bit": "flat-1/4"} if d > 6.4 else {"bit_under": d})])
     if key and len(r["files"]) == 1:  # none of the panels picked has a rabbet
         if key == "_1_rabbets":
             raise ParamError("none of the panels picked has a rabbet - this step has nothing to cut")
