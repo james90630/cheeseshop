@@ -17,9 +17,6 @@ Scan to open on a phone or another computer. Printable cards with the name and a
 code: [`qr/gscan-qr-card.png`](qr/gscan-qr-card.png), [`qr/cheeseshop-qr-card.png`](qr/cheeseshop-qr-card.png)
 (`python tools/mk_qr.py` makes them again).
 
-> Want to build your own from scratch instead? **[Cheese for All](https://github.com/james90630/cheese-for-all)**
-> is a single prompt that has any recent Claude rebuild the whole app.
-
 ## Using it
 
 Version 1.10.1 is the 0.8 layout (the one with the best feel) with the later safety and machine

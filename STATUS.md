@@ -10,10 +10,10 @@ _Last updated 2026-12-23. Read this first in any session (laptop, phone or cloud
 
 **Blocked on:** nothing.
 
-**Rules:** edit the sources and run `build.py`. Never hand-edit the built `cheeseshop.html`. Commit and push to github.com/james90630/cheeseshop. When a release changes behaviour, update `PROMPT.md` in cheese-for-all to match.
+**Rules:** edit the sources and run `build.py`. Never hand-edit the built `cheeseshop.html`. Commit and push to github.com/james90630/cheeseshop. This is the only Cheese Shop repo: cheese-for-all (the `PROMPT.md` rebuild spec) was retired on 2026-12-23, so don't update it.
 
 ## Hand-off notes (2026-12-23)
-- Laptop and phone are in step: `laptop-sync` (1.10.2, 1.10.3) and the phone's 1.10.4 are on main in both repos; PROMPT.md describes 1.10.4.
+- Laptop and phone are in step: `laptop-sync` (1.10.2, 1.10.3) and the phone's 1.10.4 are on main.
 - Removed at James's request, don't bring back: Last Supper relief, Cheese Shop Lite (the unmerged `lite-machine-link` branch is dead).
-- The laptop's old unpushed 0.17.1 edits are kept in a git stash (both folders) and in `Backups/before-update-2026-12-22/`. James reported losing some work: ask him what is missing and check there.
+- The laptop's old unpushed 0.17.1 edits are kept in a git stash (here, and in the retired copy at `Cheese Shop/archive/cheese-for-all`) and in `Backups/before-update-2026-12-22/`. James reported losing some work: ask him what is missing and check there.
 - The phone (Claude app) can't push tags or make GitHub Releases; the laptop can.
