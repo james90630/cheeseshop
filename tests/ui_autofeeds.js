@@ -48,6 +48,7 @@ setTimeout(() => {
   q('[data-act="autodone"]').click();
   ok(!q(".autop"), "Done folds the panel");
   q('.menu [data-v="ops"]').click();
+  q('[data-act="grp"][data-v="Pockets"]').click();   // pockets sit under one button
   q('[data-act="add"][data-op="pocket.rect"]').click();
   let s0 = saved().steps[0];
   ok(s0.params.stepdown > 3 && s0.params.stepdown < 5 && s0.params.stepover === 40 && s0.params.ramp_angle === 3, `pocket gets depth ${s0.params.stepdown}, stepover ${s0.params.stepover}%, ramp ${s0.params.ramp_angle}°`);
