@@ -140,6 +140,24 @@ Next to the G-code it writes `job.stl` (the sheet), `job-parts/` (one STL per pa
 a phone, with a slider from **Sheet** to **Parts out**, **Exploded** and **Assembled** (`#s=3` in
 the address opens it assembled). Flat, ball (`--shape ball`) and V bits (`--shape vbit --angle 60`).
 
+## Locked versions (rollback)
+
+1.10.4 is locked: git tag `v1.10.4` and a GitHub Release with the pages attached.
+
+- **Open it any time:** [archive/cheeseshop-1.10.4.html](https://james90630.github.io/cheeseshop/archive/cheeseshop-1.10.4.html)
+  and [archive/gscan-1.10.4.html](https://james90630.github.io/cheeseshop/archive/gscan-1.10.4.html) stay on the site
+  whatever happens to the main page. Or download `cheeseshop.html` from the
+  [v1.10.4 release](https://github.com/james90630/cheeseshop/releases/tag/v1.10.4) and open it in Edge.
+- **Put the site back to 1.10.4** (PowerShell, in your clone): this adds a new commit that makes
+  main match the tag, so nothing is lost and it can be undone.
+
+  ```powershell
+  git fetch origin --tags; git checkout main; git pull
+  git checkout v1.10.4 -- .; git commit -m "Roll back to v1.10.4"; git push
+  ```
+
+  Or ask Claude: "roll Cheese Shop back to v1.10.4".
+
 ## Building it
 
 The page is generated from the files here; it needs Python 3 (and Node.js for the tests).
