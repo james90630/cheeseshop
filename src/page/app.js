@@ -770,7 +770,7 @@ let opGroup = "";
 const NOT_HERE = { "profile.cut": "Profile cut", "pocket.shape": "Pocket: any shape", "edge.profile": "Edge: chamfer / round-over",
   "joint.cut": "Joints", "hang.keyhole": "Keyhole hanger", "thread.mill": "Helical bore / thread mill", "project.tray": "Tray / sign blank",
   "project.board": "Cutting / cheese board", "surface.flutes": "Flutes / reeds", "surface.texture": "Texture fill",
-  "drill.cabinet": "Hinge cups / shelf pins", "relief.lastsupper": "Last Supper relief" };
+  "drill.cabinet": "Hinge cups / shelf pins" };
 const IC = {
   up: '<path d="M6 15l6-6 6 6"/>', down: '<path d="M6 9l6 6 6-6"/>',
   dup: '<rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/>',

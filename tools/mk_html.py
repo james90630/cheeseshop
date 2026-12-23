@@ -47,7 +47,7 @@ s = fill(s, "<!--@fontcat-->", cat.replace("</", "<\\/"))
 # Op modules left out of the page (1.8.0): their ops are off (cheeseshop/ops/__init__.py OFF) and no
 # op of this version uses them. Their source stays here, so an op can come back.
 LEFT_OUT = {"ops/board.py", "ops/cabinet.py", "ops/edge_profile.py", "ops/flutes.py", "ops/joinery.py",
-            "ops/keyhole.py", "ops/last_supper.py", "ops/_lastsupper.py", "ops/pocket_shape.py", "ops/texture.py",
+            "ops/keyhole.py", "ops/pocket_shape.py", "ops/texture.py",
             "ops/thread_mill.py", "ops/tray_sign.py"}
 
 # the Python package: one inert block per module (the page writes them into Pyodide's file system)

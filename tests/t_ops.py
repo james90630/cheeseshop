@@ -220,25 +220,6 @@ run("image relief finishing (ball 3.175)", "relief.image", dict(IP, **{"pass": "
 r = api.run_job(job("relief.image", {}))
 check(not r["ok"] and "picture" in r["error"], f"image relief without a picture: {r.get('error')}")
 
-# ---- Last Supper relief (the image relief engine on the built-in heightmap) ----
-from cheeseshop.ops import last_supper as LSO   # noqa: E402
-pic = LSO.picture()
-check(pic["w"] * pic["h"] == len(base64.b64decode(pic["data"])), f"Last Supper heightmap unpacks ({pic['w']} x {pic['h']})")
-LSP = {"width": 80, "depth": 3, "res": 0.5, "fStep": 25, "x": 5, "y": 5}
-L = tooled(validate(ops.get("relief.lastsupper").PARAMS, dict(LSP, **{"pass": "roughing"})))
-le = {k: L[k] for k in L if k not in ("x", "y", "origin", "pass", "finishBit")}
-le.update(image=pic, invert=False, denoise=0, tone=0, detail=0, relief=0, terraces=0,
-          origin="bl", file="rough", roughDia=6.35, finDia=L["finishBit"], safeZ=7)
-r = run("Last Supper relief roughing", "relief.lastsupper", dict(LSP, **{"pass": "roughing"}), tool=6.35, dx=5, dy=5,
-        engine="imagecarve", eparams=le)
-r = run("Last Supper relief finishing (ball 3.175)", "relief.lastsupper", dict(LSP, **{"pass": "finishing"}), tool=3.175)
-if r["ok"]:
-    cb = r["cut_bounds"]
-    tall = 80 * LSO.RATIO
-    check(abs(cb["max"][1] - cb["min"][1] - tall) < 1.0, f"Last Supper relief: {tall:.1f} tall at 80 wide "
-          f"(cut Y{cb['min'][1]:.1f}..{cb['max'][1]:.1f})")
-    check(-3.001 <= cb["min"][2] < -1.5, f"Last Supper relief: deepest cut {cb['min'][2]} within the 3 mm depth")
-
 # ---- V-carve ----
 VC = {"source": "rosette", "cx": 80, "cy": 70, "size": 80, "maxDepth": 4}
 Vp = tooled(validate(ops.get("vcarve.design").PARAMS, VC), 60)

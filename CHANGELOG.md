@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.1 (2026-12-22)
+
+- The Last Supper relief is scrapped: the op, its heightmap picture and its maker tool are removed.
+
 ## 1.10.0 (2026-12-22)
 
 **Auto feeds.** One button beside the Tools tab sets the feeds, speeds and depths for the whole job
