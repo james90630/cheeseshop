@@ -2,7 +2,7 @@
 
 A CNC CAM page in one file. Open **[`cheeseshop.html`](cheeseshop.html)** in a browser (Edge,
 Chrome, Firefox), pick your stock, your bits and a list of operations, and download G-code for
-GRBL, FluidNC or LinuxCNC. Nothing to install: the toolpath library is Python running in the page
+GRBL, FluidNC, LinuxCNC or Mach3/4. Nothing to install: the toolpath library is Python running in the page
 (Pyodide, fetched from its CDN the first time, then cached by the browser).
 
 **Online:** [the full app](https://james90630.github.io/cheeseshop/cheeseshop.html) ·

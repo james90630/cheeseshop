@@ -6,6 +6,7 @@
 
 - Deleting a tool that steps use moves those steps to the nearest tool left, instead of stopping
   with "Change those steps first". Deleting the last tool leaves a fresh blank T1 with the steps on it.
+- The landing page and README name Mach3/4 among the controllers (added in 1.9.0).
 - A short notice says what happened ("Deleted T2; steps 1, 3 now use T1"), no dialog.
 - Each tool row says which steps use it ("used by step 2" or "not used yet").
 - With Auto feeds on, the moved steps get their feeds for the tool they now use.
