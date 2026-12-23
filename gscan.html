@@ -92,6 +92,11 @@ input::placeholder,textarea::placeholder{color:#555}
 .mach-cur .mp{color:var(--muted)}
 .mach-cur .mc{margin-left:auto;color:var(--gold)}
 .mach-info{margin:3px 0 8px}
+.mach-pick{border:1px solid var(--line-strong);border-radius:4px;padding:6px 8px;margin:2px 0 8px;font-size:12.5px;color:var(--muted)}
+.mach-pick b{color:var(--gold-hi);font-weight:500;font-size:14px}
+.mach-acts{display:flex;gap:6px;margin:4px 0 10px}
+.mach-acts .ib{height:38px;font-size:14px;padding:0 14px}
+.mach-acts .ib.solid{flex:1}
 input:hover,select:hover,textarea:hover{border-color:#333}
 input:focus,select:focus,textarea:focus{border-color:var(--gold);outline:none}
 input[type=checkbox]{width:auto;accent-color:var(--gold)}
@@ -249,7 +254,7 @@ pre.g .w{color:var(--gold)}
 <body>
 <div class="shell">
   <header class="bar">
-    <div class="brand">G-code Scanner</div><div class="tag">from Cheese Shop</div><div class="ver" title="Cheese Shop version">1.9.0</div>
+    <div class="brand">G-code Scanner</div><div class="tag">from Cheese Shop</div><div class="ver" title="Cheese Shop version">1.9.1</div>
     <div class="acts" id="proj"></div>
     <div class="status" id="status" data-state="loading" role="status">Loading</div>
   </header>
@@ -2359,33 +2364,56 @@ const MACHINES = [
   ["Generic", "6040 (Mach3)", "mach", 600, 400, 60, 0, 24000],
 ];
 const MAKES = [...new Set(MACHINES.map(m => m[0]))];
-let machMake = "", machOpen = false;   // the Machine picker: which make is open, and whether the picker shows
+// The Machine picker works on a draft: tapping makes, models and Custom changes nothing until Save
+// machine, which stores it, closes the picker and goes back to where you were. Cancel drops the draft.
+let machMake = "", machOpen = false, mdraft = null, machBack = "stock";
+const MKEYS = ["machine_id", "post", "travel_x", "travel_y", "travel_z", "spindle_min", "spindle_max"];
 const fmtN = v => +(+v).toFixed(IN() ? 2 : 0);
-function pickModel(i) {
-  const [mk, md, post, x, y, z, lo, hi] = MACHINES[i], k = IN() ? 1 / 25.4 : 1;
-  Object.assign(job, { machine_id: `${mk} ${md}`, post, travel_x: +(x * k).toFixed(3), travel_y: +(y * k).toFixed(3),
-    travel_z: +(z * k).toFixed(3), spindle_min: lo, spindle_max: hi });
-  pickMachine(); machOpen = false; machMake = "";
+const isCustom = m => !m.machine_id || m.machine_id === "Custom";
+const makeOf = m => isCustom(m) ? (m.machine_id ? "Custom" : "") : MACHINES.find(r => m.machine_id === r[0] + " " + r[1])?.[0] || "";
+function machStart() {   // open the picker on a copy of the job's machine
+  mdraft = Object.fromEntries(MKEYS.map(k => [k, job[k]]));
+  if (!machinePicked) mdraft.machine_id = undefined;   // nothing chosen yet: Save waits for a choice
+  machMake = makeOf(mdraft); machOpen = true;
 }
+function draftModel(i) {
+  const [mk, md, post, x, y, z, lo, hi] = MACHINES[i], k = IN() ? 1 / 25.4 : 1;
+  Object.assign(mdraft, { machine_id: `${mk} ${md}`, post, travel_x: +(x * k).toFixed(3), travel_y: +(y * k).toFixed(3),
+    travel_z: +(z * k).toFixed(3), spindle_min: lo, spindle_max: hi });
+}
+function machSave() {
+  for (const k of MKEYS) if (mdraft[k] !== undefined) job[k] = mdraft[k];
+  pickMachine(); mdraft = null; machOpen = false; machMake = "";
+  section = machBack && machBack !== "setup" ? machBack : "stock";
+}
+function machInfo(m) {
+  const travel = +m.travel_x > 0 && +m.travel_y > 0 ? `${fmtN(m.travel_x)} × ${fmtN(m.travel_y)}${+m.travel_z > 0 ? " × " + fmtN(m.travel_z) : ""} ${UNIT("length")} travel` : "size not set: travel check off";
+  const spin = +m.spindle_max > 0 ? ` · spindle ${+m.spindle_min > 0 ? (+m.spindle_min).toLocaleString() + " to " : "up to "}${(+m.spindle_max).toLocaleString()} rpm` : "";
+  return travel + spin;
+}
+const machName = m => isCustom(m) ? "Custom machine" : m.machine_id;
 function machineBlock() {
-  const custom = !job.machine_id || job.machine_id === "Custom";
-  const picker = machOpen || !machinePicked;
-  const travel = +job.travel_x > 0 && +job.travel_y > 0 ? `${fmtN(job.travel_x)} × ${fmtN(job.travel_y)}${+job.travel_z > 0 ? " × " + fmtN(job.travel_z) : ""} ${UNIT("length")} travel` : "size not set: travel check off";
-  const spin = +job.spindle_max > 0 ? ` · spindle ${+job.spindle_min > 0 ? (+job.spindle_min).toLocaleString() + " to " : "up to "}${(+job.spindle_max).toLocaleString()} rpm` : "";
-  const head = !machinePicked ? "" : `<button class="ib wide-btn mach-cur ${machOpen ? "on" : ""}" data-act="machopen" aria-expanded="${machOpen}" title="${machOpen ? "Keep this machine" : "Pick another machine"}">${SVG(IC.gear)}<span class="mn">${esc(custom ? "Custom machine" : job.machine_id)}</span><span class="mp">${esc(POSTSHORT[job.post] || job.post)}</span><span class="mc">${machOpen ? "Keep" : "Change"}</span></button>
-      ${custom || machOpen ? "" : `<div class="help mach-info">${travel}${spin}</div>`}`;
-  const grid = !picker ? "" : `<div class="opbar mach">${MAKES.concat("Custom").map(mk => `<button class="ib grp ${machMake === mk ? "on" : ""}" data-act="machmake" data-v="${esc(mk)}" aria-expanded="${machMake === mk}">${esc(mk)}</button>`).join("")}</div>
-      ${machMake && machMake !== "Custom" ? `<div class="opbar sub mach">${MACHINES.map((m, i) => m[0] !== machMake ? "" : `<button class="ib ${job.machine_id === m[0] + " " + m[1] ? "on" : ""}" data-act="machmodel" data-v="${i}">${esc(m[1])}<span class="ms">${POSTSHORT[m[2]]}</span></button>`).join("")}</div>` : ""}`;
-  const own = custom && machinePicked && !machOpen ? `
-      <div class="f wide">Controller${seg("post", "text", POSTS.map(p => [p.name, POSTSHORT[p.name] || p.label]), job.post)}</div>
+  if (!machOpen && !machinePicked) machStart();   // nothing picked yet: the picker is the tab
+  if (!machOpen) return `<div class="f wide" style="margin-bottom:0">Machine</div>
+      <button class="ib wide-btn mach-cur" data-act="machopen" title="Pick another machine">${SVG(IC.gear)}<span class="mn">${esc(machName(job))}</span><span class="mp">${esc(POSTSHORT[job.post] || job.post)}</span><span class="mc">Change</span></button>
+      <div class="help mach-info">${machInfo(job)}</div>`;
+  const d = mdraft, chosen = d.machine_id !== undefined;
+  const custom = chosen && isCustom(d);
+  const models = machMake && machMake !== "Custom" ? `<div class="opbar sub mach">${MACHINES.map((m, i) => m[0] !== machMake ? "" : `<button class="ib ${d.machine_id === m[0] + " " + m[1] ? "on" : ""}" data-act="machmodel" data-v="${i}">${esc(m[1])}<span class="ms">${POSTSHORT[m[2]]}</span></button>`).join("")}</div>` : "";
+  const own = !custom ? "" : `
+      <div class="f wide">Controller${seg("mdraft.post", "text", POSTS.map(p => [p.name, POSTSHORT[p.name] || p.label]), d.post)}</div>
       <div class="grid">
-        ${field({ type: "length", label: "Travel X", help: "0 = not set" }, "", job.travel_x ?? 0, "travel_x")}
-        ${field({ type: "length", label: "Travel Y", help: "0 = not set" }, "", job.travel_y ?? 0, "travel_y")}
-        ${field({ type: "length", label: "Travel Z", help: "0 = not set" }, "", job.travel_z ?? 0, "travel_z")}
-        ${field({ type: "rpm", label: "Spindle min", help: "0 = not set" }, "", job.spindle_min ?? 0, "spindle_min")}
-        ${field({ type: "rpm", label: "Spindle max", help: "0 = not set" }, "", job.spindle_max ?? 0, "spindle_max")}
-      </div>` : "";
-  return `<div class="f wide" style="margin-bottom:0">Machine</div>${head}${grid}${own}`;
+        ${field({ type: "length", label: "Travel X", help: "0 = not set" }, "", d.travel_x ?? 0, "mdraft.travel_x")}
+        ${field({ type: "length", label: "Travel Y", help: "0 = not set" }, "", d.travel_y ?? 0, "mdraft.travel_y")}
+        ${field({ type: "length", label: "Travel Z", help: "0 = not set" }, "", d.travel_z ?? 0, "mdraft.travel_z")}
+        ${field({ type: "rpm", label: "Spindle min", help: "0 = not set" }, "", d.spindle_min ?? 0, "mdraft.spindle_min")}
+        ${field({ type: "rpm", label: "Spindle max", help: "0 = not set" }, "", d.spindle_max ?? 0, "mdraft.spindle_max")}
+      </div>`;
+  const pick = chosen && !custom ? `<div class="mach-pick"><b>${esc(d.machine_id)}</b> · ${esc(POSTSHORT[d.post] || d.post)}<br>${machInfo(d)}</div>` : "";
+  return `<div class="f wide" style="margin-bottom:0">Machine: tap a make, then its model</div>
+      <div class="opbar mach">${MAKES.concat("Custom").map(mk => `<button class="ib grp ${machMake === mk ? "on" : ""}" data-act="machmake" data-v="${esc(mk)}" aria-expanded="${machMake === mk}">${esc(mk)}</button>`).join("")}</div>
+      ${models}${own}${pick}
+      <div class="mach-acts">${chosen ? `<button class="ib solid" data-act="machsave">${SVG('<path d="M5 12l5 5 9-10"/>')}Save machine</button>` : ""}${machinePicked ? `<button class="ib" data-act="machcancel">Cancel</button>` : ""}</div>`;
 }
 
 const SVG = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
@@ -2675,8 +2703,8 @@ function renderJob() {
       <div class="help">Z0 = the top of the stock.</div>
       ${next("tools", "Next: tools")}`,
     setup: `
-      ${machinePicked ? "" : `<div class="help need-h">Tap your machine's make, then its model (or Custom). Until you do, the G-code is made for GRBL.</div>`}
-      ${machineBlock()}
+      ${machinePicked ? "" : `<div class="help need-h">Pick your machine, then Save. Until you do, the G-code is made for GRBL.</div>`}
+      ${machineBlock()}${machOpen ? "" : `
       <div class="f wide" title="Switching converts every size, depth and feed of the job">Units${seg("units", "text", [["mm", "Millimeters"], ["in", "Inches"]], job.units === "in" ? "in" : "mm")}</div>
       <div class="f wide" title="Default for every operation set to auto. Climb: better finish, needs a rigid machine with no backlash. Conventional: safer on belt-driven or loose machines.">Cut direction${seg("direction", "text", [["climb", "Climb"], ["conventional", "Conventional"]], job.direction || "climb")}</div>
       <div class="grid" style="margin-top:6px">
@@ -2685,7 +2713,7 @@ function renderJob() {
         ${field({ type: "feed", label: "Rapid", help: "for time estimates" }, "", job.rapid_rate, "rapid_rate")}
         ${field({ type: "percent", label: "Full-width feed", help: "where the bit cuts its full width (slotting, a pocket's first ring) the feed eases to this % of the step's; 100 = off", min: 20, max: 100 }, "", job.slot_feed ?? 100, "slot_feed")}
       </div>
-      <div class="f wide" title="Arcs: runs of short straight moves that follow a curve are written as G2 / G3 arcs (within 0.01 mm): much smaller files and smoother motion. Lines only: every move a straight line.">Curves as${seg("arc_fit", "bool", [[true, "Arcs (G2 / G3)"], [false, "Lines only"]], !!job.arc_fit)}</div>`,
+      <div class="f wide" title="Arcs: runs of short straight moves that follow a curve are written as G2 / G3 arcs (within 0.01 mm): much smaller files and smoother motion. Lines only: every move a straight line.">Curves as${seg("arc_fit", "bool", [[true, "Arcs (G2 / G3)"], [false, "Lines only"]], !!job.arc_fit)}</div>`}`,
     tools: `
       <div class="tool-head"><span></span><span>Name</span><span>Ø ${UNIT("length")}</span><span>rpm</span><span title="Center-cutting (can plunge)">Plunge</span><span></span></div>
       <div class="tools">${tools}</div>
@@ -2723,6 +2751,7 @@ function setPath(path, raw, type, el) {
   const keys = path.split(".");
   let o = job;
   if (keys[0] === "scan") { keys.shift(); o = scanOpts; }
+  else if (keys[0] === "mdraft") { keys.shift(); o = mdraft || {}; }
   for (let i = 0; i < keys.length - 1; i++) o = o[keys[i]] ??= {};
   let v = raw;
   if (type === "bool") v = el.checked;
@@ -2746,14 +2775,21 @@ function onAct(e) {
   if (!t || t.disabled || e.target.matches("select,input,textarea")) return;
   const i = +t.dataset.i, a = t.dataset.act, S = job.steps;
   if (a === "toggle") { const id = S[i].id; open.has(id) ? open.delete(id) : open.add(id); t.parentElement.classList.toggle("open"); return; }
-  if (a === "sec") { section = t.dataset.v; renderJob(); return; }
-  if (a === "machopen") { if (machOpen) { machOpen = false; machMake = ""; renderJob(); return; } machOpen = true; machMake = job.machine_id && job.machine_id !== "Custom" ? MACHINES.find(m => job.machine_id === m[0] + " " + m[1])?.[0] || "" : ""; renderJob(); return; }
+  if (a === "sec") {
+    if (t.dataset.v === "setup" && section !== "setup") { machBack = section; if (!machinePicked && !machOpen) machStart(); }
+    if (t.dataset.v !== "setup" && machOpen) { mdraft = null; machOpen = false; machMake = ""; }   // leaving the tab drops an unsaved pick
+    section = t.dataset.v; renderJob(); return;
+  }
+  if (a === "machopen") { machStart(); renderJob(); return; }
   if (a === "machmake") {
     const mk = t.dataset.v;
-    if (mk === "Custom") { job.machine_id = "Custom"; pickMachine(); machOpen = false; machMake = ""; renderJob(); schedule(); return; }
-    machMake = machMake === mk ? "" : mk; renderJob(); return;
+    if (mk === "Custom") { machMake = "Custom"; mdraft.machine_id = "Custom"; mdraft.post ||= job.post || "grbl"; }
+    else machMake = machMake === mk ? "" : mk;
+    renderJob(); return;
   }
-  if (a === "machmodel") { pickModel(+t.dataset.v); renderJob(); schedule(); return; }
+  if (a === "machmodel") { draftModel(+t.dataset.v); renderJob(); return; }
+  if (a === "machsave") { machSave(); renderJob(); schedule(); $("#pane-job").scrollTop = 0; return; }
+  if (a === "machcancel") { mdraft = null; machOpen = false; machMake = ""; renderJob(); return; }
   if (a === "grp") { opGroup = opGroup === t.dataset.v ? "" : t.dataset.v; renderJob(); return; }
   if (a === "scan") return setScan(!scanOn);
   if (a === "scanback") return setScan(false);
