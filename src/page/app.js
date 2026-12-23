@@ -563,7 +563,7 @@ function convertParams(op, params, f, dp) {        // a step's (or remembered) s
 function convertUnits(to) {   // every size, depth and feed of the job (and of remembered settings) into the other units
   const f = to === "in" ? 1 / 25.4 : 25.4, dp = to === "in" ? 5 : 3;   // 5 places: mm -> in -> mm comes back exact
   const cv = v => v === "" || v == null || isNaN(+v) ? v : +(+v * f).toFixed(dp);
-  for (const k of ["stock_w", "stock_d", "stock_t", "safe_z", "clearance", "rapid_rate", "travel_x", "travel_y", "travel_z"]) if (job[k] != null) job[k] = cv(job[k]);
+  for (const k of ["stock_w", "stock_d", "stock_t", "safe_z", "clearance", "rapid_rate", "travel_x", "travel_y", "travel_z", "cut_max"]) if (job[k] != null) job[k] = cv(job[k]);
   for (const t of Object.values(job.tools)) for (const k of ["diameter", "feed", "plunge"]) if (t[k] != null) t[k] = cv(t[k]);
   for (const st of job.steps) convertParams(OPMAP[st.op], st.params, f, dp);
   for (const [id, m] of Object.entries(opMem)) convertParams(OPMAP[id], m.params, f, dp);
@@ -631,44 +631,47 @@ const POSTSHORT = { grbl: "GRBL", fluidnc: "FluidNC", fluidnc_m6: "FluidNC M6", 
 // Machine presets: [make, model, controller, X, Y, Z travel in mm (0 = built to size), spindle rpm low, high
 // (0 = not published)]. From the makers' spec pages (Dec 2026); the generic rows are typical sizes.
 // grblHAL, Carbide Motion, Easel and BlackBox machines all take the GRBL output.
+// make, model, controller, travel X Y Z (mm), spindle min and max rpm, top cutting feed (mm/min), class
+// (light, hobby, rigid: how hard Auto feeds pushes it), router dial chart. The top feed and class are
+// conservative figures for the machine's build, not the maker's rapid speed; both can be changed.
 const MACHINES = [
-  ["Carbide 3D", "Shapeoko 4 Standard", "grbl", 445, 445, 102, 12000, 30000],
-  ["Carbide 3D", "Shapeoko 4 XL", "grbl", 838, 445, 102, 12000, 30000],
-  ["Carbide 3D", "Shapeoko 4 XXL", "grbl", 838, 838, 102, 12000, 30000],
-  ["Carbide 3D", "Shapeoko 5 Pro 4x2", "grbl", 1237, 623, 155, 12000, 30000],
-  ["Carbide 3D", "Shapeoko 5 Pro 4x4", "grbl", 1237, 1237, 155, 12000, 30000],
-  ["Carbide 3D", "Nomad 3", "grbl", 203, 203, 76, 9000, 24000],
-  ["Genmitsu", "3018-PROVer V2", "grbl", 290, 180, 40, 0, 0],
-  ["Genmitsu", "PROVerXL 4030 V2", "grbl", 400, 300, 110, 0, 10000],
-  ["Genmitsu", "4040-PRO", "grbl", 400, 400, 78, 0, 9000],
-  ["Lunyee", "3018 Pro Max", "grbl", 300, 180, 80, 0, 12000],
-  ["Lunyee", "3018 Pro Ultra", "grbl", 300, 180, 80, 0, 12000],
-  ["Sienci Labs", "LongMill MK2.5 12x30", "grbl", 820, 358, 125, 10000, 30000],
-  ["Sienci Labs", "LongMill MK2.5 30x30", "grbl", 820, 872, 125, 10000, 30000],
-  ["Sienci Labs", "LongMill MK2.5 48x30", "grbl", 1280, 872, 125, 10000, 30000],
-  ["Sienci Labs", "LongMill MK3 30x30", "grbl", 813, 813, 130, 0, 0],
-  ["Sienci Labs", "LongMill MK3 48x30", "grbl", 1245, 813, 130, 0, 0],
-  ["Sienci Labs", "AltMill 2x4", "grbl", 1265, 635, 174, 7500, 24000],
-  ["Sienci Labs", "AltMill 4x4", "grbl", 1265, 1251, 174, 7500, 24000],
-  ["Sienci Labs", "AltMill 4x8", "grbl", 1265, 2460, 210, 7500, 24000],
-  ["Inventables", "X-Carve Pro 4x2", "grbl", 1219, 610, 102, 8000, 24000],
-  ["Inventables", "X-Carve Pro 4x4", "grbl", 1219, 1219, 102, 8000, 24000],
-  ["OpenBuilds", "LEAD 1010", "grbl", 730, 810, 100, 0, 0],
-  ["OpenBuilds", "LEAD 1515", "grbl", 1170, 1250, 90, 0, 0],
-  ["FoxAlien", "Masuter Pro", "grbl", 400, 400, 60, 0, 10000],
-  ["Two Trees", "TTC450 Pro", "grbl", 460, 460, 80, 0, 8000],
-  ["BobsCNC", "E4", "grbl", 610, 610, 85, 0, 30000],
-  ["BobsCNC", "KL744", "grbl", 1219, 1219, 127, 10000, 30000],
-  ["V1 Engineering", "LowRider 4", "fluidnc", 0, 0, 0, 0, 0],
-  ["V1 Engineering", "MPCNC Primo", "fluidnc", 0, 0, 0, 0, 0],
-  ["Generic", "3018 (most brands)", "grbl", 300, 180, 45, 0, 10000],
-  ["Generic", "6040 (Mach3)", "mach", 600, 400, 60, 0, 24000],
+  ["Carbide 3D", "Shapeoko 4 Standard", "grbl", 445, 445, 102, 12000, 30000, 5000, "hobby", "carbide"],
+  ["Carbide 3D", "Shapeoko 4 XL", "grbl", 838, 445, 102, 12000, 30000, 5000, "hobby", "carbide"],
+  ["Carbide 3D", "Shapeoko 4 XXL", "grbl", 838, 838, 102, 12000, 30000, 5000, "hobby", "carbide"],
+  ["Carbide 3D", "Shapeoko 5 Pro 4x2", "grbl", 1237, 623, 155, 12000, 30000, 10000, "rigid", "carbide"],
+  ["Carbide 3D", "Shapeoko 5 Pro 4x4", "grbl", 1237, 1237, 155, 12000, 30000, 10000, "rigid", "carbide"],
+  ["Carbide 3D", "Nomad 3", "grbl", 203, 203, 76, 9000, 24000, 2000, "rigid", null],
+  ["Genmitsu", "3018-PROVer V2", "grbl", 290, 180, 40, 0, 0, 1000, "light", null],
+  ["Genmitsu", "PROVerXL 4030 V2", "grbl", 400, 300, 110, 0, 10000, 2500, "hobby", null],
+  ["Genmitsu", "4040-PRO", "grbl", 400, 400, 78, 0, 9000, 2500, "light", null],
+  ["Lunyee", "3018 Pro Max", "grbl", 300, 180, 80, 0, 12000, 1500, "light", null],
+  ["Lunyee", "3018 Pro Ultra", "grbl", 300, 180, 80, 0, 12000, 1500, "light", null],
+  ["Sienci Labs", "LongMill MK2.5 12x30", "grbl", 820, 358, 125, 10000, 30000, 4000, "hobby", "makita"],
+  ["Sienci Labs", "LongMill MK2.5 30x30", "grbl", 820, 872, 125, 10000, 30000, 4000, "hobby", "makita"],
+  ["Sienci Labs", "LongMill MK2.5 48x30", "grbl", 1280, 872, 125, 10000, 30000, 4000, "hobby", "makita"],
+  ["Sienci Labs", "LongMill MK3 30x30", "grbl", 813, 813, 130, 0, 0, 4000, "hobby", null],
+  ["Sienci Labs", "LongMill MK3 48x30", "grbl", 1245, 813, 130, 0, 0, 4000, "hobby", null],
+  ["Sienci Labs", "AltMill 2x4", "grbl", 1265, 635, 174, 7500, 24000, 10000, "rigid", null],
+  ["Sienci Labs", "AltMill 4x4", "grbl", 1265, 1251, 174, 7500, 24000, 10000, "rigid", null],
+  ["Sienci Labs", "AltMill 4x8", "grbl", 1265, 2460, 210, 7500, 24000, 10000, "rigid", null],
+  ["Inventables", "X-Carve Pro 4x2", "grbl", 1219, 610, 102, 8000, 24000, 7500, "rigid", null],
+  ["Inventables", "X-Carve Pro 4x4", "grbl", 1219, 1219, 102, 8000, 24000, 7500, "rigid", null],
+  ["OpenBuilds", "LEAD 1010", "grbl", 730, 810, 100, 0, 0, 3000, "hobby", null],
+  ["OpenBuilds", "LEAD 1515", "grbl", 1170, 1250, 90, 0, 0, 3000, "hobby", null],
+  ["FoxAlien", "Masuter Pro", "grbl", 400, 400, 60, 0, 10000, 3000, "hobby", null],
+  ["Two Trees", "TTC450 Pro", "grbl", 460, 460, 80, 0, 8000, 2000, "light", null],
+  ["BobsCNC", "E4", "grbl", 610, 610, 85, 0, 30000, 3000, "hobby", null],
+  ["BobsCNC", "KL744", "grbl", 1219, 1219, 127, 10000, 30000, 4000, "hobby", null],
+  ["V1 Engineering", "LowRider 4", "fluidnc", 0, 0, 0, 0, 0, 2500, "hobby", null],
+  ["V1 Engineering", "MPCNC Primo", "fluidnc", 0, 0, 0, 0, 0, 1500, "light", null],
+  ["Generic", "3018 (most brands)", "grbl", 300, 180, 45, 0, 10000, 1000, "light", null],
+  ["Generic", "6040 (Mach3)", "mach", 600, 400, 60, 0, 24000, 3000, "rigid", null],
 ];
 const MAKES = [...new Set(MACHINES.map(m => m[0]))];
 // The Machine picker works on a draft: tapping makes, models and Custom changes nothing until Save
 // machine, which stores it, closes the picker and goes back to where you were. Cancel drops the draft.
 let machMake = "", machOpen = false, mdraft = null, machBack = "stock";
-const MKEYS = ["machine_id", "post", "travel_x", "travel_y", "travel_z", "spindle_min", "spindle_max"];
+const MKEYS = ["machine_id", "post", "travel_x", "travel_y", "travel_z", "spindle_min", "spindle_max", "cut_max", "mclass", "dial"];
 const fmtN = v => +(+v).toFixed(IN() ? 2 : 0);
 const isCustom = m => !m.machine_id || m.machine_id === "Custom";
 const makeOf = m => isCustom(m) ? (m.machine_id ? "Custom" : "") : MACHINES.find(r => m.machine_id === r[0] + " " + r[1])?.[0] || "";
@@ -678,9 +681,9 @@ function machStart() {   // open the picker on a copy of the job's machine
   machMake = makeOf(mdraft); machOpen = true;
 }
 function draftModel(i) {
-  const [mk, md, post, x, y, z, lo, hi] = MACHINES[i], k = IN() ? 1 / 25.4 : 1;
+  const [mk, md, post, x, y, z, lo, hi, top, cls, dial] = MACHINES[i], k = IN() ? 1 / 25.4 : 1;
   Object.assign(mdraft, { machine_id: `${mk} ${md}`, post, travel_x: +(x * k).toFixed(3), travel_y: +(y * k).toFixed(3),
-    travel_z: +(z * k).toFixed(3), spindle_min: lo, spindle_max: hi });
+    travel_z: +(z * k).toFixed(3), spindle_min: lo, spindle_max: hi, cut_max: +(top * k).toFixed(2), mclass: cls, dial: dial || "" });
 }
 function machSave() {
   for (const k of MKEYS) if (mdraft[k] !== undefined) job[k] = mdraft[k];
@@ -690,7 +693,9 @@ function machSave() {
 function machInfo(m) {
   const travel = +m.travel_x > 0 && +m.travel_y > 0 ? `${fmtN(m.travel_x)} × ${fmtN(m.travel_y)}${+m.travel_z > 0 ? " × " + fmtN(m.travel_z) : ""} ${UNIT("length")} travel` : "size not set: travel check off";
   const spin = +m.spindle_max > 0 ? ` · spindle ${+m.spindle_min > 0 ? (+m.spindle_min).toLocaleString() + " to " : "up to "}${(+m.spindle_max).toLocaleString()} rpm` : "";
-  return travel + spin;
+  const cls = CSFeeds.CLASSES[m.mclass] ? ` · ${CSFeeds.CLASSES[m.mclass].label.toLowerCase()} machine` : "";
+  const top = +m.cut_max > 0 ? `, cuts up to ${(+m.cut_max).toLocaleString()} ${UNIT("feed")}` : "";
+  return travel + spin + cls + top;
 }
 const machName = m => isCustom(m) ? "Custom machine" : m.machine_id;
 function machineBlock() {
@@ -709,7 +714,10 @@ function machineBlock() {
         ${field({ type: "length", label: "Travel Z", help: "0 = not set" }, "", d.travel_z ?? 0, "mdraft.travel_z")}
         ${field({ type: "rpm", label: "Spindle min", help: "0 = not set" }, "", d.spindle_min ?? 0, "mdraft.spindle_min")}
         ${field({ type: "rpm", label: "Spindle max", help: "0 = not set" }, "", d.spindle_max ?? 0, "mdraft.spindle_max")}
-      </div>`;
+        ${field({ type: "feed", label: "Top cutting feed", help: "the fastest Auto feeds will cut; 0 = 3000 mm/min" }, "", d.cut_max ?? 0, "mdraft.cut_max")}
+      </div>
+      <div class="f wide" title="How hard Auto feeds pushes this machine">Machine build${seg("mdraft.mclass", "text", Object.entries(CSFeeds.CLASSES).map(([k, c]) => [k, c.label]), d.mclass || "hobby")}</div>
+      <div class="help">${esc((CSFeeds.CLASSES[d.mclass] || CSFeeds.CLASSES.hobby).help)}</div>`;
   const pick = chosen && !custom ? `<div class="mach-pick"><b>${esc(d.machine_id)}</b> · ${esc(POSTSHORT[d.post] || d.post)}<br>${machInfo(d)}</div>` : "";
   return `<div class="f wide" style="margin-bottom:0">Machine: tap a make, then its model</div>
       <div class="opbar mach">${MAKES.concat("Custom").map(mk => `<button class="ib grp ${machMake === mk ? "on" : ""}" data-act="machmake" data-v="${esc(mk)}" aria-expanded="${machMake === mk}">${esc(mk)}</button>`).join("")}</div>
@@ -775,6 +783,97 @@ const IC = {
 const ib = (act, i, icon, tip, extra = "") => `<button class="ib ${extra}" data-act="${act}" data-i="${i}" title="${tip}" aria-label="${tip}">${SVG(IC[icon])}</button>`;
 let section = job.steps.length ? "ops" : "stock";
 
+/* ---------- Auto feeds ---------- */
+// One button beside the Tools tab opens to the material, how hard to push (Gentle, Standard, Push)
+// and the bits. Every bit's rpm, feed and plunge, and every step's depth per pass, stepover, ramp
+// and peck, are then worked out from adapters/feeds.js for this machine (its top cutting feed,
+// spindle range and build). A number you type is yours (gold) and stays; Auto puts it back.
+// A job without job.feeds is left as it is.
+let autoOpen = false, autoGrp = "", autoTool = "", autoLevel = "standard";
+const mmOf = v => IN() ? +v * 25.4 : +v;
+const fromMm = (v, dp) => IN() ? +(v / 25.4).toFixed(dp ?? 4) : +(+v).toFixed(dp ?? 2);
+const toolMm = t => ({ d: mmOf(+t.diameter || 3.175), type: t.type || "flat", angle: +t.angle || 0, cut: t.cut || "up", flutes: +t.flutes || 0 });
+const feedCtx = () => ({ material: job.feeds.mat, level: job.feeds.level, mclass: job.mclass || "hobby", rpm_min: +job.spindle_min || 0,
+  rpm_max: +job.spindle_max || 0, top: mmOf(+job.cut_max || 0) || 3000, dial: job.dial || "" });
+const usersOf = n => job.steps.filter(s => +s.tool === +n && OPMAP[s.op]).map(s => s.op);
+function stepAuto(s) {   // the settings Auto feeds gives a step (in the job's units), or {}
+  const op = OPMAP[s.op], t = job.tools[s.tool];
+  if (!job.feeds || !op || !t) return {};
+  const vals = CSFeeds.step(s.op, Object.keys(op.params), toolMm(t), feedCtx()), out = {};
+  for (const [k, v] of Object.entries(vals)) {
+    const sp = op.params[k];
+    let x = SCALED_T.has(sp.type) && !sp.mm_only ? fromMm(v, sp.type === "feed" ? 1 : IN() ? 4 : 2) : v;
+    if (sp.min != null && x !== 0) x = Math.max(x, toUnits(sp, sp.min));
+    if (sp.max != null) x = Math.min(x, toUnits(sp, sp.max));
+    out[k] = x;
+  }
+  return out;
+}
+function applyAuto() {
+  if (!job.feeds) return;
+  const c = feedCtx();
+  for (const t of Object.values(job.tools)) {
+    const r = CSFeeds.tool(toolMm(t), c), m = t.mine ||= {};
+    if (!m.rpm) t.rpm = r.rpm;
+    if (!m.feed) t.feed = fromMm(r.feed, 1);
+    if (!m.plunge) t.plunge = fromMm(r.plunge, 1);
+  }
+  for (const s of job.steps) {
+    const m = s.mine ||= {};
+    for (const [k, v] of Object.entries(stepAuto(s))) if (!m[k]) s.params[k] = v;
+  }
+}
+// a field's Auto state: "auto" (set by the button), "mine" (typed), or "" (Auto feeds off or not its field)
+const toolState = (t, k) => !job.feeds ? "" : t.mine?.[k] ? "mine" : "auto";
+const stepState = (s, k, auto) => !job.feeds || !(k in auto) ? "" : s.mine?.[k] ? "mine" : "auto";
+function tagField(html, state, path) {
+  if (!state) return html;
+  const i = html.lastIndexOf("</label>");
+  if (!html.startsWith('<label class="f"') || i < 0) return html;
+  return html.replace('<label class="f"', `<label class="f ${state}"`).slice(0, i + state.length + 1) +
+    `<span class="amk"><i>auto</i><button type="button" data-act="autoback" data-path="${path}" title="Back to the Auto value">↺ auto</button></span></label>`;
+}
+const AUTO_IC = '<path d="M12 3l1.8 4.7L18.5 9l-4.7 1.8L12 15.5l-1.8-4.7L5.5 9l4.7-1.3zM18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z"/>';
+const BADGE = ["Avoid", "Works", "Good", "Best"];
+function autoPanel() {
+  const F = job.feeds, mat = F?.mat, grp = autoGrp || (mat && CSFeeds.BY_NAME[mat]?.group) || "";
+  const lvl = F?.level || autoLevel, anyMine = Object.values(job.tools).some(t => Object.values(t.mine || {}).some(Boolean)) ||
+    job.steps.some(s => Object.values(s.mine || {}).some(Boolean));
+  const c = F ? feedCtx() : null;
+  const bits = Object.keys(job.tools).sort((a, b) => a - b).map(n => {
+    const t = job.tools[n], tm = toolMm(t), ops = usersOf(n), isOpen = autoTool === n;
+    const r = c ? CSFeeds.tool(tm, c) : null;
+    const cutName = t.type === "flat" || t.type === "ball" ? (CSFeeds.CUTS.find(x => x[0] === (t.cut || "up")) || [0, "Upcut"])[1] + " · " : "";
+    const head = `<button class="ib wide-btn bitrow ${isOpen ? "on" : ""}" data-act="autotool" data-n="${n}" aria-expanded="${isOpen}"><span class="tn">T${n}</span><span class="mn">${esc(t.name)}</span><span class="mp">${cutName}${CSFeeds.flutesOf(tm)} fl</span>${r ? `<span class="mc">${r.rpm.toLocaleString()}${r.dial ? ` · dial ${r.dial}` : ""}</span>` : ""}</button>`;
+    const fits = F ? [...new Set(ops)].map(o => CSFeeds.fit(tm, CSFeeds.famOf(mat), o)).filter(f => f && f[0] < 2) : [];
+    const warn = fits.map(f => `<div class="help ${f[0] ? "fitw" : "fitb"}">${esc(f[1])}</div>`).join("") + (r?.thin ? `<div class="help fitw">${esc(r.why.at(-1))}</div>` : "");
+    if (!isOpen) return head + warn;
+    const rank = F ? CSFeeds.rank(CSFeeds.famOf(mat), [...new Set(ops)]) : CSFeeds.BITS.map(b => ({ bit: b, score: -1, why: "" }));
+    const cuts = t.type === "flat" || t.type === "ball" ? `<div class="f wide">Cut${seg(`tools.${n}.cut`, "text", CSFeeds.CUTS, t.cut || "up")}</div>` : "";
+    return head + `<div class="opbar sub bitsub">
+      ${cuts}<div class="f wide">Flutes${seg(`tools.${n}.flutes`, "int", [[1, "1"], [2, "2"], [3, "3"], [4, "4"]], CSFeeds.flutesOf(tm))}</div>
+      ${warn}${r ? `<div class="help">${r.why.map(esc).join(" ")}</div>` : ""}
+      ${t.mine && Object.values(t.mine).some(Boolean) ? `<button class="ib wide-btn" data-act="autotoolback" data-n="${n}">↺ T${n} feeds back to Auto</button>` : ""}
+      <div class="f wide" style="margin-top:6px">Swap for${F ? ", best first for " + esc(mat.toLowerCase()) + (ops.length ? " and its steps" : "") : ""}</div>
+      <div class="bitlist">${rank.map(x => `<button class="ib bitpick" data-act="autobit" data-n="${n}" data-v="${CSFeeds.BITS.indexOf(x.bit)}">${x.score >= 0 ? `<span class="bdg b${x.score}">${BADGE[x.score]}</span>` : ""}<span class="bn">${esc(x.bit.name)}</span>${x.why ? `<span class="bw">${esc(x.why)}</span>` : ""}</button>`).join("")}</div></div>`;
+  }).join("");
+  const notes = F ? CSFeeds.notes(CSFeeds.famOf(mat)).map(n => `<div class="help fitw">${esc(n)}</div>`).join("") : "";
+  return `<div class="autop">
+    <div class="help" style="margin-bottom:6px">${F ? "Every bit and step below is set for this material and machine. Numbers you type stay yours (gold)."
+      : "Pick a material and every bit and step gets its rpm, feeds, depth per pass and stepover for your machine."}</div>
+    <div class="f wide">Material</div>
+    <div class="opbar mach">${CSFeeds.MATERIALS.map(([g]) => `<button class="ib grp ${grp === g ? "on" : ""}" data-act="autogrp" data-v="${esc(g)}" aria-expanded="${grp === g}">${esc(g)}</button>`).join("")}</div>
+    ${grp ? `<div class="opbar sub mach">${CSFeeds.MATERIALS.find(m => m[0] === grp)[1].map(m => `<button class="ib ${mat === m[0] ? "on" : ""}" data-act="automat" data-v="${esc(m[0])}">${esc(m[0])}${m[2] ? `<span class="ms">${m[2]} Janka</span>` : ""}</button>`).join("")}</div>` : ""}
+    <div class="f wide">How hard to push</div>
+    <div class="opbar mach">${Object.entries(CSFeeds.LEVELS).map(([k, l]) => `<button class="ib ${lvl === k ? "on" : ""}" data-act="autolevel" data-v="${k}">${l.label}<span class="ms">${esc(l.help)}</span></button>`).join("")}</div>
+    <div class="help">${esc((CSFeeds.CLASSES[job.mclass] || CSFeeds.CLASSES.hobby).label)} machine${job.machine_id && !isCustom(job) ? ` (${esc(job.machine_id)})` : ""}, cuts up to ${(+job.cut_max || fromMm(3000, 0)).toLocaleString()} ${UNIT("feed")}. <button class="ib" data-act="sec" data-v="setup" style="min-height:0;height:24px">Machine</button></div>
+    ${notes}
+    <div class="f wide" style="margin-top:8px">Bits</div>
+    ${bits}
+    <div class="mach-acts"><button class="ib solid" data-act="autodone">${SVG('<path d="M5 12l5 5 9-10"/>')}Done</button>${anyMine ? `<button class="ib" data-act="autoall">All back to Auto</button>` : ""}${F ? `<button class="ib" data-act="autooff" title="Stop setting numbers; the ones there now stay">Turn off</button>` : ""}</div>
+  </div>`;
+}
+
 /* ---------- G-code scanner ---------- */
 const SCAN_ONLY = false;   // the scanner-only page (tools/mk_scanner.py) sets this
 const SCAN_KEY = "cheeseshop.scan.v1";
@@ -822,7 +921,7 @@ let scanOpts = (() => { try { return JSON.parse(localStorage.getItem(SCAN_KEY) |
   for (const k in d) if (scanOpts[k] === undefined || scanOpts[k] === "") scanOpts[k] = d[k];
   scanOpts.tools = {}; scanOpts.fs = {}; scanOpts.fix ||= {};   // bits and applied advice belong to one file
 })();
-const scanPayload = () => JSON.stringify(Object.assign({}, scanOpts, { job_tools: SCAN_ONLY ? {} : job.tools }));
+const scanPayload = () => JSON.stringify(Object.assign({ mclass: SCAN_ONLY ? "hobby" : job.mclass || "hobby" }, scanOpts, { job_tools: SCAN_ONLY ? {} : job.tools }));
 
 function runScan() {
   if (!scanFile) { result = { ok: false, error: "" }; renderOutput(); return; }
@@ -925,6 +1024,7 @@ function renderScanRes() {
   el.innerHTML = sum + `<div class="h">Problems</div>` + (iss || `<div class="help">None found.</div>`) +
     `<div class="h">Feeds and speeds</div>
      <div class="f wide" title="The material the file cuts: sets the chip load and depth advice">Material${seg("scan.material", "text", SCAN_MATERIALS, scanOpts.material)}</div>
+     <div class="f wide" title="How hard a machine of this build can cut: light, hobby or rigid (the same scale as Auto feeds)">Machine build${seg("scan.mclass", "text", Object.entries(CSFeeds.CLASSES).map(([k, c]) => [k, c.label]), scanOpts.mclass || (SCAN_ONLY ? "hobby" : job.mclass || "hobby"))}</div>
      ${tools || `<div class="help">No cutting moves found.</div>`}
      <div class="help">Chip loads are the usual router figures for a rigid machine; the advice aims at the low end and stays under your top feed. Air-cut a new file first.</div>`;
 }
@@ -949,11 +1049,12 @@ function renderJob() {
     const op = OPMAP[s.op];
     const isOpen = open.has(s.id);
     if (!op) return `<div class="step"><div class="step-h"><span class="n">${i + 1}</span><span class="name" style="color:var(--stop)">${esc(NOT_HERE[s.op] || s.op)}: not in this version</span>${ib("del", i, "del", "Delete step", "del")}</div><div class="help" style="padding:0 8px 6px">This step comes from another version of Cheese Shop. It is left out of the G-code; delete it, or open the job in that version.</div></div>`;
+    const auto = stepAuto(s);
     const fields = Object.entries(op.params).filter(([, spec]) => shown(spec, s.params, op.params))
       .map(([k, spec]) => [k, labelFor(spec, s.params, op.params)])
       .map(([k, spec]) => spec.stock && +job.stock_t > 0
         ? field(Object.assign({}, spec, { label: spec.label + " (Stock)", help: "the job's stock thickness, shared with the Stock step and every operation that uses one" }), k, job.stock_t, "stock_t")
-        : field(spec, k, s.params[k], `steps.${i}.params.${k}`)).join("");
+        : tagField(field(spec, k, s.params[k], `steps.${i}.params.${k}`), stepState(s, k, auto), `steps.${i}.params.${k}`)).join("");
     const se = result?.ok && (result.step_errors || []).find(e => e.step === i + 1);
     return `<div class="step ${isOpen ? "open" : ""} ${s.enabled ? "" : "off"} ${se ? "bad" : ""}" data-id="${s.id}">
       <div class="step-h" data-act="toggle" data-i="${i}" title="${esc(op.description || "")}">
@@ -975,13 +1076,13 @@ function renderJob() {
     return `<div class="tool"><span class="tn">T${n}</span>
       <input data-path="tools.${n}.name" data-type="text" value="${esc(t.name)}" aria-label="T${n} name">
       <input type="number" step="any" min="0.01" inputmode="decimal" data-path="tools.${n}.diameter" data-type="number" value="${t.diameter}" aria-label="T${n} diameter" title="Diameter">
-      <input type="number" step="100" min="0" inputmode="numeric" data-path="tools.${n}.rpm" data-type="number" value="${t.rpm}" aria-label="T${n} rpm" title="Spindle rpm">
+      <input type="number" step="100" min="0" inputmode="numeric" class="${toolState(t, "rpm")}" data-path="tools.${n}.rpm" data-type="number" value="${t.rpm}" aria-label="T${n} rpm" title="Spindle rpm${job.feeds ? (t.mine?.rpm ? " (yours)" : " (Auto)") : ""}">
       <button class="ib ${t.center_cut !== false ? "on" : ""}" data-act="pick" data-path="tools.${n}.center_cut" data-type="bool" data-v="${t.center_cut === false}" title="${t.center_cut !== false ? "Center-cutting: can plunge straight down. Click if it can't." : "Not center-cutting: operations on auto will ramp or helix in. Click if it can plunge."}" aria-label="T${n} can plunge">${SVG('<path d="M12 3v14M7 12l5 5 5-5M5 21h14"/>')}</button>
       <button class="ib del" data-act="deltool" data-n="${n}" title="Delete T${n}" aria-label="Delete T${n}">${SVG(IC.del)}</button></div>
       <div class="tool2"><span></span>${seg(`tools.${n}.type`, "text", [["flat", "Flat"], ["ball", "Ball"], ["vbit", "V-bit"], ["drill", "Drill"]], t.type || "flat")}
       ${(t.type || "flat") === "vbit" ? `<label title="Included angle">∠<input type="number" step="any" min="1" max="179" data-path="tools.${n}.angle" data-type="number" value="${t.angle || ""}" placeholder="60" aria-label="T${n} angle"></label>` : "<span></span>"}
-      <label title="Feed, used by operations whose feed is 0">F<input type="number" step="any" min="1" data-path="tools.${n}.feed" data-type="number" value="${t.feed ?? 1000}" aria-label="T${n} feed"></label>
-      <label title="Plunge feed, used by operations whose plunge is 0">Fz<input type="number" step="any" min="1" data-path="tools.${n}.plunge" data-type="number" value="${t.plunge ?? 300}" aria-label="T${n} plunge"></label></div>`;
+      <label title="Feed, used by operations whose feed is 0${job.feeds ? (t.mine?.feed ? " (yours)" : " (Auto)") : ""}">F<input type="number" step="any" min="1" class="${toolState(t, "feed")}" data-path="tools.${n}.feed" data-type="number" value="${t.feed ?? 1000}" aria-label="T${n} feed"></label>
+      <label title="Plunge feed, used by operations whose plunge is 0${job.feeds ? (t.mine?.plunge ? " (yours)" : " (Auto)") : ""}">Fz<input type="number" step="any" min="1" class="${toolState(t, "plunge")}" data-path="tools.${n}.plunge" data-type="number" value="${t.plunge ?? 300}" aria-label="T${n} plunge"></label></div>`;
   }).join("");
 
   const stockSet = +job.stock_w > 0 && +job.stock_d > 0;
@@ -1028,7 +1129,9 @@ function renderJob() {
       <div class="steps">${steps || `<div class="empty">Tap an operation above.</div>`}</div>`,
   };
   $("#pane-job").innerHTML = `
-    <div class="menu">${tabs.map(([k, lab, ic]) => `<button class="ib ${section === k ? "on" : ""}${k === "setup" && !machinePicked ? " need" : ""}" data-act="sec" data-v="${k}" title="${k === "setup" ? (machinePicked ? "Machine: post-processor, units, cut direction, heights" : "Pick your machine: the G-code is made for GRBL until you do") : lab}">${SVG(ic)}${k === "setup" ? "" : lab}</button>`).join("")}</div>
+    <div class="menu">${tabs.map(([k, lab, ic]) => `<button class="ib ${section === k ? "on" : ""}${k === "setup" && !machinePicked ? " need" : ""}" data-act="sec" data-v="${k}" title="${k === "setup" ? (machinePicked ? "Machine: post-processor, units, cut direction, heights" : "Pick your machine: the G-code is made for GRBL until you do") : lab}">${SVG(ic)}${k === "setup" ? "" : lab}</button>` +
+      (k === "tools" ? `<button class="ib autob ${autoOpen ? "on" : ""} ${job.feeds ? "set" : ""}" data-act="autofeeds" aria-expanded="${autoOpen}" title="${job.feeds ? `Auto feeds: ${esc(job.feeds.mat)}, ${CSFeeds.LEVELS[job.feeds.level].label}` : "Auto feeds: pick the material, bits and how hard to push"}">${SVG(AUTO_IC)}Auto</button>` : "")).join("")}</div>
+    ${autoOpen ? autoPanel() : ""}
     ${body[section]}`;
 }
 
@@ -1066,6 +1169,12 @@ $("#pane-job").addEventListener("input", e => {
   const el = e.target;
   if (!el.dataset.path) return;
   setPath(el.dataset.path, el.value, el.dataset.type, el);
+  if (job.feeds) {   // a number typed over an Auto one is yours from now on
+    let m = /^tools\.(\d+)\.(rpm|feed|plunge)$/.exec(el.dataset.path), o = null, k = null;
+    if (m) { o = job.tools[m[1]]; k = m[2]; }
+    else if ((m = /^steps\.(\d+)\.params\.(\w+)$/.exec(el.dataset.path)) && m[2] in stepAuto(job.steps[+m[1]])) { o = job.steps[+m[1]]; k = m[2]; }
+    if (o) { (o.mine ||= {})[k] = true; const box = el.closest(".f") || el; box.classList.remove("auto"); box.classList.add("mine"); if (el.classList.contains("auto")) el.classList.replace("auto", "mine"); }
+  }
   if (el.tagName === "SELECT") renderJob();   // other fields may show or hide with it
   if (/^stock_/.test(el.dataset.path)) { sim = null; if (!view.userMoved) fit(); draw(); }
   if (el.dataset.path.endsWith(".enabled")) el.closest(".step").classList.toggle("off", !el.checked);
@@ -1089,9 +1198,27 @@ function onAct(e) {
     renderJob(); return;
   }
   if (a === "machmodel") { draftModel(+t.dataset.v); renderJob(); return; }
-  if (a === "machsave") { machSave(); renderJob(); schedule(); $("#pane-job").scrollTop = 0; return; }
+  if (a === "machsave") { machSave(); applyAuto(); renderJob(); schedule(); $("#pane-job").scrollTop = 0; return; }
   if (a === "machcancel") { mdraft = null; machOpen = false; machMake = ""; renderJob(); return; }
   if (a === "grp") { opGroup = opGroup === t.dataset.v ? "" : t.dataset.v; renderJob(); return; }
+  if (a === "autofeeds") { autoOpen = !autoOpen; renderJob(); return; }
+  if (a === "autodone") { autoOpen = false; autoTool = ""; renderJob(); return; }
+  if (a === "autogrp") { const g = t.dataset.v; autoGrp = (autoGrp || CSFeeds.BY_NAME[job.feeds?.mat]?.group) === g ? "-" : g; renderJob(); return; }
+  if (a === "autotool") { autoTool = autoTool === t.dataset.n ? "" : t.dataset.n; renderJob(); return; }
+  if (a === "automat") { job.feeds = { mat: t.dataset.v, level: job.feeds?.level || autoLevel }; autoGrp = ""; }
+  if (a === "autolevel") { autoLevel = t.dataset.v; if (job.feeds) job.feeds.level = autoLevel; }
+  if (a === "autooff") { delete job.feeds; for (const x of [...Object.values(job.tools), ...job.steps]) delete x.mine; }
+  if (a === "autoall") for (const x of [...Object.values(job.tools), ...job.steps]) x.mine = {};
+  if (a === "autotoolback") job.tools[t.dataset.n].mine = {};
+  if (a === "autoback") {   // one field back to its Auto value
+    const m = /^steps\.(\d+)\.params\.(\w+)$/.exec(t.dataset.path || "");
+    if (m && job.steps[+m[1]]?.mine) delete job.steps[+m[1]].mine[m[2]];
+  }
+  if (a === "autobit") {   // swap the tool for a bit from the list: its name, size, type, cut and flutes
+    const b = CSFeeds.BITS[+t.dataset.v], tl = job.tools[t.dataset.n];
+    Object.assign(tl, { name: b.name, diameter: fromMm(b.d, IN() ? 4 : 4), type: b.type, angle: b.angle || 0, cut: b.cut || "up", flutes: b.flutes, center_cut: !/^Surfacing/.test(b.name) });
+    if (tl.mine) tl.mine = {};
+  }
   if (a === "scan") return setScan(!scanOn);
   if (a === "scanback") return setScan(false);
   if (a === "scanload") return $("#scanfile").click();
@@ -1135,8 +1262,8 @@ function onAct(e) {
   if (a === "up") [S[i - 1], S[i]] = [S[i], S[i - 1]];
   if (a === "down") [S[i + 1], S[i]] = [S[i], S[i + 1]];
   if (a === "dup") { const c = structuredClone(S[i]); c.id = uid(); S.splice(i + 1, 0, c); open.add(c.id); }
-  if (a === "reset") { S[i].params = {}; delete opMem[S[i].op]; memSave(); }
-  if (a === "addtool") { const n = Math.max(0, ...Object.keys(job.tools).map(Number)) + 1; job.tools[n] = { name: `Tool ${n}`, diameter: 3.175, rpm: 18000, type: "flat", angle: 0, feed: 1000, plunge: 300 }; }
+  if (a === "reset") { S[i].params = {}; S[i].mine = {}; delete opMem[S[i].op]; memSave(); }
+  if (a === "addtool") { const n = Math.max(0, ...Object.keys(job.tools).map(Number)) + 1; job.tools[n] = { name: `Tool ${n}`, diameter: fromMm(3.175), rpm: 18000, type: "flat", angle: 0, feed: fromMm(1000, 1), plunge: fromMm(300, 1) }; }
   if (a === "deltool") {
     const n = t.dataset.n;
     if (job.steps.some(s => +s.tool === +n)) { alert(`T${n} is used by an operation. Change those steps first.`); return; }
@@ -1146,13 +1273,14 @@ function onAct(e) {
   if (a === "import") return $("#importer").click();
   if (a === "new") {
     if (!confirm("Start a new job? The current job is replaced.")) return;
-    const keep = ["machine_id", "travel_x", "travel_y", "travel_z", "spindle_min", "spindle_max"].filter(k => job[k] != null);
+    const keep = ["machine_id", "travel_x", "travel_y", "travel_z", "spindle_min", "spindle_max", "cut_max", "mclass", "dial", "feeds"].filter(k => job[k] != null);
     const was = job;
     job = normalize(blankJob(job.post || "grbl"));
     for (const k of keep) job[k] = was[k];   // the machine stays: it's the same machine
     open.clear();
     section = "stock";
   }
+  if (job.feeds && /^(auto|add|dup|reset|addtool|new)/.test(a) || job.feeds && a === "pick" && /^(tools\.\d+\.(type|cut|flutes)|steps\.\d+\.tool|units)$/.test(t.dataset.path || "")) applyAuto();
   renderJob(); schedule();
 }
 // clicking into a field highlights its contents so typing replaces them;
@@ -1175,6 +1303,12 @@ $("#pane-job").addEventListener("focusout", e => {
   if (justFocused === el) justFocused = null;
   // a number other fields depend on (a tab count, say): redraw the step so they show or hide,
   // and keep the cursor in the field it moved to
+  if (changed && job.feeds && /^tools\.\d+\.(diameter|angle)$/.test(el.dataset.path || "")) setTimeout(() => {   // a new bit size: new feeds
+    const to = e.relatedTarget?.dataset?.path;
+    applyAuto(); renderJob(); schedule();
+    const f = to && $(`#pane-job [data-path="${to}"]`);
+    if (f) f.focus();
+  });
   const m = changed && /^steps\.(\d+)\.params\.(\w+)$/.exec(el.dataset.path || "");
   const op = m && OPMAP[job.steps[+m[1]]?.op];
   if (op && controls(op).has(m[2])) setTimeout(() => {

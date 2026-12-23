@@ -5,6 +5,7 @@
 // still go to the same places. A clean file must come back unchanged.
 "use strict";
 const fs = require("fs"), path = require("path");
+global.CSFeeds = require(path.join(__dirname, "..", "adapters", "feeds.js"));   // the scanner uses the shared feeds table, as on the page
 const G = require(path.join(__dirname, "..", "adapters", "gscan.js"));
 
 let fails = 0;

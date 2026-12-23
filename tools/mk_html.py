@@ -6,6 +6,7 @@ src/page/index.html is the page shell. Its markers are filled in:
   /*@style.css*/            src/page/style.css
   /*@output-folder.js*/     src/page/output-folder.js   (the shared save-to-folder rule)
   /*@resume.js*/            src/page/resume.js          (resume a job part-way after a stop)
+  /*@feeds.js*/             adapters/feeds.js           (Auto feeds: materials, bits, cut settings)
   /*@app.js*/               src/page/app.js             (the user interface)
   <!--@fontcat-->           fonts/catalog.json          (the font list for Lettering)
   <!--@python-->            every module under src/cheeseshop, as <script type="text/x-python">
@@ -34,8 +35,8 @@ import re   # noqa: E402
 VERSION = re.search(r'__version__ = "([^"]+)"', read(src, "cheeseshop", "__init__.py")).group(1)
 s = fill(s, "<title>Cheese Shop: CNC operations</title>", f"<title>Cheese Shop {VERSION}: CNC operations</title>")
 s = fill(s, "<!--@version-->", VERSION)   # shown in the header, next to the name
-for f in ("style.css", "output-folder.js", "resume.js", "app.js"):
-    code = read(PAGE, f)
+for f in ("style.css", "output-folder.js", "resume.js", "feeds.js", "app.js"):
+    code = read(HERE, "..", "adapters", f) if f == "feeds.js" else read(PAGE, f)   # feeds.js: shared with the scanner
     assert "</script" not in code.lower() and "</style" not in code.lower(), f
     s = fill(s, f"/*@{f}*/", code)
 
