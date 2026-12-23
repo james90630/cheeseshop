@@ -3,6 +3,7 @@
 ## 1.10.1 (2026-12-22)
 
 - The Last Supper relief is scrapped: the op, its heightmap picture and its maker tool are removed.
+- Cheese Shop Lite is obsolete and removed (page, offline worker, sources and tests).
 
 ## 1.10.0 (2026-12-22)
 
