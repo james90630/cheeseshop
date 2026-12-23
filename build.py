@@ -82,8 +82,9 @@ def main():
         subprocess.run(["node", os.path.join(HERE, "tests", "t_feeds.js")], check=True)
         if os.environ.get("HAPPYDOM") or subprocess.run(["node", "-e", "require('happy-dom')"], capture_output=True).returncode == 0:
             subprocess.run(["node", os.path.join(HERE, "tests", "ui_autofeeds.js"), page], check=True, env=dict(os.environ, PYTHON=sys.executable))
+            subprocess.run(["node", os.path.join(HERE, "tests", "ui_deltool.js"), page], check=True, env=dict(os.environ, PYTHON=sys.executable))
         else:
-            print("note: happy-dom is not installed, so the Auto feeds page flow is not tested (npm install --prefix out happy-dom@15, then set HAPPYDOM=out/node_modules/happy-dom)")
+            print("note: happy-dom is not installed, so the Auto feeds and tool delete page flows are not tested (npm install --prefix out happy-dom@15, then set HAPPYDOM=out/node_modules/happy-dom)")
     # the scanner on its own: a page for GitHub Pages and the Claude artifact
     step(os.path.join(HERE, "tools", "mk_scanner.py"), page, os.path.join(OUT, "gscan.html"), os.path.join(OUT, "gscan-artifact.html"))
     # Cheese Shop Lite: the small plain-English page, one file, no Python (works offline)

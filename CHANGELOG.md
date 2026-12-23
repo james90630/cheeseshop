@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.10.1 (2026-12-23)
+
+**Delete a tool that steps use.** 0.11.0 had this; the 1.8.0 return to the 0.8 layout lost it.
+
+- Deleting a tool that steps use moves those steps to the nearest tool left, instead of stopping
+  with "Change those steps first". Deleting the last tool leaves a fresh blank T1 with the steps on it.
+- A short notice says what happened ("Deleted T2; steps 1, 3 now use T1"), no dialog.
+- Each tool row says which steps use it ("used by step 2" or "not used yet").
+- With Auto feeds on, the moved steps get their feeds for the tool they now use.
+
 ## 1.10.0 (2026-12-22)
 
 **Auto feeds.** One button beside the Tools tab sets the feeds, speeds and depths for the whole job
