@@ -31,7 +31,11 @@ def main():
         shutil.rmtree(ENG)
     os.makedirs(ENG)
     shutil.copy(os.path.join(HERE, "adapters", "csengine.js"), ENG)
-    shutil.copy(os.path.join(HERE, "adapters", "gscan.js"), ENG)   # the G-code scanner: plain JS, no bundling
+    # the G-code scanner: plain JS, no bundling, with the shared feeds table (adapters/feeds.js) ahead of it
+    with open(os.path.join(ENG, "gscan.js"), "w", encoding="utf-8", newline="\n") as f:
+        for name in ("feeds.js", "gscan.js"):
+            with open(os.path.join(HERE, "adapters", name), encoding="utf-8") as g:
+                f.write(g.read() + "\n")
     # fonts for lettering: the font store, with three single-line fonts built in (works offline)
     step(os.path.join(HERE, "tools", "mk_fontlib.py"), os.path.join(HERE, "adapters", "fontlib.js"),
          os.path.join(HERE, "fonts", "single"), os.path.join(ENG, "fontlib.js"))
@@ -74,6 +78,12 @@ def main():
             raise SystemExit("op checks failed" if ops_rc else "core checks failed" if core_rc else "making the samples failed (out/samples.log)")
         subprocess.run(["node", os.path.join(HERE, "tests", "t_scan.js"), smp], check=True)
         subprocess.run(["node", os.path.join(HERE, "tests", "t_resume.js"), smp], check=True)
+        # Auto feeds: the shared table (every material, bit, op, machine build, level) and the page
+        subprocess.run(["node", os.path.join(HERE, "tests", "t_feeds.js")], check=True)
+        if os.environ.get("HAPPYDOM") or subprocess.run(["node", "-e", "require('happy-dom')"], capture_output=True).returncode == 0:
+            subprocess.run(["node", os.path.join(HERE, "tests", "ui_autofeeds.js"), page], check=True, env=dict(os.environ, PYTHON=sys.executable))
+        else:
+            print("note: happy-dom is not installed, so the Auto feeds page flow is not tested (npm install --prefix out happy-dom@15, then set HAPPYDOM=out/node_modules/happy-dom)")
     # the scanner on its own: a page for GitHub Pages and the Claude artifact
     step(os.path.join(HERE, "tools", "mk_scanner.py"), page, os.path.join(OUT, "gscan.html"), os.path.join(OUT, "gscan-artifact.html"))
     # Cheese Shop Lite: the small plain-English page, one file, no Python (works offline)

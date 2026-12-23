@@ -22,13 +22,15 @@ code: [`qr/gscan-qr-card.png`](qr/gscan-qr-card.png), [`qr/cheeseshop-qr-card.pn
 
 ## Using it
 
-Version 1.9.1 is the 0.8 layout (the one with the best feel) with the later safety and machine
+Version 1.10.0 is the 0.8 layout (the one with the best feel) with the later safety and machine
 work underneath. Each step shows only the fields its current choices use, the Machine tab stays lit until you pick your machine, and you pick it by make and model (31 machines, or Custom). Older pages stay in [`archive/`](archive/): 0.8.0, 0.9.0 and 0.18.0.
 
 1. **Stock**: the block you are cutting (width, depth, thickness) and where X0 Y0 is on it (Z0 is
    its top). The preview draws it, every op that needs a thickness uses it, and a cut that runs
    off it is flagged.
 2. **Tools**: the bits: diameter, rpm, type (flat / ball / V-bit / drill), V angle, feeds.
+   **Auto** beside the Tools tab sets every rpm, feed, depth per pass and stepover from the
+   material, the bits and your machine; any number you type stays yours.
 3. **Operations**: add steps from the op buttons, set each one's fields (all of them in view),
    reorder, skip, duplicate or delete (✕ deletes at once). The G-code updates as you type.
    **Boat Shop** is one button that opens to its parts.

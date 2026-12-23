@@ -1,5 +1,48 @@
 # Changelog
 
+## 1.10.0 (2026-12-22)
+
+**Auto feeds.** One button beside the Tools tab sets the feeds, speeds and depths for the whole job
+from the material, the bits and the machine.
+
+- **Auto** (next to Tools) opens under the tab row, the same way Boat Shop opens: pick the
+  **material** (Softwood, Hardwood, Sheet, Plastic or Metal, then the species or kind: 32 in all,
+  wood by Janka hardness), **how hard to push** (Gentle for first cuts and small bits, Standard for
+  tested numbers, Push for a machine you know), and the **bits**. Done folds it back.
+- **What it sets:** every bit's rpm, feed and plunge, and every step's depth per pass, stepover,
+  ramp angle, drill peck and adaptive or finish stepovers, for the op it does (pocket, profile,
+  slot, facing, drilling, V-carve, 3D surface). A router shows its dial setting (Carbide Compact
+  Router, Makita) and the rpm snaps to it.
+- **Yours stays yours:** each number Auto sets has a dashed edge and "auto"; type over it and it
+  turns gold and stays through any change of material, level or machine. "↺ auto" puts one back;
+  "All back to Auto" puts them all back; Turn off stops Auto and leaves the numbers as they are.
+  A job saved before 1.10.0 opens unchanged until you pick a material.
+- **Bit picker:** each bit in the panel shows its cut (upcut, downcut, compression, O-flute,
+  single-flute aluminium, straight) and flutes, which the feeds use, with a one-line warning when the
+  bit doesn't suit the material or a step using it (downcut in acrylic, upcut on a plywood through
+  cut, a 2-flute V-bit in aluminium). "Swap for" lists 20 common bits, ranked Best, Good, Works or
+  Avoid for the material and the steps.
+- **Machines:** each of the 31 models now carries a top cutting feed and a build (light, hobby,
+  rigid) that sets how hard Auto pushes it; Custom gets both as fields. These are conservative
+  figures for the machine's build, not the maker's rapid speed.
+- **Where the numbers come from** (`adapters/feeds.js`, one table for the page and the scanner):
+  bit makers' chip loads (Onsrud and the usual router charts for wood and sheet goods, Amana's
+  single O-flute charts for plastic and aluminium, Amana's V-groove chart), scaled for the machine
+  build so a hobby router lands on Sienci's tested LongMill numbers (about 0.09 mm per tooth and
+  4.2 mm pocket passes for a 1/4 in bit in hardwood); Sienci's slot and pocket depths; Woodsmith's
+  figures for 360 brass; deep passes take 25% less chip at 2x the diameter and 50% less at 3x
+  (Amana, Onsrud). Extruded acrylic, Delrin, PVC, brass, Baltic birch and the in-between wood bands
+  are inferred and say so.
+- **Fixed on the way:** aluminium used a third of the published chip (the bit rubs); it now uses
+  Amana's single-flute figures. Wood used the industrial chart's low end on every machine.
+- **Scanner:** the same table, with a Machine build choice (light, hobby, rigid; the app sends the
+  job's), so it judges files the way Auto makes them. "Plunging at the cutting feed" still uses the
+  unscaled chart. Lite keeps its own copy of the old table (it is set aside).
+- G-code of every saved job is byte for byte the same until Auto feeds is turned on.
+- Tests: `tests/t_feeds.js` (9,600 bit and 297,600 step settings inside each machine's limits, the
+  spot figures above, the scanner calling Auto's settings good) and `tests/ui_autofeeds.js` (the page
+  flow, with happy-dom).
+
 ## 1.9.1 (2026-12-22)
 
 The machine picker gets a Save button and stops jumping around.

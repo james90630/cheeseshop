@@ -239,3 +239,33 @@ pre.g .w{color:var(--gold)}
   .tag{display:none}
   .tool,.tool-head{grid-template-columns:28px 1fr 56px 64px 40px 28px}
 }
+
+/* Auto feeds: the button beside Tools, the panel it opens, and the state of each number it sets */
+.menu{grid-template-columns:repeat(2,1fr) auto 1fr 40px}
+.menu .ib.autob{padding:0 9px;color:var(--gold)}
+.menu .ib.autob.set{border-color:var(--line-strong)}
+.menu .ib.autob.set svg{fill:var(--gold);stroke:var(--gold)}
+.autop{border:1px solid var(--line-strong);border-radius:5px;padding:8px 10px;margin:-4px 0 12px;background:var(--panel)}
+.autop .opbar .ib .ms{display:block;font:500 10.5px var(--label);color:var(--muted)}
+.bitrow{justify-content:flex-start;gap:8px;padding:0 10px;height:36px;margin-top:4px}
+.bitrow .tn{font:600 15px var(--label);color:var(--gold)}
+.bitrow .mn{color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.bitrow .mp{color:var(--muted);white-space:nowrap}
+.bitrow .mc{margin-left:auto;color:var(--gold-hi);font:500 12px var(--mono);white-space:nowrap}
+.bitsub{display:block;margin-top:4px}
+.bitlist{display:flex;flex-direction:column;gap:3px;max-height:280px;overflow:auto}
+.bitpick{justify-content:flex-start;flex-wrap:wrap;height:auto;min-height:32px;padding:4px 8px;gap:2px 8px;text-align:left}
+.bitpick .bn{color:var(--text);font:500 13px var(--ui)}
+.bitpick .bw{flex-basis:100%;color:var(--muted);font:400 11.5px var(--ui);white-space:normal}
+.bdg{font:700 10.5px var(--label);letter-spacing:.05em;padding:2px 5px;border-radius:3px;text-transform:uppercase}
+.bdg.b3{background:var(--run);color:#05261a}.bdg.b2{background:#2c6e55;color:#d9ffef}.bdg.b1{border:1px solid #333;color:var(--muted)}.bdg.b0{background:#3a1416;color:#ffb3b5}
+.help.fitw{color:var(--gold-hi)}
+.help.fitb{color:#ff9b9e}
+label.f.auto input{border-color:rgba(214,170,74,.35);border-style:dashed}
+label.f.mine input{border-color:var(--gold);color:var(--gold-hi)}
+input.auto{border-color:rgba(214,170,74,.35);border-style:dashed}
+input.mine{border-color:var(--gold);color:var(--gold-hi)}
+.amk{font:500 10px var(--label);color:var(--gold-lo);letter-spacing:.04em}
+.amk i{font-style:normal}
+.amk button{background:none;border:0;padding:0;color:var(--gold-hi);font:inherit;cursor:pointer}
+label.f.auto .amk button,label.f.mine .amk i{display:none}

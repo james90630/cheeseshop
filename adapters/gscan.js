@@ -35,7 +35,18 @@ var GScan = (function () {
     aluminium: ["Aluminium", [[.0005, .001], [.001, .002], [.002, .003], [.003, .004]], 0.2, .2],
   };
 
-  function chipRange(mat, d) {   // [lo, hi] mm per tooth for a cutting diameter d mm
+  // With the shared feeds table (adapters/feeds.js) on the page, its figures are used, scaled for the
+  // machine class (o.mclass: light, hobby, rigid), so the scanner judges files the way Auto feeds makes them.
+  var FMAP = { softwood: "soft", hardwood: "hard", plywood: "ply", mdf: "mdf", acrylic: "acr", hdpe: "hdpe", aluminium: "alu" };
+  function shared(mat) { return typeof CSFeeds !== "undefined" && CSFeeds.FAM[FMAP[mat] || "soft"]; }
+  var CHART = { c: { wood: 1, sheet: 1, plastic: 1, metal: 1 }, d: 1 };   // the makers' figures unscaled
+  function classOf(o) { return typeof CSFeeds !== "undefined" && (o && o.mclass === "chart" ? CHART : CSFeeds.CLASSES[o && o.mclass] || CSFeeds.CLASSES.hobby); }
+  function chipRange(mat, d, o, flutes) {   // [lo, hi] mm per tooth for a cutting diameter d mm
+    var f = shared(mat);
+    if (f) {
+      var r = CSFeeds.chipAt(flutes === 1 && f.o ? f.o : f.row, d), k = classOf(o).c[f.g];
+      return [r[0] * k, r[1] * k];
+    }
     var t = (MATERIALS[mat] || MATERIALS.softwood)[1], lo, hi;
     d = Math.max(0.2, d);
     if (d <= ANCH[0]) { lo = t[0][0] * d / ANCH[0]; hi = t[0][1] * d / ANCH[0]; }
@@ -58,8 +69,8 @@ var GScan = (function () {
 
   function recommend(tool, rpm, o, depth) {
     var m = MATERIALS[o.material] || MATERIALS.softwood;
-    var deff = cuttingDiameter(tool, depth == null ? tool.d : depth), cr = chipRange(o.material, deff);
     var z = Math.max(1, Math.round(tool.flutes || 2));
+    var deff = cuttingDiameter(tool, depth == null ? tool.d : depth), cr = chipRange(o.material, deff, o, z);
     var r = Math.min(Math.max(rpm || tool.rpm || 18000, o.rpm_min), o.rpm_max);
     var f = r * z * cr[0], capped = false;
     if (f > o.max_feed) {   // the machine can't feed that fast: slow the spindle to keep the chip
@@ -67,7 +78,8 @@ var GScan = (function () {
       f = Math.min(o.max_feed, r * z * cr[0]);
       capped = true;
     }
-    var doc = tool.type === "flat" || tool.type === "drill" ? tool.d * m[2] * (tool.d < 3 ? 0.5 : 1) : null;
+    var sf = shared(o.material), dx = sf ? sf.doc * classOf(o).d : m[2];
+    var doc = tool.type === "flat" || tool.type === "drill" ? tool.d * dx * (tool.d < 3 ? 0.5 : 1) : null;
     return { rpm: Math.round(r / 100) * 100, feed: Math.round(f), plunge: Math.max(20, Math.round(Math.min(f * m[3], o.max_feed / 3))),
              chip: cr, deff: deff, doc: doc, capped: capped, flutes: z };
   }
@@ -244,7 +256,7 @@ var GScan = (function () {
   var REMOVABLE_M = set([7, 48, 49, 50, 51, 52, 53]);
 
   var DEFAULTS = { post: "grbl", z0: "top", stock_t: 0, safe_z: 5, clear: 1, spindle: "gcode", dwell: 3,
-                   rpm_min: 8000, rpm_max: 24000, max_feed: 3000, material: "softwood", tools: {}, fix: {}, fs: {}, job_tools: {} };
+                   rpm_min: 8000, rpm_max: 24000, max_feed: 3000, material: "softwood", mclass: "hobby", tools: {}, fix: {}, fs: {}, job_tools: {} };
   function options(o) {
     var r = {};
     Object.keys(DEFAULTS).forEach(function (k) { r[k] = o && o[k] !== undefined && o[k] !== "" ? o[k] : DEFAULTS[k]; });
@@ -333,6 +345,11 @@ var GScan = (function () {
     var r = this.rpm > 0 ? this.rpm : 0, k = this.tool + "|" + r;
     if (!this.recCache[k]) { var t = this.toolOf(this.tool); this.recCache[k] = recommend(t, r || t.rpm, this.o); }
     return this.recCache[k];
+  };
+  P.recChart = function () {
+    var r = this.rpm > 0 ? this.rpm : 0, k = this.tool + "|" + r;
+    if (!this.recCache["chart " + k]) { var t = this.toolOf(this.tool); this.recCache["chart " + k] = recommend(t, r || t.rpm, Object.assign({}, this.o, { mclass: "chart" })); }
+    return this.recCache["chart " + k];
   };
   P.stats = function () {
     var k = this.tool;
@@ -533,7 +550,7 @@ var GScan = (function () {
       }
       if (L < 1e-6 && z1 < z0) {   // straight down into the stock
         st.pT += t; st.ph.set(f, (st.ph.get(f) || 0) + t);
-        var pr = this.rec().plunge;
+        var pr = this.recChart().plunge;   // judged on the makers' figures: a plunge at the cutting feed, not a light machine's
         if (f > pr * 1.25 + 1 && this.depth(x1, y1) > z1 + 0.05 && !how.arcSub) {
           var pfx = !how.nofix && this.can("plunge_fast");
           if (pfx) { var cur = this.fover.get(i); this.fover.set(i, this.ff(Math.min(pr, cur ? +cur * this.unit : 1e9))); }
