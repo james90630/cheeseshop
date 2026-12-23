@@ -1,27 +1,42 @@
 // ---- Cheese Shop feeds: materials, bits, and the rules that turn them into cut settings ----
 // One table for the page (Auto feeds) and the G-code scanner, so the two always agree.
 //
-// Chip loads are the bit makers' published figures (inch per tooth at 1/8, 1/4, 3/8 and 1/2 inch
-// cutting width): Onsrud and the usual router charts for wood, sheet goods and two-flute plastic
-// cutting; Amana's single O-flute charts for plastic and aluminium; Amana's V-groove chart for
-// V-bits. Those charts assume industrial routers, so a machine class scales them: "hobby" is set so
-// 1/4 in figures land on Sienci's tested LongMill numbers. Depth per pass for a full-width slot
-// follows Sienci's table (pockets take 2.2 times that). Brass follows Woodsmith's figures for 360
-// brass. Rows marked "starting point" are inferred, not straight from a chart.
+// The figures are for a hobby router (Shapeoko 4, LongMill and the like) and come from tables published for
+// such machines, not from the bit makers' charts, which are for industrial routers and run 2 to 5 times higher:
+//   IDC        bit chart for benchtop CNC routers (2023-08): idcwoodcraft.com/pages/bit-table
+//   CNC Dad    for Shapeoko, LongMill, X-Carve, Onefinity: cnc-dad.pages.dev/blog/feeds-and-speeds-for-beginners
+//   Two Trees  chip load tables (2026-06): twotrees3d.com/blogs/knowledge/cnc-router-physics-spindle-rpm-feed-optimization-and-chip-load
+//   Handbook   Shapeoko CNC A to Z: shapeokoenthusiasts.gitbook.io/shapeoko-cnc-a-to-z/feeds-and-speeds-basics
+//   Carbide 3D its own settings, compared: community.carbide3d.com/t/feeds-speeds-carbide-create-vs-materialmondays-vs-wiki/30858
+//   Easel      the 3018: easel.com/partners/machines/sainsmart-3018-prover
+//   Woodsmith  aluminium and brass on a home-shop router: woodsmith.com/article/episode-004-working-with-brass
+// Inch per tooth, two flutes, with what this table uses:
+//               softwood              ply, MDF         hardwood              acrylic, 1 flute  aluminium
+//               1/8 in     1/4 in     1/8 in  1/4 in   1/8 in     1/4 in     1/8 in  1/4 in    1/8 in     1/4 in
+//   IDC         .0011      .0018-21                    .0011      .0018-21   .0035   .0035
+//   CNC Dad     .0014      .0019      .0014   .0019    .0008      .0013
+//   Two Trees   .0020      .0030                       .0020      .0025      .0025   .0035     .0015      .0020
+//   Handbook    .001-.0025 .001-.005                   .0005-.001 .001-.002                    .0005-.001 .001-.002
+//   Carbide 3D                                .0016    .0010      .0011-14                     .0010      .0010
+//   used here   .0014      .0020      .0013   .0018    .0010      .0015      .0028   .0035     .0010      .0015
+// Depth of a full-width pass, as a share of the diameter: softwood .4 to .5 (Two Trees, CNC Dad), hardwood .3,
+// ply and MDF .4, acrylic .2 to .24, aluminium .05 to .1; IDC goes to 1. tests/t_feeds.js holds the
+// figures and checks this table against them. Families marked inferred are worked out from these.
 // Everything here is in millimetres and mm/min; the page converts for inch jobs.
 var CSFeeds = (function () {
   "use strict";
   var IN = 25.4, ANCH = [3.175, 6.35, 9.525, 12.7];
+  // inch per tooth at 1/8, 1/4, 3/8 and 1/2 in cutting width: [what to aim at, the most that is usual]
   var ROW = {
-    soft: [[.003, .005], [.009, .011], [.015, .018], [.019, .021]],
-    hard: [[.002, .004], [.008, .010], [.013, .015], [.016, .018]],
-    ply: [[.003, .006], [.010, .012], [.015, .017], [.019, .021]],
-    mdf: [[.004, .007], [.013, .016], [.020, .023], [.024, .027]],
-    acr: [[.002, .004], [.006, .008], [.008, .010], [.010, .012]],
-    hdpe: [[.003, .006], [.007, .010], [.010, .012], [.012, .016]],
-    plastO: [[.004, .006], [.008, .012], [.011, .016], [.015, .020]],   // Amana plastic O-flute
-    aluO: [[.002, .004], [.003, .006], [.004, .008], [.008, .012]]      // Amana aluminium O-flute
+    soft: [[.0014, .0025], [.0020, .0050], [.0023, .0060], [.0026, .0070]],
+    sheet: [[.0013, .0025], [.0018, .0050], [.0021, .0060], [.0024, .0070]],    // plywood, MDF
+    hard: [[.0010, .0025], [.0015, .0030], [.0018, .0035], [.0021, .0040]],
+    acr: [[.0012, .0025], [.0015, .0050], [.0018, .0055], [.0020, .0060]],      // hard plastic, two flutes
+    hdpe: [[.0020, .0050], [.0030, .0100], [.0036, .0110], [.0042, .0120]],     // soft plastic, two flutes
+    plastO: [[.0028, .0050], [.0035, .0080], [.0040, .0100], [.0045, .0120]],   // one flute (O-flute) in plastic
+    aluO: [[.0010, .0020], [.0015, .0028], [.0018, .0036], [.0020, .0045]]
   };
+  var VCHIP = [.0014, .0030];   // V-bits: 50 in/min with two flutes at 18,000 rpm (IDC 40-60, the handbook 30-60)
   function mix(a, b, k) { return a.map(function (r, i) { return r.map(function (v, j) { return v * (1 - k) + b[i][j] * k; }); }); }
   function scale(a, k) { return a.map(function (r) { return r.map(function (v) { return v * k; }); }); }
 
@@ -32,22 +47,22 @@ var CSFeeds = (function () {
     return { row: row, o: o, doc: doc, sh: sh, ramp: ramp, so: so, ad: ad, h: h, rpm: rpm, g: g, vc: vc, inferred: !!inf };
   }
   var FAM = {
-    soft: F(ROW.soft, null, .65, .33, 4, .45, .15, .05, 18000, "wood", 1),
-    mid: F(mix(ROW.soft, ROW.hard, .5), null, .45, .3, 3, .42, .13, .05, 18000, "wood", .9, true),
+    soft: F(ROW.soft, null, .45, .33, 4, .45, .15, .05, 18000, "wood", 1),
+    mid: F(mix(ROW.soft, ROW.hard, .5), null, .38, .3, 3, .42, .13, .05, 18000, "wood", .9, true),
     hard: F(ROW.hard, null, .3, .25, 3, .40, .12, .04, 18000, "wood", .85),
     xhard: F(scale(ROW.hard, .85), null, .22, .25, 2, .35, .10, .04, 18000, "wood", .75, true),
-    ply: F(ROW.ply, null, .5, .33, 4, .45, .15, .05, 18000, "sheet", 1),
-    bb: F(ROW.ply, null, .4, .3, 4, .42, .13, .05, 18000, "sheet", .9, true),
-    mdf: F(ROW.mdf, null, .65, .33, 5, .45, .15, .05, 18000, "sheet", 1),
-    mel: F(ROW.mdf, null, .5, .33, 5, .45, .15, .05, 18000, "sheet", .9),
-    acr: F(ROW.acr, ROW.plastO, .15, .25, 2, .35, .10, .02, 16000, "plastic", .9),
-    acrx: F(scale(ROW.acr, 1.1), scale(ROW.plastO, 1.1), .15, .25, 2, .35, .10, .02, 14000, "plastic", .9, true),
-    pc: F(ROW.acr, ROW.plastO, .15, .25, 2, .35, .10, .02, 16000, "plastic", .9),
-    hdpe: F(ROW.hdpe, ROW.plastO, .2, .33, 3, .40, .12, .03, 16000, "plastic", 1),
-    pom: F(scale(ROW.hdpe, .9), ROW.plastO, .15, .3, 2, .38, .10, .02, 16000, "plastic", .9, true),
-    pvc: F(ROW.hdpe, ROW.plastO, .15, .3, 2, .38, .10, .03, 14000, "plastic", .9, true),
-    alu: F(ROW.aluO, ROW.aluO, .05, .2, 1.5, .25, .08, .01, 18000, "metal", .5),
-    brass: F(scale(ROW.aluO, .8), scale(ROW.aluO, .8), .1, .2, 1.5, .20, .06, .01, 19000, "metal", .5, true)
+    ply: F(ROW.sheet, null, .4, .33, 4, .45, .15, .05, 18000, "sheet", 1),
+    bb: F(mix(ROW.sheet, ROW.hard, .5), null, .35, .3, 4, .42, .13, .05, 18000, "sheet", .9, true),
+    mdf: F(ROW.sheet, null, .45, .33, 5, .45, .15, .05, 18000, "sheet", 1),
+    mel: F(ROW.sheet, null, .4, .33, 5, .45, .15, .05, 18000, "sheet", .9),
+    acr: F(ROW.acr, ROW.plastO, .2, .25, 2, .35, .10, .02, 16000, "plastic", .9),
+    acrx: F(scale(ROW.acr, 1.1), scale(ROW.plastO, 1.1), .16, .25, 2, .35, .10, .02, 14000, "plastic", .9, true),
+    pc: F(ROW.acr, ROW.plastO, .2, .25, 2, .35, .10, .02, 16000, "plastic", .9),
+    hdpe: F(ROW.hdpe, scale(ROW.plastO, 1.2), .3, .33, 3, .40, .12, .03, 16000, "plastic", 1),
+    pom: F(scale(ROW.hdpe, .9), ROW.plastO, .2, .3, 2, .38, .10, .02, 16000, "plastic", .9, true),
+    pvc: F(ROW.hdpe, ROW.plastO, .2, .3, 2, .38, .10, .03, 14000, "plastic", .9, true),
+    alu: F(ROW.aluO, null, .07, .2, 1.5, .25, .08, .01, 18000, "metal", .5),
+    brass: F(ROW.aluO, null, .1, .2, 1.5, .20, .06, .01, 19000, "metal", .5)
   };
   // what you pick: group, then name; the small number is Janka hardness (lbf), which set the band
   var MATERIALS = [
@@ -65,15 +80,17 @@ var CSFeeds = (function () {
   var BY_NAME = {};
   MATERIALS.forEach(function (g) { g[1].forEach(function (m) { BY_NAME[m[0]] = { name: m[0], fam: m[1], janka: m[2] || 0, group: g[0] }; }); });
 
-  // machine class: share of the makers' low-end chip, V-bit share, depth multiplier
+  // machine class, against the hobby figures above: chip by material group, V-bit chip, depth. Light: 20% off the
+  // feed for a machine that flexes (IDC), and half the depth ("reduce the depth, not the feed": Easel on the 3018).
+  // Rigid: part of the way to the bit makers' charts (Amana: .005 in at 1/4 in in wood, one diameter deep).
   var CLASSES = {
-    light: { label: "Light", c: { wood: .3, sheet: .3, plastic: .6, metal: .5 }, v: .5, d: .6, help: "3018-size, small belt or lead-screw machines" },
-    hobby: { label: "Hobby", c: { wood: .45, sheet: .45, plastic: .85, metal: .85 }, v: .75, d: 1, help: "Shapeoko 4, LongMill, most desktop routers" },
-    rigid: { label: "Rigid", c: { wood: .75, sheet: .75, plastic: 1, metal: 1 }, v: 1, d: 1.5, help: "ball screws or heavy frames: Shapeoko 5 Pro, AltMill" }
+    light: { label: "Light", c: { wood: .8, sheet: .8, plastic: .8, metal: .8 }, v: .8, d: .5, help: "3018-size, small belt or lead-screw machines" },
+    hobby: { label: "Hobby", c: { wood: 1, sheet: 1, plastic: 1, metal: 1 }, v: 1, d: 1, help: "Shapeoko 4, LongMill, most desktop routers" },
+    rigid: { label: "Rigid", c: { wood: 1.6, sheet: 1.6, plastic: 1.25, metal: 1.25 }, v: 1.35, d: 1.5, help: "ball screws or heavy frames: Shapeoko 5 Pro, AltMill" }
   };
   var LEVELS = {
     gentle: { label: "Gentle", c: .75, d: .6, help: "first cuts, small bits" },
-    standard: { label: "Standard", c: 1, d: 1, help: "tested numbers" },
+    standard: { label: "Standard", c: 1, d: 1, help: "published numbers" },
     push: { label: "Push", c: 1.2, d: 1.35, help: "a machine you know" }
   };
   // router speed dials (dial number, rpm): Carbide 3D's chart for its Compact Router, Makita RT0701C's
@@ -137,15 +154,12 @@ var CSFeeds = (function () {
     return [lo * IN, hi * IN];
   }
   function flutesOf(t) { return Math.max(1, Math.round(+t.flutes || (t.d < 1.6 || (t.type === "vbit" && t.angle && t.angle <= 30) ? 1 : 2))); }
-  function cutWidth(t, depth) {   // a V-bit or ball cuts with less than its diameter at a usual depth
-    if (t.type === "vbit" && t.angle > 0) return Math.max(0.3, Math.min(t.d, 2 * (depth || 1.5) * Math.tan(t.angle * Math.PI / 360)));
-    if (t.type === "ball") return t.d * 0.87;
-    return t.d;
-  }
-  // the makers' chip range for this bit in this material (mm per tooth), before any scaling
-  function chipRange(fam, t) {
-    var f = FAM[fam] || FAM.soft, z = flutesOf(t);
-    return chipAt(z === 1 && f.o ? f.o : f.row, cutWidth(t));
+  function cutWidth(t) { return t.type === "ball" ? t.d * 0.87 : t.d; }   // a ball cuts with less than its diameter
+  // the usual chip for a bit in a material on a machine class (mm per tooth): [what to aim at, the most]
+  function chipRange(fam, t, mclass) {
+    var f = FAM[fam] || FAM.soft, c = CLASSES[mclass] || CLASSES.hobby;
+    if (t.type === "vbit") return VCHIP.map(function (v) { return v * IN * f.vc * c.v; });
+    return chipAt(flutesOf(t) === 1 && f.o ? f.o : f.row, cutWidth(t)).map(function (v) { return v * c.c[f.g]; });
   }
   function ctxOf(c) {
     c = c || {};
@@ -158,18 +172,12 @@ var CSFeeds = (function () {
   }
   // the chip this bit should take (mm per tooth) for a kind of cut, and why
   function chipFor(t, k, x, why) {
-    var F = x.F, z = flutesOf(t), r = chipRange(x.fam, t), chip;
-    if (t.type === "vbit") {
-      chip = .003 * IN * F.vc * x.cls.v * x.lvl.c;
-      why.push("V-bit chip from Amana's V-groove chart (.003 in per tooth), scaled for this material and machine.");
-    } else {
-      chip = r[0] * x.cls.c[F.g] * x.lvl.c;
-      why.push("Chip from the bit makers' " + (z === 1 && F.o ? "single-flute " : "") + "chart at " + cutWidth(t).toFixed(1) +
-               " mm cutting width, x" + x.cls.c[F.g] + " for a " + x.mclass + " machine" + (x.lvl.c !== 1 ? ", x" + x.lvl.c + " for " + x.lvl.label : "") + ".");
-      if (t.cut === "down") chip *= .9;
-      if (t.type === "drill" || k === "drill") { chip *= .5; why.push("Drilling: half the side-cutting chip."); }
-    }
-    return { chip: Math.min(chip, r[1] * 1.15), range: r, z: z };
+    var F = x.F, z = flutesOf(t), r = chipRange(x.fam, t, x.mclass), chip = r[0] * x.lvl.c, m = t.type === "vbit" ? x.cls.v : x.cls.c[F.g];
+    why.push("Chip from the published tables for hobby routers, for " + (t.type === "vbit" ? "a V-bit" : z === 1 && F.o ? "a single-flute bit" : "a bit") + " this size" +
+             (m !== 1 ? ", x" + m + " for a " + x.mclass + " machine" : "") + (x.lvl.c !== 1 ? ", x" + x.lvl.c + " for " + x.lvl.label : "") + ".");
+    if (t.cut === "down" && t.type !== "vbit") chip *= .9;
+    if (t.type === "drill" || k === "drill" && t.type !== "vbit") { chip *= .5; why.push("Drilling: half the side-cutting chip."); }
+    return { chip: chip, range: r, z: z };
   }
   // spindle and feeds for a bit: {rpm, feed, plunge, dial, chip, range, thin, why}
   function tool(t, c, kind) {
@@ -193,12 +201,21 @@ var CSFeeds = (function () {
     return { rpm: Math.round(rpm / 100) * 100, feed: Math.max(10, Math.round(feed)), plunge: Math.max(10, Math.round(plunge)),
              dial: dial, chip: real, range: q.range, thin: thin, why: why, inferred: F.inferred };
   }
+  // how deep a full-width pass goes (mm): the material's share of the diameter, times m for the machine and level.
+  // Under 1/8 in it falls faster than the bit does (IDC: half the share at 1/16 in); over 1/2 in it comes back down,
+  // so a wide bit isn't asked for more wood than a 1/2 in one (IDC: 1/8 in deep with a 1 in surfacing bit).
+  function small(d) { return d < ANCH[0] ? Math.max(.5, d / ANCH[0]) : 1; }
+  function slotDepth(fam, t, m) {
+    var F = FAM[fam] || FAM.soft, d = cutWidth(t);
+    if (t.type === "vbit")   // IDC: .025 in at 30 degrees, .05 in at 60; no more than 1.5 mm
+      return Math.min(1.5, 1.27 * (t.angle || 60) / 60) * (F.g === "metal" ? .2 : F.g === "plastic" ? .6 : F.vc) * m;
+    return Math.min(t.d, F.doc * m * (d > ANCH[3] ? ANCH[3] * ANCH[3] / d : d * small(d)));
+  }
   // depth per pass for a kind of cut (mm)
   function depth(t, k, x) {
-    var F = x.F, m = x.cls.d * x.lvl.d, slot = t.d * F.doc * m;
-    if (k === "pocket" || k === "surface") return slot * 2.2;
-    if (k === "facing") return (F.g === "metal" ? .2 : F.g === "plastic" ? .5 : 1) * x.lvl.d;
-    if (k === "vcarve") return (F.g === "metal" ? .3 : F.g === "plastic" ? .8 : 1.5) * x.lvl.d;
+    var g = x.F.g, slot = slotDepth(x.fam, t, x.cls.d * x.lvl.d), pocket = t.type === "vbit" ? slot : Math.min(t.d, slot * 1.25);
+    if (k === "pocket") return pocket;
+    if (k === "facing") return Math.min(pocket, (g === "metal" ? .2 : g === "plastic" ? .5 : 1) * x.lvl.d);
     return slot;
   }
   // a step's settings: {param key: value} for the keys the op has (lengths in mm, percents, degrees)
@@ -208,7 +225,7 @@ var CSFeeds = (function () {
     var d = depth(t, k, x);
     var put = function (key, v) { if (has[key] && isFinite(v) && v > 0) out[key] = v; };
     put("stepdown", +d.toFixed(3)); put("stepDown", +d.toFixed(3));
-    put("adaptive_stepdown", +Math.min(t.d * (F.g === "metal" ? 1 : 2) * x.cls.d * x.lvl.d, t.d * 3).toFixed(3));
+    put("adaptive_stepdown", +Math.min(t.d * (F.g === "metal" ? 1 : 2) * small(t.d) * x.cls.d * x.lvl.d, t.d * 3).toFixed(3));
     var so = k === "facing" ? (t.d >= 19 ? 40 : 45) : Math.round(F.so * 100);
     put("stepover", so);
     if (has.finish_stepover) {   // 3D finish: the stepover that leaves this scallop height
@@ -265,7 +282,7 @@ var CSFeeds = (function () {
     return n;
   }
   return { FAM: FAM, MATERIALS: MATERIALS, BY_NAME: BY_NAME, CLASSES: CLASSES, LEVELS: LEVELS, DIALS: DIALS, CUTS: CUTS, BITS: BITS, KEYS: KEYS, bitByKey: bitByKey,
-           KIND: KIND, famOf: famOf, chipAt: chipAt, chipRange: chipRange, cutWidth: cutWidth, flutesOf: flutesOf, tool: tool, step: step,
+           KIND: KIND, famOf: famOf, chipRange: chipRange, slotDepth: slotDepth, flutesOf: flutesOf, tool: tool, step: step,
            fit: fit, rank: rank, notes: notes };
 })();
 if (typeof module !== "undefined") module.exports = CSFeeds;

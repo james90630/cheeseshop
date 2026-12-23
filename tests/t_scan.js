@@ -135,7 +135,11 @@ r = run(`(T1 D=6.35 flat end mill 2 flute)\nG21 G90\nT1\nM3 S18000\nG4 P3\nG0 Z5
 I = ids(r);
 check(I.plunge_fast && I.plunge_fast.left === 0 && /G1 Z-3 F\d+\nG1 X40 F1500/.test(r.gcode), "plunge at F1500 slowed; cutting feed restored after it");
 const t = r.scan.tools[0];
-check(t && t.d === 6.35 && t.src === "file" && t.verdict[0] === "warn", `T1 read from the comment (D ${t && t.d}); 1500 mm/min at 18000 rpm is rubbing (${t && t.verdict[1]})`);
+check(t && t.d === 6.35 && t.src === "file" && t.verdict[0] === "ok", `T1 read from the comment (D ${t && t.d}); 1500 mm/min at 18000 rpm: ${t && t.verdict[1]}`);
+for (const [f, word, sev] of [[700, "rubbing", "warn"], [1829, "good", "ok"], [6000, "heavy", "warn"]]) {   // 1/4 in, two flutes, softwood: hobby tables say about 1800
+  const v = run(`(T1 D=6.35 flat end mill 2 flute)\nG21 G90\nT1\nM3 S18000\nG4 P3\nG0 Z5\nG0 X0 Y0\nG1 Z-2 F300\nG1 X40 F${f}\nG0 Z5\nM30\n`, { max_feed: 8000 }).scan.tools[0].verdict;
+  check(v[0] === sev && v[1].startsWith(word), `${f} mm/min at 18000 rpm: ${v[1]}`);
+}
 r = run(`(T1 D=6.35 flat end mill)\nG21 G90\nT1\nM3 S18000\nG4 P3\nG0 Z5\nG0 X0 Y0\nG1 Z-3 F300\nG1 X40 F1500\nY40 F1200\nG0 Z5\nM30\n`, { max_feed: 2500, fs: { 1: true } });
 const t2 = r.scan.tools[0];
 check(t2.applied && new RegExp(`M3 S${t2.rec.rpm}`).test(r.gcode), `advice applied: spindle at ${t2.rec.rpm} rpm`);

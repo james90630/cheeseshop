@@ -21,56 +21,21 @@ var GScan = (function () {
   "use strict";
 
   // ---------------------------------------------------------------- feeds and speeds
-  // Chip loads: the usual published router figures, inch per tooth at 1/8, 1/4, 3/8, 1/2 inch.
-  // They assume a rigid machine; a hobby router flexes, so the advice aims at the low end and
-  // never above the machine's top feed. Depth limits are rules of thumb for a full-width slot.
-  var ANCH = [3.175, 6.35, 9.525, 12.7];
-  var MATERIALS = {   // id: [label, chip ranges, max depth per pass x diameter, plunge share of the feed]
-    softwood: ["Softwood", [[.003, .005], [.009, .011], [.015, .018], [.019, .021]], 1.0, .33],
-    hardwood: ["Hardwood", [[.002, .004], [.008, .010], [.013, .015], [.016, .018]], 0.5, .25],
-    plywood: ["Plywood", [[.003, .006], [.010, .012], [.015, .017], [.019, .021]], 0.75, .33],
-    mdf: ["MDF", [[.004, .007], [.013, .016], [.020, .023], [.024, .027]], 1.0, .33],
-    acrylic: ["Acrylic", [[.002, .004], [.006, .008], [.008, .010], [.010, .012]], 0.5, .25],
-    hdpe: ["HDPE / soft plastic", [[.003, .006], [.007, .010], [.010, .012], [.012, .016]], 0.75, .33],
-    aluminium: ["Aluminium", [[.0005, .001], [.001, .002], [.002, .003], [.003, .004]], 0.2, .2],
+  // All of it comes from the shared table (adapters/feeds.js: ahead of this file on the page, required under Node),
+  // scaled for the machine class (o.mclass: light, hobby, rigid), so the scanner judges files the way Auto feeds
+  // makes them: chip loads published for hobby routers, aimed at the low end, never above the machine's top feed.
+  var FEEDS = typeof CSFeeds !== "undefined" ? CSFeeds : require("./feeds.js");
+  var MATERIALS = {   // id: [label, family in the shared table]
+    softwood: ["Softwood", "soft"], hardwood: ["Hardwood", "hard"], plywood: ["Plywood", "ply"], mdf: ["MDF", "mdf"],
+    acrylic: ["Acrylic", "acr"], hdpe: ["HDPE / soft plastic", "hdpe"], aluminium: ["Aluminium", "alu"],
   };
+  var MAKERS = 2.5;   // the bit makers' charts, for industrial routers, run about this much above the hobby figures
 
-  // With the shared feeds table (adapters/feeds.js) on the page, its figures are used, scaled for the
-  // machine class (o.mclass: light, hobby, rigid), so the scanner judges files the way Auto feeds makes them.
-  var FMAP = { softwood: "soft", hardwood: "hard", plywood: "ply", mdf: "mdf", acrylic: "acr", hdpe: "hdpe", aluminium: "alu" };
-  function shared(mat) { return typeof CSFeeds !== "undefined" && CSFeeds.FAM[FMAP[mat] || "soft"]; }
-  var CHART = { c: { wood: 1, sheet: 1, plastic: 1, metal: 1 }, d: 1 };   // the makers' figures unscaled
-  function classOf(o) { return typeof CSFeeds !== "undefined" && (o && o.mclass === "chart" ? CHART : CSFeeds.CLASSES[o && o.mclass] || CSFeeds.CLASSES.hobby); }
-  function chipRange(mat, d, o, flutes) {   // [lo, hi] mm per tooth for a cutting diameter d mm
-    var f = shared(mat);
-    if (f) {
-      var r = CSFeeds.chipAt(flutes === 1 && f.o ? f.o : f.row, d), k = classOf(o).c[f.g];
-      return [r[0] * k, r[1] * k];
-    }
-    var t = (MATERIALS[mat] || MATERIALS.softwood)[1], lo, hi;
-    d = Math.max(0.2, d);
-    if (d <= ANCH[0]) { lo = t[0][0] * d / ANCH[0]; hi = t[0][1] * d / ANCH[0]; }
-    else if (d >= ANCH[3]) { lo = t[3][0]; hi = t[3][1]; }
-    else for (var a = 0; a < 3; a++) if (d <= ANCH[a + 1]) {
-      var k = (d - ANCH[a]) / (ANCH[a + 1] - ANCH[a]);
-      lo = t[a][0] + (t[a + 1][0] - t[a][0]) * k; hi = t[a][1] + (t[a + 1][1] - t[a][1]) * k;
-      break;
-    }
-    return [lo * 25.4, hi * 25.4];
-  }
-
-  function cuttingDiameter(tool, depth) {   // a V-bit or ball cuts with less than its diameter when shallow
-    var d = tool.d;
-    depth = Math.max(0, depth || 0);
-    if (tool.type === "vbit" && tool.angle > 0) return Math.max(0.3, Math.min(d, 2 * depth * Math.tan(tool.angle * Math.PI / 360)));
-    if (tool.type === "ball" && depth < d / 2) { var r = d / 2; return Math.max(0.3, 2 * Math.sqrt(Math.max(0, r * r - (r - depth) * (r - depth)))); }
-    return d;
-  }
-
-  function recommend(tool, rpm, o, depth) {
-    var m = MATERIALS[o.material] || MATERIALS.softwood;
-    var z = Math.max(1, Math.round(tool.flutes || 2));
-    var deff = cuttingDiameter(tool, depth == null ? tool.d : depth), cr = chipRange(o.material, deff, o, z);
+  // what suits a bit at this rpm. makers: on the bit makers' charts instead, whatever the machine
+  function recommend(tool, rpm, o, makers) {
+    var fam = (MATERIALS[o.material] || MATERIALS.softwood)[1], F = FEEDS.FAM[fam], cls = FEEDS.CLASSES[o.mclass] ? o.mclass : "hobby";
+    var z = Math.max(1, Math.round(tool.flutes || 2)), t = { d: tool.d, type: tool.type, angle: tool.angle, flutes: z };
+    var cr = FEEDS.chipRange(fam, t, makers ? "hobby" : cls).map(function (v) { return makers ? v * MAKERS : v; });
     var r = Math.min(Math.max(rpm || tool.rpm || 18000, o.rpm_min), o.rpm_max);
     var f = r * z * cr[0], capped = false;
     if (f > o.max_feed) {   // the machine can't feed that fast: slow the spindle to keep the chip
@@ -78,17 +43,16 @@ var GScan = (function () {
       f = Math.min(o.max_feed, r * z * cr[0]);
       capped = true;
     }
-    var sf = shared(o.material), dx = sf ? sf.doc * classOf(o).d : m[2];
-    var doc = tool.type === "flat" || tool.type === "drill" ? tool.d * dx * (tool.d < 3 ? 0.5 : 1) : null;
-    return { rpm: Math.round(r / 100) * 100, feed: Math.round(f), plunge: Math.max(20, Math.round(Math.min(f * m[3], o.max_feed / 3))),
-             chip: cr, deff: deff, doc: doc, capped: capped, flutes: z };
+    var doc = tool.type === "flat" || tool.type === "drill" ? FEEDS.slotDepth(fam, t, FEEDS.CLASSES[cls].d) : null;
+    return { rpm: Math.round(r / 100) * 100, feed: Math.round(f), plunge: Math.max(20, Math.round(Math.min(f * F.sh, o.max_feed / 3))),
+             chip: cr, doc: doc, capped: capped, flutes: z };
   }
 
-  function verdict(chip, cr) {
+  function verdict(chip, cr) {   // 15% either way of the range still counts as in it
     if (!(chip > 0)) return ["info", "no cutting moves found"];
     if (chip < 0.5 * cr[0]) return ["warn", "rubbing: the bit scrapes instead of cutting, dulls fast and can burn the wood"];
-    if (chip < cr[0]) return ["ok", "light: fine on a light machine; feed faster if you see burning"];
-    if (chip <= cr[1] * 1.15) return ["ok", "good"];
+    if (chip < 0.85 * cr[0]) return ["ok", "light: fine on a light machine; feed faster if you see burning"];
+    if (chip <= 1.15 * cr[1]) return ["ok", "good"];
     return ["warn", "heavy: over the usual maximum; the bit can break or the machine skip steps"];
   }
 
@@ -346,10 +310,10 @@ var GScan = (function () {
     if (!this.recCache[k]) { var t = this.toolOf(this.tool); this.recCache[k] = recommend(t, r || t.rpm, this.o); }
     return this.recCache[k];
   };
-  P.recChart = function () {
-    var r = this.rpm > 0 ? this.rpm : 0, k = this.tool + "|" + r;
-    if (!this.recCache["chart " + k]) { var t = this.toolOf(this.tool); this.recCache["chart " + k] = recommend(t, r || t.rpm, Object.assign({}, this.o, { mclass: "chart" })); }
-    return this.recCache["chart " + k];
+  P.recMakers = function () {
+    var r = this.rpm > 0 ? this.rpm : 0, k = "makers " + this.tool + "|" + r;
+    if (!this.recCache[k]) { var t = this.toolOf(this.tool); this.recCache[k] = recommend(t, r || t.rpm, this.o, true); }
+    return this.recCache[k];
   };
   P.stats = function () {
     var k = this.tool;
@@ -550,7 +514,7 @@ var GScan = (function () {
       }
       if (L < 1e-6 && z1 < z0) {   // straight down into the stock
         st.pT += t; st.ph.set(f, (st.ph.get(f) || 0) + t);
-        var pr = this.recChart().plunge;   // judged on the makers' figures: a plunge at the cutting feed, not a light machine's
+        var pr = this.recMakers().plunge;   // judged on the bit makers' figures: a plunge at the cutting feed, not a light machine's
         if (f > pr * 1.25 + 1 && this.depth(x1, y1) > z1 + 0.05 && !how.arcSub) {
           var pfx = !how.nofix && this.can("plunge_fast");
           if (pfx) { var cur = this.fover.get(i); this.fover.set(i, this.ff(Math.min(pr, cur ? +cur * this.unit : 1e9))); }
@@ -1003,7 +967,7 @@ var GScan = (function () {
       var st = me.tools[k], t = me.toolOf(k);
       var fileRpm = topKey(st.rh) || st.lastRpm, rpm = fileRpm > 0 ? fileRpm : t.rpm || 18000;
       var rpmSrc = fileRpm > 0 ? "file" : o.spindle === "manual" ? "dial" : t.rpm ? "tool" : "assumed";
-      var depth = -st.zmin, rec = recommend(t, rpm, o, t.type === "vbit" || t.type === "ball" ? depth : null);
+      var rec = recommend(t, rpm, o);
       var cut = weightedMedian(st.fh), plunge = weightedMedian(st.ph);
       var drills = !(cut > 0) && plunge > 0;   // a drill (or a bit that only plunges): its chip comes from the plunge feed
       if (drills) {   // drilling takes about half the side-cutting chip
@@ -1020,7 +984,6 @@ var GScan = (function () {
       if (rec.doc && docMax > rec.doc * 1.3) notes.push("Passes up to " + num(docMax, 1) + " mm deep. For this bit in " + MATERIALS[o.material][0].toLowerCase() + " keep a full-width pass to about " + num(rec.doc, 1) + " mm.");
       if (drills) notes.push("This bit only plunges: its chip load is worked out from the plunge feed (half the side-cutting chip suits drilling).");
       else if (plunge > rec.plunge * 1.25) notes.push("Plunges at " + num(plunge, 0) + " mm/min; about " + rec.plunge + " suits this bit.");
-      if (t.type === "vbit" || t.type === "ball") notes.push("Chip load worked out for the " + num(rec.deff, 2) + " mm this bit cuts with at " + num(depth, 2) + " mm deep.");
       if (rpm < o.rpm_min || rpm > o.rpm_max) notes.push("The file runs the spindle at " + rpm + " rpm, outside its " + o.rpm_min + "-" + o.rpm_max + " range.");
       out.push({ key: k, d: t.d, flutes: rec.flutes, type: t.type, angle: t.angle, src: t.src, label: (me.tinfo[k] || {}).label || "",
                  rpm: rpm, rpmSrc: rpmSrc, cut: cut, cutMax: st.fmax, plunge: plunge, cutTime: st.cutT, chip: chip,
@@ -1146,6 +1109,6 @@ var GScan = (function () {
     };
   }
 
-  return { scan: scan, CHECKS: CHECKS, MATERIALS: MATERIALS, DEFAULTS: DEFAULTS, recommend: recommend, chipRange: chipRange };
+  return { scan: scan, CHECKS: CHECKS, MATERIALS: MATERIALS, DEFAULTS: DEFAULTS, recommend: recommend };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = GScan;

@@ -113,7 +113,7 @@ function onHost(m) {
     OPS.forEach(o => OPMAP[o.id] = o);
     api = true;
     setStatus("ready", "Ready");
-    renderJob(); run();
+    refreshAuto(); renderJob(); run();
   } else if (m.type === "error") {
     bootFailed(m.error.includes("loadPyodide") ? "Couldn't reach the Pyodide CDN. Connect to the internet once; your browser caches it afterwards." : m.error);
   } else if (m.type === "result") {
@@ -851,6 +851,12 @@ function applyAuto() {
     for (const [k, v] of Object.entries(stepAuto(s))) if (!m[k]) s.params[k] = v;
   }
 }
+function refreshAuto() {   // a job saved with Auto feeds on opens with today's numbers: the table may have changed since
+  if (!job.feeds) return;
+  const nums = () => JSON.stringify([Object.values(job.tools).map(t => [t.rpm, t.feed, t.plunge]), job.steps.map(s => s.params)]), was = nums(), before = snap();
+  applyAuto();
+  if (nums() !== was) undoBar("Auto feeds updated the feeds and depths in this job", before);
+}
 // a field's Auto state: "auto" (set by the button), "mine" (typed), or "" (Auto feeds off or not its field)
 const toolState = (t, k) => !job.feeds ? "" : t.mine?.[k] ? "mine" : "auto";
 const stepState = (s, k, auto) => !job.feeds || !(k in auto) ? "" : s.mine?.[k] ? "mine" : "auto";
@@ -1054,7 +1060,7 @@ function renderScanRes() {
      <div class="f wide" title="The material the file cuts: sets the chip load and depth advice">Material${seg("scan.material", "text", SCAN_MATERIALS, scanOpts.material)}</div>
      <div class="f wide" title="How hard a machine of this build can cut: light, hobby or rigid (the same scale as Auto feeds)">Machine build${seg("scan.mclass", "text", Object.entries(CSFeeds.CLASSES).map(([k, c]) => [k, c.label]), scanOpts.mclass || (SCAN_ONLY ? "hobby" : job.mclass || "hobby"))}</div>
      ${tools || `<div class="help">No cutting moves found.</div>`}
-     <div class="help">Chip loads are the usual router figures for a rigid machine; the advice aims at the low end and stays under your top feed. Air-cut a new file first.</div>`;
+     <div class="help">Chip loads are the figures published for hobby routers, scaled to this machine's build; the advice aims at the low end and stays under your top feed. Air-cut a new file first.</div>`;
 }
 
 // jump to a line of the corrected file in the G-code pane
@@ -1821,7 +1827,7 @@ $("#paramfile").addEventListener("change", async e => {
 });
 $("#importer").addEventListener("change", async e => {
   const f = e.target.files[0]; if (!f) return;
-  try { job = normalize(JSON.parse(await f.text())); fresh = null; if (job.post) pickMachine(); open.clear(); section = job.steps.length ? "ops" : "stock"; renderJob(); schedule(); }
+  try { job = normalize(JSON.parse(await f.text())); fresh = null; if (job.post) pickMachine(); open.clear(); section = job.steps.length ? "ops" : "stock"; refreshAuto(); renderJob(); schedule(); }
   catch (err) { alert("That file isn't a valid job: " + err.message); }
   e.target.value = "";
 });

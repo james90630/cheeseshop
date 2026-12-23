@@ -11,13 +11,19 @@ html = html.replace(/<script type="text\/x-python"[\s\S]*?<\/script>/g, "").repl
   const body = plain.map(m => m[1]).join("\n;\n") + "\n;window.onHost = onHost;";
   for (const m of plain) html = html.replace(m[0], () => "");
   globalThis.__body = body; }
-const w = new Window({ url: "https://example.test/cheeseshop.html", settings: { disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
-w.HTMLCanvasElement.prototype.getContext = () => new Proxy({}, { get: () => () => ({}) });
-w.confirm = () => true; w.alert = () => {}; w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-w.Worker = class { constructor() {} postMessage() {} terminate() {} };
-const errs = []; w.addEventListener("error", e => errs.push(String(e.message || e.error)));
-w.document.write(html);
-{ const sc = w.document.createElement("script"); sc.textContent = globalThis.__body; w.document.body.appendChild(sc); }
+const errs = [];
+function open(job) {   // the page in a window of its own, with this job saved from last time
+  const w = new Window({ url: "https://example.test/cheeseshop.html", settings: { disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
+  w.HTMLCanvasElement.prototype.getContext = () => new Proxy({}, { get: () => () => ({}) });
+  w.confirm = () => true; w.alert = () => {}; w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  w.Worker = class { constructor() {} postMessage() {} terminate() {} };
+  w.addEventListener("error", e => errs.push(String(e.message || e.error)));
+  if (job) w.localStorage.setItem("cheeseshop.job.v1", JSON.stringify(job));
+  w.document.write(html);
+  const sc = w.document.createElement("script"); sc.textContent = globalThis.__body; w.document.body.appendChild(sc);
+  return w;
+}
+const w = open();
 const d = w.document; let fails = 0;
 const ok = (c, m) => { console.log((c ? "ok  " : "FAIL") + "  " + m); if (!c) fails++; };
 const q = s => d.querySelector(s), qa = s => [...d.querySelectorAll(s)];
@@ -42,7 +48,7 @@ setTimeout(() => {
   q('[data-act="automat"][data-v="Red oak"]').click();
   let t1 = saved().tools["1"];
   ok(saved().feeds?.mat === "Red oak" && saved().feeds.level === "standard", "material picked: Auto feeds on, Standard");
-  ok(t1.rpm === 18000 && t1.feed > 2000 && t1.feed <= 5000 && t1.plunge > 300, `T1 1/4 flat in red oak on a Shapeoko 4: ${t1.rpm} rpm, F${t1.feed}, Fz${t1.plunge}`);
+  ok(t1.rpm === 18000 && t1.feed > 1100 && t1.feed < 1800 && t1.plunge > 250 && t1.plunge < 450, `T1 1/4 flat in red oak on a Shapeoko 4: ${t1.rpm} rpm, F${t1.feed}, Fz${t1.plunge}`);
   ok(/dial 3/.test(q(".bitrow")?.textContent || ""), "bit row shows the router dial: " + q(".bitrow").textContent.replace(/\s+/g, " "));
   // add a pocket and a drill step
   q('[data-act="autodone"]').click();
@@ -51,16 +57,16 @@ setTimeout(() => {
   q('[data-act="grp"][data-v="Pockets"]').click();   // pockets sit under one button
   q('[data-act="add"][data-op="pocket.rect"]').click();
   let s0 = saved().steps[0];
-  ok(s0.params.stepdown > 3 && s0.params.stepdown < 5 && s0.params.stepover === 40 && s0.params.ramp_angle === 3, `pocket gets depth ${s0.params.stepdown}, stepover ${s0.params.stepover}%, ramp ${s0.params.ramp_angle}°`);
+  ok(s0.params.stepdown > 2 && s0.params.stepdown < 3.2 && s0.params.stepover === 40 && s0.params.ramp_angle === 3, `pocket gets depth ${s0.params.stepdown}, stepover ${s0.params.stepover}%, ramp ${s0.params.ramp_angle}°`);
   ok(q('label.f.auto [data-path="steps.0.params.stepdown"]'), "its depth per pass is marked auto");
   typeIn(q('[data-path="steps.0.params.stepdown"]'), "2");
   ok(saved().steps[0].mine?.stepdown === true && q('label.f.mine [data-path="steps.0.params.stepdown"]'), "typing over it makes it yours (gold)");
   q('[data-act="autofeeds"]').click();
   q('[data-act="autolevel"][data-v="gentle"]').click();
   s0 = saved().steps[0]; t1 = saved().tools["1"];
-  ok(s0.params.stepdown === 2 && s0.params.stepover === 40 && t1.feed < 2963, `Gentle: your 2 mm stays, feed drops to ${t1.feed}`);
+  ok(s0.params.stepdown === 2 && s0.params.stepover === 40 && t1.feed > 800 && t1.feed < 1100, `Gentle: your 2 mm stays, feed drops to ${t1.feed}`);
   q('[data-act="autoback"][data-path="steps.0.params.stepdown"]').click();
-  ok(!saved().steps[0].mine.stepdown && saved().steps[0].params.stepdown < 3, "↺ auto puts it back: " + saved().steps[0].params.stepdown);
+  ok(!saved().steps[0].mine.stepdown && saved().steps[0].params.stepdown < 2, "↺ auto puts it back: " + saved().steps[0].params.stepdown);
   // bit picker: swap T1 for an O-flute after switching to acrylic
   q('[data-act="autogrp"][data-v="Plastic"]').click();
   q('[data-act="automat"][data-v="Cast acrylic"]').click();
@@ -87,6 +93,25 @@ setTimeout(() => {
   const keep = JSON.stringify(saved().tools);
   ok(!saved().feeds && !q(".amk"), "Turn off: no Auto marks");
   ok(JSON.stringify(saved().tools).length > 10 && keep === JSON.stringify(saved().tools), "numbers stay as they were");
+  // a job saved by 1.11.0 with Auto on (feeds twice too hard) opens with today's numbers; typed ones stay
+  const old = { units: "mm", post: "grbl", stock_w: 300, stock_d: 200, stock_t: 19, mclass: "hobby", cut_max: 4000, spindle_min: 10000, spindle_max: 30000, feeds: { mat: "Pine", level: "standard" },
+    tools: { 1: { name: "1/4 flat", diameter: 6.35, type: "flat", angle: 0, cut: "up", flutes: 2, rpm: 18000, feed: 3703, plunge: 900, center_cut: true, mine: { plunge: true } } },
+    steps: [{ id: "s1", op: "pocket.rect", tool: 1, enabled: true, mine: {}, params: { stepdown: 9.08, stepover: 45, ramp_angle: 4 } }] };
+  for (const [what, job] of [["Auto on", old], ["Auto off", { ...old, feeds: undefined }]]) {
+    const w2 = open(job), now = () => JSON.parse(w2.localStorage.getItem("cheeseshop.job.v1")), bar = () => w2.document.querySelector("#undo:not([hidden])");
+    w2.onHost({ type: "ready", meta: META });
+    const f = [...w2.document.querySelectorAll('[data-path="tools.1.feed"]')].map(e => +e.value), said = bar()?.textContent || "";
+    w2.document.querySelector('.menu [data-v="tools"]').click();
+    const t = +w2.document.querySelector('[data-path="tools.1.feed"]').value, pl = +w2.document.querySelector('[data-path="tools.1.plunge"]').value;
+    if (what === "Auto on") {
+      ok(t > 1700 && t < 1950 && pl === 900 && /Auto feeds updated/.test(said), `an old job with Auto on: feed 3703 is now ${t}, your plunge of 900 stays, and it says so: ${said}`);
+      w2.document.querySelector('.menu [data-v="ops"]').click();
+      const deep = () => +(w2.document.querySelector('[data-path="steps.0.params.stepdown"]') || w2.document.querySelector('[data-act="toggle"]')?.click() || w2.document.querySelector('[data-path="steps.0.params.stepdown"]'))?.value;
+      ok(deep() > 3 && deep() < 4, `its pocket goes ${deep()} mm a pass, not 9.08`);
+      bar().querySelector("button").click();
+      ok(deep() === 9.08, "Undo gives the old numbers back");
+    } else ok(t === 3703 && !said, "with Auto off a job opens as it was saved");
+  }
   console.log(errs.length ? "page errors: " + errs.slice(0, 3).join(" | ") : "no page errors");
   console.log(fails ? fails + " FAILED" : "all passed"); process.exit(fails ? 1 : 0);
 }, 800);

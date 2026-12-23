@@ -1,6 +1,7 @@
 // Checks of the shared feeds table (adapters/feeds.js), run with Node:   node tests/t_feeds.js
 // Every material, bit, operation, machine build and level must give sane numbers inside the
-// machine's limits, and the G-code scanner must judge what Auto feeds sets as a proper chip.
+// machine's limits and on the figures published for hobby routers, and the G-code scanner must judge what Auto
+// feeds sets as a proper chip.
 "use strict";
 const path = require("path");
 const CSFeeds = global.CSFeeds = require(path.join(__dirname, "..", "adapters", "feeds.js"));
@@ -38,33 +39,81 @@ for (const f of ["core/job.py", ...fs.readdirSync(path.join(PKG, "ops")).filter(
 const lost = Object.keys(asked).filter(k => !CSFeeds.bitByKey(k)), odd = Object.keys(asked).filter(k => !lost.includes(k) && !k.startsWith({ vbit: "v" }[CSFeeds.bitByKey(k).type] || CSFeeds.bitByKey(k).type));
 say(Object.keys(asked).length >= 6 && !lost.length && !odd.length, `every bit an operation asks for is in the list: ${Object.keys(asked).sort().join(", ")}` + (lost.length || odd.length ? ` - not: ${lost} ${odd}` : ""));
 
-// spot checks against the sources
-const c = { material: "Red oak", level: "standard", mclass: "hobby", rpm_min: 10000, rpm_max: 30000, top: 4000 };
-const r14 = CSFeeds.tool({ d: 6.35, type: "flat", cut: "up", flutes: 2 }, c);
-say(Math.abs(r14.chip - 0.0914) < 0.002, `1/4 in 2-flute in red oak, hobby machine: ${r14.chip.toFixed(4)} mm per tooth (Sienci runs about 0.09 in hardwood)`);
-const s14 = CSFeeds.step("pocket.rect", ["stepdown", "stepover"], { d: 6.35, type: "flat" }, c);
-say(Math.abs(s14.stepdown - 4.19) < 0.05, `pocket depth per pass ${s14.stepdown} mm (Sienci: 4.2 mm in hardwood)`);
-const alu = CSFeeds.tool({ d: 3.175, type: "flat", cut: "alu", flutes: 1 }, { material: "Aluminium", mclass: "light", rpm_min: 0, rpm_max: 10000, top: 1000 });
-say(alu.feed > 150 && alu.feed < 400, `1/8 in single flute in aluminium on a 3018: ${alu.rpm} rpm, ${alu.feed} mm/min`);
+// ---- against the tables published for hobby routers (named in adapters/feeds.js), hobby machine, Standard.
+// Chip in inch per tooth and depth of a pass as a share of the diameter, by source; [low, high] where it gives a range.
+const PUBLISHED = [
+  ["Pine", "Upcut 1/8 in", { IDC: .00114, "CNC Dad": .00139, "Two Trees": .0020 }, { IDC: 1, "CNC Dad": .48, "Two Trees": .4 }],
+  ["Pine", "Upcut 1/4 in", { IDC: [.00184, .0021], "CNC Dad": .00188, "Two Trees": .0030 }, { IDC: 1, "CNC Dad": .5, "Two Trees": .4 }],
+  ["Red oak", "Upcut 1/8 in", { IDC: .00114, "CNC Dad": .00083, "Two Trees": .0020, Easel: .00098 }, { "CNC Dad": .32, "Two Trees": .32 }],
+  ["Red oak", "Upcut 1/4 in", { IDC: [.00184, .0021], "CNC Dad": .00125, "Two Trees": .0025, "Carbide 3D": [.0011, .0014] }, { "CNC Dad": .32, "Two Trees": .3, "Carbide 3D": [.16, .24] }],
+  ["Plywood", "Upcut 1/8 in", { "CNC Dad": .00139 }, { "CNC Dad": .48 }],
+  ["Plywood", "Upcut 1/4 in", { "CNC Dad": .00188 }, { "CNC Dad": .4 }],
+  ["MDF", "Upcut 1/4 in", { "CNC Dad": .00188, "Carbide 3D": .00157 }, { "CNC Dad": .4, "Carbide 3D": 1.2 }],
+  ["Cast acrylic", "Upcut 1/8 in", { "CNC Dad": .00097, "Carbide 3D": .0022 }, { "CNC Dad": .32 }],
+  ["Cast acrylic", "Upcut 1/4 in", { "CNC Dad": .00156, "Carbide 3D": .00135 }, { "CNC Dad": .24, "Carbide 3D": .24 }],
+  ["Cast acrylic", "O-flute 1/8 in (plastic)", { IDC: .0035, "Two Trees": .0025 }, { IDC: 1, "Two Trees": .24 }],
+  ["Cast acrylic", "O-flute 1/4 in (plastic)", { IDC: .0035, "Two Trees": .0035 }, { IDC: 1, "Two Trees": .2 }],
+  ["HDPE", "O-flute 1/8 in (plastic)", { Handbook: [.002, .005] }, { Handbook: [.1, .5], "Shapeoko owner": .8 }],
+  ["Aluminium", "Single-flute aluminium 1/8 in", { "Carbide 3D": .0010, "Two Trees": .0015 }, { "Two Trees": .08, Handbook: [.05, .10] }],
+  ["Aluminium", "Single-flute aluminium 1/4 in", { "Carbide 3D": .0010, "Two Trees": .0020 }, { "Two Trees": .08, Handbook: [.05, .10] }],
+  ["Brass", "Upcut 1/8 in", { "Shapeoko owner": .0010, "Two Trees": .0015 }, { "Two Trees": .12 }],
+  ["Brass", "Upcut 1/4 in", { Woodsmith: .0013, "Two Trees": .0020 }, { "Two Trees": .1 }],
+];
+const SHAPEOKO = { mclass: "hobby", level: "standard", rpm_min: 10000, rpm_max: 30000, top: 4000 };
+const bitOf = name => CSFeeds.BITS.find(b => b.name === name), mid = v => [].concat(v).reduce((a, b) => a + b) / [].concat(v).length;
+const median = a => { a = a.slice().sort((x, y) => x - y); const h = a.length >> 1; return a.length % 2 ? a[h] : (a[h - 1] + a[h]) / 2; };
+const depthOf = (op, b, c) => CSFeeds.step(op, ["stepdown"], b, c).stepdown;
+{
+  const off = [], rows = [];
+  for (const [material, name, chips, depths] of PUBLISHED) {
+    const b = bitOf(name), c = { material, ...SHAPEOKO }, chip = CSFeeds.tool(b, c).chip / 25.4, m = median(Object.values(chips).map(mid)), range = Object.values(chips).flat();
+    const all = Object.values(depths).flat(), slot = depthOf("slot.line", b, c) / b.d, pocket = depthOf("pocket.rect", b, c) / b.d;
+    rows.push(`${material}, ${name}: ${chip.toFixed(4)} (published ${m.toFixed(4)}), ${slot.toFixed(2)} D`);
+    if (Math.abs(chip / m - 1) > .25 || chip < Math.min(...range) * .93 || chip > Math.max(...range) * 1.001) off.push(`${material}, ${name}: ${chip.toFixed(5)} in per tooth, published ${m.toFixed(5)}`);
+    if (slot > Math.max(...all) + .001 || slot < Math.min(...all) * .6) off.push(`${material}, ${name}: slot ${slot.toFixed(2)} D, published ${all}`);
+    if (pocket > Math.max(...all) * 1.25 + .001) off.push(`${material}, ${name}: pocket ${pocket.toFixed(2)} D, published ${all}`);
+  }
+  console.log("      " + rows.join("\n      "));
+  say(!off.length, `${PUBLISHED.length} bits and materials: chip and depth inside the published hobby figures, the chip within 25% of their middle` + (off.length ? ": " + off.join(" | ") : ""));
+}
+const ipm = (material, name, more) => CSFeeds.tool(bitOf(name), { material, ...SHAPEOKO, ...more }).feed / 25.4;
+{
+  const v60 = ipm("Pine", "60° V-bit 1/2 in"), v90 = ipm("Pine", "90° V-bit 1/2 in"), v60d = depthOf("engrave.ruler", bitOf("60° V-bit 1/2 in"), { material: "Pine", ...SHAPEOKO });
+  say(v60 >= 40 && v60 <= 60 && v90 >= 45 && v90 <= 60 && v60d <= 1.28, `V-bits in pine: ${v60.toFixed(0)} and ${v90.toFixed(0)} in/min (IDC 40 to 60, the handbook 30 to 60), ${v60d} mm a pass at 60° (IDC .05 in)`);
+  const wide = ipm("Pine", "Surfacing bit 1 in"), wideD = depthOf("facing.zigzag", bitOf("Surfacing bit 1 in"), { material: "Pine", ...SHAPEOKO });
+  say(wide >= 80 && wide <= 100 && wideD <= 1.27, `1 in surfacing bit in pine: ${wide.toFixed(0)} in/min, ${wideD} mm deep (the handbook: 80 to 100, up to .05 in)`);
+  const r = CSFeeds.tool(bitOf("Upcut 1/4 in"), { material: "Pine", ...SHAPEOKO }), share = r.plunge / r.feed;
+  say(share >= .3 && share <= .4, `plunge in pine: ${Math.round(share * 100)}% of the feed (the handbook: 30 to 40)`);
+}
+// a light machine gets IDC's 20% off the feed and shallower passes; a rigid one stays under the bit makers' charts (Amana)
+for (const [mat, name, maker] of [["Pine", "Upcut 1/4 in", .005], ["Pine", "Upcut 1/8 in", .004], ["Plywood", "Upcut 1/4 in", .005], ["MDF", "Upcut 1/4 in", .006]]) {
+  const at = mclass => { const c = { material: mat, ...SHAPEOKO, rpm_min: 8000, top: 10000, mclass }, b = bitOf(name); return [CSFeeds.tool(b, c).chip / 25.4, depthOf("slot.line", b, c) / b.d]; };
+  const [L, H, R] = ["light", "hobby", "rigid"].map(at);
+  say(Math.abs(L[0] / H[0] - .8) < .01 && L[1] < H[1] && R[0] > H[0] && R[0] < maker && R[1] > H[1] && R[1] <= 1,
+      `${mat}, ${name}: ${[L, H, R].map(v => v[0].toFixed(4) + " in at " + v[1].toFixed(2) + " D").join(", ")} (light, hobby, rigid; Amana ${maker})`);
+}
+say(CSFeeds.BITS.every(b => Object.keys(CSFeeds.BY_NAME).every(material => ["light", "hobby", "rigid"].every(mclass => Object.keys(CSFeeds.LEVELS).every(level =>
+      ["slot.line", "pocket.rect", "profile.rect", "facing.zigzag", "surface.dome"].every(op => depthOf(op, b, { material, mclass, level }) <= b.d + 1e-6))))),
+    "no pass is deeper than the bit is wide");
+
 const dial = CSFeeds.tool({ d: 6.35, type: "flat" }, { material: "Pine", mclass: "hobby", rpm_min: 10000, rpm_max: 30000, top: 4000, dial: "makita" });
 say(dial.dial && CSFeeds.DIALS.makita.some(d => d[1] === dial.rpm), `a router gets a dial setting: dial ${dial.dial}, ${dial.rpm} rpm`);
 say(CSFeeds.fit({ type: "flat", cut: "down" }, "acr", "pocket.rect")[0] === 0, "downcut in acrylic: avoid");
 say(CSFeeds.rank("acr", ["pocket.rect"])[0].bit.cut === "oflute", "acrylic pocket: an O-flute bit ranks first");
 say(CSFeeds.rank("ply", ["profile.rect"])[0].bit.cut === "comp", "plywood through cut: compression ranks first");
 
-// the scanner judges what Auto feeds makes as a proper chip (never rubbing or heavy)
-const MAP = { soft: "softwood", hard: "hardwood", ply: "plywood", mdf: "mdf", acr: "acrylic", hdpe: "hdpe", alu: "aluminium" };
+// the scanner calls what Auto feeds makes a good chip, at a depth it has nothing to say about
 let judged = 0, bad = [];
-for (const [fam, scanMat] of Object.entries(MAP)) for (const cls of ["light", "hobby", "rigid"]) for (const d of [3.175, 6.35]) {
-  const mat = Object.keys(CSFeeds.BY_NAME).find(k => CSFeeds.BY_NAME[k].fam === fam);
-  const t = { d, type: "flat", cut: "up", flutes: 2 };
-  const r = CSFeeds.tool(t, { material: mat, mclass: cls, rpm_min: 8000, rpm_max: 24000, top: 20000 });
-  if (r.thin) continue;
-  const g = `(T1 D=${d} flat end mill 2 flute)\nG21 G90\nT1\nM3 S${r.rpm}\nG4 P3\nG0 Z5\nG0 X0 Y0\nG1 Z-1 F${r.plunge}\nG1 X40 F${r.feed}\nY40\nG0 Z5\nM30\n`;
-  const out = G.scan(g, { post: "grbl", material: scanMat, mclass: cls, rpm_min: 8000, rpm_max: 24000, max_feed: 20000 });
-  const tv = out.scan.tools && (out.scan.tools[0] || Object.values(out.scan.tools)[0]);
+for (const [scanMat, [, fam]] of Object.entries(G.MATERIALS)) for (const mclass of ["light", "hobby", "rigid"]) for (const level of ["gentle", "standard", "push"]) for (const b of CSFeeds.BITS) {
+  const g0 = CSFeeds.FAM[fam].g, f = CSFeeds.fit(b, fam, b.type === "vbit" ? "vcarve.design" : b.type === "ball" ? "surface.dome" : "pocket.rect");
+  if (b.type === "drill" || f && !f[0]) continue;   // a drill doesn't cut sideways; "Avoid" bits aren't asked for
+  const material = Object.keys(CSFeeds.BY_NAME).find(k => CSFeeds.BY_NAME[k].fam === fam), c = { material, mclass, level, rpm_min: 8000, rpm_max: 24000, top: 20000 };
+  const r = CSFeeds.tool(b, c), deep = depthOf(b.type === "vbit" ? "engrave.ruler" : "pocket.rect", b, c), cut = `G1 Z-${deep.toFixed(3)} F${r.plunge}\nG1 X40 F${r.feed}\nY40\nX0\n`;
+  const out = G.scan(`G21 G90\nT1\nM3 S${r.rpm}\nG4 P3\nG0 Z5\nG0 X0 Y0\n${cut}G0 Z5\nM30\n`,
+    { post: "grbl", material: scanMat, mclass, rpm_min: 8000, rpm_max: 24000, max_feed: 20000, tools: { 1: { d: b.d, type: b.type, angle: b.angle, flutes: b.flutes } } });
+  const tv = Object.values(out.scan.tools)[0], word = tv.verdict[1], want = level === "gentle" ? /^good|^light/ : /^good/;
   judged++;
-  if (!tv || !/good|light/.test(tv.verdict[1])) bad.push(`${mat} ${cls} ${d}: ${tv && tv.verdict[1]}`);
+  if (!want.test(word) || tv.notes.length || out.scan.issues.some(x => x.sev !== "info")) bad.push(`${material} ${mclass} ${level} ${b.name}: ${word} ${tv.notes} ${out.scan.issues.map(x => x.id)}`);
 }
-say(judged > 30 && !bad.length, `the scanner calls ${judged} Auto settings good or light` + (bad.length ? ": " + bad.slice(0, 3).join(" | ") : ""));
+say(judged > 500 && !bad.length, `the scanner has nothing against ${judged} Auto settings (chip good, depth and plunge fine)` + (bad.length ? `; ${bad.length} it does: ` + bad.slice(0, 6).join(" | ") : ""));
 console.log(fails ? fails + " FAILED" : "all passed"); process.exit(fails ? 1 : 0);

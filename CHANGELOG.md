@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.11.1 (2026-12-23)
+
+**Auto feeds now uses the numbers published for hobby routers.** They were about twice too hard for wood.
+
+- The old table scaled the bit makers' charts, which are for industrial routers. The new one comes from tables
+  published for machines like the Shapeoko and LongMill: IDC Woodcraft's bit chart, CNC Dad, Two Trees, the Shapeoko
+  handbook, Carbide 3D's settings, Easel's 3018 example and Woodsmith for brass.
+- On a LongMill at Standard, 18,000 rpm with two flutes (acrylic: one flute at 16,000; aluminium: one flute):
+
+  | Bit, material | Feed was | Feed now | Published | Pocket pass was | now |
+  |---|---|---|---|---|---|
+  | 1/4 in, pine | 3703 mm/min | 1829 | 1700 to 2750 | 9.1 mm | 3.6 |
+  | 1/4 in, red oak | 3292 | 1372 | 1000 to 2300 | 4.2 | 2.4 |
+  | 1/4 in, MDF | 4000 (top feed) | 1646 | 1450 to 1720 | 9.1 | 3.6 |
+  | 1/4 in, plywood | 4000 (top feed) | 1646 | 1720 | 7.0 | 3.2 |
+  | 1/8 in, pine | 1234 | 1280 | 1050 to 1830 | 4.5 | 1.8 |
+  | 60° V-bit, pine | 2057 | 1280 | 1000 to 1500 | 1.5 | 1.3 |
+  | 1/4 in O-flute, acrylic | 2764 | 1422 | 1420 | 2.1 | 1.6 |
+  | 1/4 in single flute, aluminium | 1166 | 686 | 460 to 910 | 0.70 | 0.56 |
+
+- **Depth per pass:** a pocket pass is a quarter deeper than a slot (it was 2.2 times), never deeper than the bit is
+  wide, and less for bits under 1/8 in. V-bits go by their angle (0.6 mm at 30°, 1.3 at 60°).
+- **Machine build:** Light takes 20% off the feed and halves the depth; Rigid goes part of the way to the bit makers'
+  charts.
+- **A job saved with Auto on** gets the new numbers when it opens, says so, and has Undo. Numbers you typed stay.
+  Jobs without Auto are unchanged, and so is every operation's own default.
+- **Scanner:** the same table and nothing of its own, so it calls what Auto makes good. V-bits and ball noses are
+  judged by their own figures. A 1/4 in bit at 1500 mm/min in pine is no longer called rubbing.
+- Tests: `tests/t_feeds.js` holds the published figures and checks the table against them (every chip load inside
+  them and within 25% of their middle), and puts 1,035 Auto settings through the scanner.
+
 ## 1.11.0 (2026-12-23)
 
 **Tap any operation and it cuts, or it says one plain thing with a button that puts it right.** Same layout.
