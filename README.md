@@ -153,7 +153,7 @@ the address opens it assembled). Flat, ball (`--shape ball`) and V bits (`--shap
 
   ```powershell
   git fetch origin --tags; git checkout main; git pull
-  git checkout v1.10.4 -- .; git commit -m "Roll back to v1.10.4"; git push
+  git read-tree -u --reset v1.10.4; git commit -m "Roll back to v1.10.4"; git push
   ```
 
   Or ask Claude: "roll Cheese Shop back to v1.10.4".
