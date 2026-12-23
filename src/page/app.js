@@ -1071,7 +1071,7 @@ function renderJob() {
         </span>
       </div>
       ${se ? `<div class="err step-e">${esc(se.error)}: left out of the G-code</div>` : ""}
-      <div class="step-b"><div class="grid">${fields}</div></div></div>`;
+      <div class="step-b"><div class="tool-bit">${bitPick(`data-bit-step="${i}"`)}</div><div class="grid">${fields}</div></div></div>`;
   }).join("").replace(/data-act="up" data-i="0"/, '$& disabled').replace(new RegExp(`data-act="down" data-i="${last}"`), '$& disabled');
 
   const tools = Object.keys(job.tools).sort((a, b) => a - b).map(n => {
@@ -1083,6 +1083,7 @@ function renderJob() {
       <button class="ib ${t.center_cut !== false ? "on" : ""}" data-act="pick" data-path="tools.${n}.center_cut" data-type="bool" data-v="${t.center_cut === false}" title="${t.center_cut !== false ? "Center-cutting: can plunge straight down. Click if it can't." : "Not center-cutting: operations on auto will ramp or helix in. Click if it can plunge."}" aria-label="T${n} can plunge">${SVG('<path d="M12 3v14M7 12l5 5 5-5M5 21h14"/>')}</button>
       <button class="ib del" data-act="deltool" data-n="${n}" title="Delete T${n}${stepsUsing(n).length ? ` (${stepList(stepsUsing(n))} move to another tool)` : ""}" aria-label="Delete T${n}">${SVG(IC.del)}</button></div>
       <div class="tool-used">${stepsUsing(n).length ? "used by " + stepList(stepsUsing(n)) : "not used yet"}</div>
+      <div class="tool-bit">${bitPick(`data-bit-tool="${n}"`)}</div>
       <div class="tool2"><span></span>${seg(`tools.${n}.type`, "text", [["flat", "Flat"], ["ball", "Ball"], ["vbit", "V-bit"], ["drill", "Drill"]], t.type || "flat")}
       ${(t.type || "flat") === "vbit" ? `<label title="Included angle">∠<input type="number" step="any" min="1" max="179" data-path="tools.${n}.angle" data-type="number" value="${t.angle || ""}" placeholder="60" aria-label="T${n} angle"></label>` : "<span></span>"}
       <label title="Feed, used by operations whose feed is 0${job.feeds ? (t.mine?.feed ? " (yours)" : " (Auto)") : ""}">F<input type="number" step="any" min="1" class="${toolState(t, "feed")}" data-path="tools.${n}.feed" data-type="number" value="${t.feed ?? 1000}" aria-label="T${n} feed"></label>
@@ -1138,6 +1139,53 @@ function renderJob() {
     ${autoOpen ? autoPanel() : ""}
     ${body[section]}`;
 }
+
+// Change bit: swap the bit of a tool, or of one step, without starting over. A step that shares its
+// tool gets a new tool of its own, so the other steps keep theirs.
+const bitPick = attrs => `<select class="bitpick" ${attrs} aria-label="Change bit" title="Change bit: sets the name, size, type, cut and flutes"><option value="">Change bit…</option>${CSFeeds.BITS.map((b, i) => `<option value="${i}">${esc(b.name)}</option>`).join("")}</select>`;
+function setBit(t, b) {
+  Object.assign(t, { name: b.name, diameter: fromMm(b.d, 4), type: b.type, angle: b.angle || 0, cut: b.cut || "up", flutes: b.flutes, center_cut: !/^Surfacing/.test(b.name) });
+  if (t.mine) t.mine = {};
+  return t;
+}
+function changeBit(el) {
+  const b = CSFeeds.BITS[+el.value];
+  if (el.value === "" || !b) return;
+  const before = snap();
+  let said;
+  if (el.dataset.bitTool !== undefined) {
+    const n = +el.dataset.bitTool;
+    setBit(job.tools[n], b);
+    said = `T${n} is now ${b.name}`;
+  } else {
+    const i = +el.dataset.bitStep, st = job.steps[i], cur = +st.tool, others = stepsUsing(cur).filter(x => x !== i + 1);
+    if (job.tools[cur] && !others.length) { setBit(job.tools[cur], b); said = `Step ${i + 1}: T${cur} is now ${b.name}`; }
+    else {
+      const n = Math.max(0, ...toolNums()) + 1;
+      job.tools[n] = setBit(job.tools[cur] ? JSON.parse(JSON.stringify(job.tools[cur])) : { rpm: 18000, feed: fromMm(1000, 1), plunge: fromMm(300, 1) }, b);
+      st.tool = n; remember(st);
+      said = `Step ${i + 1} now uses T${n}, ${b.name}` + (others.length ? ` (T${cur} stays for ${stepList(others)})` : "");
+    }
+  }
+  if (job.feeds) applyAuto();
+  renderJob(); schedule(); undoBar(said, before);
+}
+
+// A change that removes or replaces something says what it did, with Undo for 10 s.
+const snap = () => ({ job: JSON.parse(JSON.stringify(job)), section });
+let undoTimer = 0;
+function undoBar(said, before) {
+  let bar = $("#undo");
+  if (!bar) { bar = document.createElement("div"); bar.id = "undo"; bar.setAttribute("role", "status"); document.body.appendChild(bar); }
+  bar.innerHTML = `<span>${esc(said)}</span><button type="button">Undo</button>`;
+  bar.hidden = false;
+  bar.querySelector("button").onclick = () => {
+    job = normalize(before.job); section = before.section; bar.hidden = true; clearTimeout(undoTimer);
+    renderJob(); schedule();
+  };
+  clearTimeout(undoTimer); undoTimer = setTimeout(() => { bar.hidden = true; }, 10000);
+}
+$("#pane-job").addEventListener("change", e => { if (e.target.matches("select.bitpick")) changeBit(e.target); });
 
 const MEM_KEY = "cheeseshop.opmem.v1";
 const MEM_SKIP = new Set(["file", "image"]);      // big or file-bound: not carried to new steps
@@ -1219,7 +1267,8 @@ function onAct(e) {
     if (m && job.steps[+m[1]]?.mine) delete job.steps[+m[1]].mine[m[2]];
   }
   if (a === "autobit") {   // swap the tool for a bit from the list: its name, size, type, cut and flutes
-    const b = CSFeeds.BITS[+t.dataset.v], tl = job.tools[t.dataset.n];
+    const b = CSFeeds.BITS[+t.dataset.v], tl = job.tools[t.dataset.n], was = snap();
+    setTimeout(() => undoBar(`T${t.dataset.n} is now ${b.name}`, was));
     Object.assign(tl, { name: b.name, diameter: fromMm(b.d, IN() ? 4 : 4), type: b.type, angle: b.angle || 0, cut: b.cut || "up", flutes: b.flutes, center_cut: !/^Surfacing/.test(b.name) });
     if (tl.mine) tl.mine = {};
   }
@@ -1262,11 +1311,13 @@ function onAct(e) {
     const ns = { id: uid(), op: t.dataset.op, tool: m.tool || +Object.keys(job.tools)[0] || 1, enabled: true, params: m.params };
     S.push(ns); open.clear(); open.add(ns.id);
   }
-  if (a === "del") S.splice(i, 1);
+  const before = /^(del|reset|deltool|new)$/.test(a) ? snap() : null;
+  let undone = "";
+  if (a === "del") { undone = `Deleted step ${i + 1}`; S.splice(i, 1); }
   if (a === "up") [S[i - 1], S[i]] = [S[i], S[i - 1]];
   if (a === "down") [S[i + 1], S[i]] = [S[i], S[i + 1]];
   if (a === "dup") { const c = structuredClone(S[i]); c.id = uid(); S.splice(i + 1, 0, c); open.add(c.id); }
-  if (a === "reset") { S[i].params = {}; S[i].mine = {}; delete opMem[S[i].op]; memSave(); }
+  if (a === "reset") { undone = `Step ${i + 1} reset to defaults`; S[i].params = {}; S[i].mine = {}; delete opMem[S[i].op]; memSave(); }
   if (a === "addtool") { const n = Math.max(0, ...Object.keys(job.tools).map(Number)) + 1; job.tools[n] = { name: `Tool ${n}`, diameter: fromMm(3.175), rpm: 18000, type: "flat", angle: 0, feed: fromMm(1000, 1), plunge: fromMm(300, 1) }; }
   if (a === "deltool") {   // steps on it move to the nearest tool left; the last tool gives way to a fresh T1
     const n = +t.dataset.n, used = stepsUsing(n);
@@ -1278,7 +1329,7 @@ function onAct(e) {
       job.steps.forEach(s => { if (+s.tool === n) s.tool = to; });
       said += `; ${stepList(used)} now use${used.length > 1 ? "" : "s"} T${to}`;
     }
-    OutputFolder.toast(said);
+    undone = said;
   }
   if (a === "export") return exportJob();
   if (a === "import") return $("#importer").click();
@@ -1290,9 +1341,11 @@ function onAct(e) {
     for (const k of keep) job[k] = was[k];   // the machine stays: it's the same machine
     open.clear();
     section = "stock";
+    undone = "Started a new job";
   }
   if (job.feeds && /^(auto|add|dup|reset|addtool|deltool|new)/.test(a) || job.feeds && a === "pick" && /^(tools\.\d+\.(type|cut|flutes)|steps\.\d+\.tool|units)$/.test(t.dataset.path || "")) applyAuto();
   renderJob(); schedule();
+  if (before && undone) undoBar(undone, before);
 }
 // clicking into a field highlights its contents so typing replaces them;
 // a second click places the cursor for a partial edit

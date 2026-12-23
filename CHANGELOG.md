@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.10.3 (2026-12-23)
+
+**Change bit and Undo are back** (in 0.11.0, lost in the 1.8.0 return to the 0.8 layout).
+
+- A **Change bit** list on every tool and in every open step. A step that shares its tool gets a
+  new tool of its own.
+- **Undo** (10 s) after changing a bit, deleting or resetting a step, deleting a tool, or New.
+- The Operations tab no longer wraps its step count.
+
 ## 1.10.2 (2026-12-23)
 
 Laptop and phone work combined.

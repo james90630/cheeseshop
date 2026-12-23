@@ -26,7 +26,7 @@ const typeIn = (el, v) => { el.dispatchEvent(new w.Event("focusin", { bubbles: t
 const run = code => w.__run(code);
 setTimeout(() => {
   try { w.onHost({ type: "ready", meta: META }); } catch (e) { console.log("ready:", e.message); }
-  const tdiv = () => qa("body > div").map(x => x.textContent).filter(t => /^Deleted T/.test(t));
+  const tdiv = () => qa("#undo span").map(x => x.textContent).filter(t => /^Deleted T/.test(t));
   q('.menu [data-v="ops"]').click();
   q('[data-act="add"][data-op="pocket.rect"]').click();
   q('[data-act="add"][data-op="pocket.rect"]').click();
@@ -49,6 +49,27 @@ setTimeout(() => {
   j = saved();
   ok(Object.keys(j.tools).join() === "1" && j.steps.every(s => s.tool === 1) && j.tools["1"].name === "Tool 1" && !alerted, "deleting the last tool leaves a fresh blank T1 with the steps on it");
   ok(tdiv().some(t => /^Deleted T2; T1 is a new blank tool; steps 1, 2 now use T1$/.test(t)), "and says so");
+  // Change bit and Undo
+  const change = (sel, v) => { const el = q(sel); el.value = String(v); el.dispatchEvent(new w.Event("change", { bubbles: true })); };
+  const bit = run("CSFeeds.BITS.findIndex(b => b.name === 'Upcut 1/4 in')");
+  change('select[data-bit-tool="1"]', bit);
+  ok(saved().tools["1"].name === "Upcut 1/4 in" && saved().tools["1"].diameter === 6.35, "Change bit on a tool sets its name and size");
+  q("#undo button").click();
+  ok(saved().tools["1"].name === "Tool 1", "Undo puts the bit back");
+  q('.menu [data-v="ops"]').click();
+  q(".step-h").click();
+  if (!q('select[data-bit-step="0"]')) q(".step-h").click();
+  change('select[data-bit-step="0"]', bit);
+  j = saved();
+  ok(j.steps[0].tool === 2 && j.steps[1].tool === 1 && j.tools["2"].name === "Upcut 1/4 in" && j.tools["1"].name === "Tool 1", "a step sharing its tool gets a new one; the other step keeps T1");
+  q('[data-act="del"][data-i="0"]').click();
+  ok(saved().steps.length === 1, "step deleted");
+  q("#undo button").click();
+  ok(saved().steps.length === 2, "Undo brings the step back");
+  q('[data-act="del"][data-i="0"]').click();
+  q('.menu [data-v="ops"]').click();
+  run("job.steps.push(Object.assign(JSON.parse(JSON.stringify(job.steps[0])), { id: 'x2' })); job.tools = { 1: job.tools[1] }; job.steps.forEach(s => s.tool = 1); renderJob(); schedule()");
+  q('.menu [data-v="tools"]').click();
   // with Auto feeds on, moved steps get feeds for their new tool
   q('[data-act="addtool"]').click();
   run("job.tools[2].diameter = 6.35; job.steps[0].tool = 2; renderJob(); schedule()");
