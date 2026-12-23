@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.10.2 (2026-12-23)
+
+Laptop and phone work combined.
+
+- The Last Supper relief is scrapped: the op, its heightmap picture and its maker tool are removed.
+- Cheese Shop Lite is obsolete and removed (page, offline worker, sources and tests).
+
 ## 1.10.1 (2026-12-23)
 
 **Delete a tool that steps use.** 0.11.0 had this; the 1.8.0 return to the 0.8 layout lost it.

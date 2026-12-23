@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Cheese Shop 1.10.1: CNC operations</title>
+<title>Cheese Shop 1.10.2: CNC operations</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧀</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -285,7 +285,7 @@ label.f.auto .amk button,label.f.mine .amk i{display:none}
 <body>
 <div class="shell">
   <header class="bar">
-    <div class="brand">Cheese Shop</div><div class="ver" title="Cheese Shop version">1.10.1</div>
+    <div class="brand">Cheese Shop</div><div class="ver" title="Cheese Shop version">1.10.2</div>
     <div class="acts" id="proj">
       <button class="ib" data-act="scan" id="scanbtn" title="Scan a G-code file: find and fix mistakes, check feeds and speeds" aria-label="Scan G-code"><svg viewBox="0 0 24 24"><path d="M4 6h9M4 10h6M4 14h4"/><circle cx="15.5" cy="14.5" r="4"/><path d="M18.5 17.5L22 21"/></svg>Scan</button>
       <button class="ib" data-act="new" title="New job" aria-label="New job"><svg viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM14 3v4h4M12 11v6M9 14h6"/></svg></button>
@@ -344,7 +344,7 @@ label.f.auto .amk button,label.f.mine .amk i{display:none}
 
 params -> Operation -> Toolpath IR -> Post-processor -> G-code
 """
-__version__ = "1.10.1"
+__version__ = "1.10.2"
 </script>
 <script type="text/x-python" data-path="cheeseshop/__main__.py">
 import sys
@@ -1292,7 +1292,7 @@ class JobError(ValueError):
 BIT_TYPES = ("flat", "ball", "vbit", "drill")
 # bits each op is meant for; anything else gets a warning (ops not listed: flat end mills)
 BITS = {"vcarve.design": {"vbit"}, "vcarve.inlay": {"vbit", "flat"}, "frame.scroll": {"vbit"}, "box.vmitre": {"vbit"},
-        "relief.image": {"flat", "ball", "vbit"}, "relief.lastsupper": {"flat", "ball", "vbit"},
+        "relief.image": {"flat", "ball", "vbit"},
         "surface.dome": {"flat", "ball"}, "stand.landscape": {"flat", "ball"},
         "engrave.bezel": set(BIT_TYPES), "engrave.ruler": set(BIT_TYPES), "test.grid": set(BIT_TYPES),
         "path.arc": {"flat", "ball", "vbit"}, "slot.line": {"flat", "ball", "vbit"},
@@ -2660,8 +2660,7 @@ def advanced(key, spec):
 # modules stay in the source (some are helpers of these ops, and any can come back by being taken
 # off this list); a saved job step that uses one is left out of the G-code with a note.
 OFF = {"profile.cut", "pocket.shape", "edge.profile", "joint.cut", "hang.keyhole", "thread.mill",
-       "project.tray", "project.board", "surface.flutes", "surface.texture", "drill.cabinet",
-       "relief.lastsupper"}
+       "project.tray", "project.board", "surface.flutes", "surface.texture", "drill.cabinet"}
 
 
 def _discover():
@@ -26219,7 +26218,7 @@ let opGroup = "";
 const NOT_HERE = { "profile.cut": "Profile cut", "pocket.shape": "Pocket: any shape", "edge.profile": "Edge: chamfer / round-over",
   "joint.cut": "Joints", "hang.keyhole": "Keyhole hanger", "thread.mill": "Helical bore / thread mill", "project.tray": "Tray / sign blank",
   "project.board": "Cutting / cheese board", "surface.flutes": "Flutes / reeds", "surface.texture": "Texture fill",
-  "drill.cabinet": "Hinge cups / shelf pins", "relief.lastsupper": "Last Supper relief" };
+  "drill.cabinet": "Hinge cups / shelf pins" };
 const IC = {
   up: '<path d="M6 15l6-6 6 6"/>', down: '<path d="M6 9l6 6 6-6"/>',
   dup: '<rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/>',

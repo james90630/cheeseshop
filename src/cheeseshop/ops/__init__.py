@@ -88,8 +88,7 @@ def advanced(key, spec):
 # modules stay in the source (some are helpers of these ops, and any can come back by being taken
 # off this list); a saved job step that uses one is left out of the G-code with a note.
 OFF = {"profile.cut", "pocket.shape", "edge.profile", "joint.cut", "hang.keyhole", "thread.mill",
-       "project.tray", "project.board", "surface.flutes", "surface.texture", "drill.cabinet",
-       "relief.lastsupper"}
+       "project.tray", "project.board", "surface.flutes", "surface.texture", "drill.cabinet"}
 
 
 def _discover():

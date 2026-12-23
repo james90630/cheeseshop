@@ -147,7 +147,7 @@ The page is generated from the files here; it needs Python 3 (and Node.js for th
 ```sh
 python build.py              # -> out/cheeseshop.html
 python build.py --test       # + end-to-end op tests (Node.js runs the bundled JS engines)
-python build.py --release    # + copies the build to ./cheeseshop.html (and Lite to ./lite.html)
+python build.py --release    # + copies the build to ./cheeseshop.html
 python tests/ui_flow.py out/cheeseshop.html   # browser check (pip install playwright; uses Edge)
 python tests/ui_lettering.py out/cheeseshop.html   # lettering and the font picker in the browser
 ```
@@ -155,7 +155,6 @@ python tests/ui_lettering.py out/cheeseshop.html   # lettering and the font pick
 | Folder | Holds |
 | --- | --- |
 | `src/page/` | The page: `index.html` (the shell), `style.css`, `app.js` (the interface), `output-folder.js`. Edit these directly. |
-| `lite/` | Cheese Shop Lite (set aside: built and tested, not linked from the site): `core.js`, `job.js`, `ops.js` (the JavaScript engine), `machines.js` (profiles), `say.js` (plain-English reader), `ask.js` (optional Claude), `app.js` + `index.html` + `style.css` (the page), `lite-sw.js` and `lite.webmanifest`. `tools/mk_lite.py` makes `out/lite.html`. |
 | `src/cheeseshop/` | The whole Python `cheeseshop` package (ops, core, post, sim); the version is in `__init__.py`. |
 | `adapters/` | JavaScript glue for the bundled generators (`scrollframe.js` is the scroll-frame generator, `horncarve.js` the stand's 3D horn carving, `csengine.js` the engine registry, `gscan.js` the G-code scanner, `fontlib.js` + `lettering.js` fonts and lettering). |
 | `vendor/` | The generator engines the page bundles (box panels, V-bit box, phone stand, image carve, V-Carve Studio). Refresh with `python tools/sync_vendor.py [projects folder]`. |
@@ -171,9 +170,6 @@ drawn as one path per depth band.
 ### Checks
 
 - `python tests/t_ops.py out/extracted` after `python build.py --test`.
-- Lite: `python tests/t_lite.py out/engines 3000` (same G-code as Python), `node tests/t_lite_say.js`
-  (plain English), `node tests/t_lite_ask.js` (Claude helper, no network), `node tests/ui_lite.js
-  out/lite.html` (the page flow; needs jsdom).
 - `python tests/diagnose.py out/extracted [op ...] [--detail]`: per op, feed in the air, slow
   plunges from high up, back-to-back rapids, lift-and-return moves, feed that removes no wood.
 - `node tests/vc_dupes.js out/engines`: V-carve / frame retracing.
