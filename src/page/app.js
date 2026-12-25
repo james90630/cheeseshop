@@ -101,7 +101,7 @@ let worker = null, runId = 0, busy = false, queued = false, alive = false, runSt
 const pyFiles = () => [...document.querySelectorAll('script[type="text/x-python"]')].map(b => [b.dataset.path, b.textContent.replace(/^\n/, "")]);
 const engineCode = () => [...document.querySelectorAll("script[data-engine]")].map(b => b.textContent).join("\n;\n");
 function bootFailed(msg) {
-  setStatus("error", "Python failed to load");
+  setStatus("error", "Couldn't start");
   $("#pane-job").innerHTML = `<div class="empty" style="color:var(--stop)">${esc(msg)}</div>`;
 }
 function onHost(m) {
@@ -115,7 +115,7 @@ function onHost(m) {
     setStatus("ready", "Ready");
     refreshAuto(); renderJob(); run();
   } else if (m.type === "error") {
-    bootFailed(m.error.includes("loadPyodide") ? "Couldn't reach the Pyodide CDN. Connect to the internet once; your browser caches it afterwards." : m.error);
+    bootFailed(m.error.includes("loadPyodide") ? "Couldn't download the cutting engine. Connect to the internet once; after that it works offline." : m.error);
   } else if (m.type === "result") {
     busy = false;
     lastRunMs = m.ms;
@@ -147,7 +147,7 @@ function scanInPage() {   // no worker: GScan is a plain script on this page
 async function boot() {
   if (SCAN_ONLY) return bootScanOnly();
   const files = pyFiles();
-  if (!files.length) return bootFailed("No Python bundle found in this page.");
+  if (!files.length) return bootFailed("This page is damaged: download Cheese Shop again.");
   try {   // normal case: the library runs in a worker built from this page's own scripts
     const src = "postMessage({ type: 'alive' });\n" + engineCode() + "\n" + cheeseHost.toString() +
       `\nimportScripts(${JSON.stringify(PYODIDE)});\nconst host = cheeseHost((m, t) => postMessage(m, t || []));\nself.onmessage = e => host(e.data);`;
@@ -168,7 +168,7 @@ function bootInPage(files) {   // fallback: same host, on the page (it freezes w
     worker = { postMessage: m => host(m) };
     worker.postMessage({ type: "init", files });
   };
-  s.onerror = () => bootFailed("Couldn't reach the Pyodide CDN. Connect to the internet once; your browser caches it afterwards.");
+  s.onerror = () => bootFailed("Couldn't download the cutting engine. Connect to the internet once; after that it works offline.");
   document.head.appendChild(s);
 }
 
@@ -462,13 +462,13 @@ const FontPicker = (() => {
         : `<div class="fp-empty">No family matches. Clear the search or pick another filter.</div>`;
       list.querySelectorAll(".fp-row").forEach(b => io.observe(b));
       $f("#fp-count").textContent = `${rs.length.toLocaleString()} of ${data().length.toLocaleString()}`;
-      $f("#fp-note").textContent = "Google Fonts families (OFL, Apache, UFL). A font's file is fetched the first time a job uses it, then kept in this browser.";
+      $f("#fp-note").textContent = "Free Google fonts. Each one downloads the first time you use it, then stays in this browser.";
     } else if (tab === "single") {
       const lib = fontLib();
       list.innerHTML = lib.SINGLE.map(s => `<button type="button" class="fp-row${cur?.src === "single" && cur.id === s.id ? " cur" : ""}" data-fp="single" data-v="${s.id}"><span class="n">${esc(s.name)}</span><span class="m">${esc(s.kind)} · ${LIC[s.lic === "o" ? "o" : "h"]}${lib.isBuiltin(s.id) ? " · built in" : ""}</span><span class="pv" data-single="${s.id}"></span></button>`).join("");
       lib.SINGLE.forEach(s => singlePreview(s, text));
       $f("#fp-count").textContent = `${lib.SINGLE.length} fonts`;
-      $f("#fp-note").textContent = "Strokes, not outlines: the bit follows each letter's line once. For engraving; they can't be cut out or inlaid.";
+      $f("#fp-note").textContent = "The bit traces each letter once. For engraving only: these can't be cut out or inlaid.";
     } else {
       FontStore.all("own").then(own => {
         if (tab !== "own") return;
@@ -576,34 +576,72 @@ function convertJob(j, to) {   // every size, depth and feed of a job into the o
   j.units = to;
 }
 
+// Tap help (1.11.3): a field or an operation with help gets a small "i"; tapping it opens that help in a line under it,
+// and a second tap, or a tap anywhere else, closes it. It works the same with a finger and a mouse (a hover title
+// stays for the mouse). Only one is open at a time, and it stays open when the job is redrawn.
+let helpOpen = "";
+const helpId = s => "help-" + String(s).replace(/[^\w-]/g, "_");
+// a span, not a button: inside a <label> a button would become the label's control in place of the field's box
+const helpBtn = (id, name) => `<span class="hi" role="button" tabindex="0" data-act="help" data-h="${id}" aria-label="${esc(name)}: what it is" aria-expanded="${helpOpen === id}" aria-controls="${id}">i</span>`;
+const helpLine = (id, html) => `<span class="hl" id="${id}"${helpOpen === id ? "" : " hidden"}>${html}</span>`;
+// help for a row of choices that isn't a field(): its name with the "i", and the help line, to go inside its .f
+const fh = (path, name, help) => { const id = helpId(path), cut = name.lastIndexOf(" ") + 1; return [`<span>${esc(name.slice(0, cut))}<span class="nw">${esc(name.slice(cut))}${helpBtn(id, name)}</span></span>`, helpLine(id, esc(help))]; };
+const fw = (path, name, help, inner) => { const [a, b] = fh(path, name, help); return `<div class="f wide" title="${esc(name + ": " + help)}">${a}${inner}${b}</div>`; };
+function setHelp(id) {
+  const was = helpOpen && document.getElementById(helpOpen);
+  if (was) { was.hidden = true; was.parentElement.classList.remove("hopen"); document.querySelectorAll(`[data-h="${helpOpen}"]`).forEach(b => b.setAttribute("aria-expanded", "false")); }
+  helpOpen = id && id !== helpOpen ? id : "";
+  const now = helpOpen && document.getElementById(helpOpen);
+  if (now) { now.hidden = false; now.parentElement.classList.add("hopen"); document.querySelectorAll(`[data-h="${helpOpen}"]`).forEach(b => b.setAttribute("aria-expanded", "true")); }
+  else helpOpen = "";
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest?.('[data-act="help"]');
+  if (b) { e.preventDefault(); setHelp(b.dataset.h); return; }   // preventDefault: a tap on it doesn't focus the field's box
+  if (helpOpen && !e.target.closest?.(".hl")) setHelp("");
+});
+document.addEventListener("keydown", e => {
+  const b = e.target.closest?.('[data-act="help"]');
+  if (b && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setHelp(b.dataset.h); }
+  else if (e.key === "Escape" && helpOpen) setHelp("");
+});
+
+const usSpell = t => t.replace(/centred/g, "centered").replace(/centre/g, "center").replace(/Centre/g, "Center").replace(/anticlockwise/g, "counterclockwise").replace(/luminium/g, "luminum");
 function field(spec, key, value, path) {
   const val = value ?? dflt(spec) ?? "";
-  const lab = `<span>${esc(spec.label || key)}${UNIT(spec.type) ? `&nbsp;<span class="u">${UNIT(spec.type)}</span>` : ""}</span>`;
+  const hid = helpId(path), hb = spec.help ? helpBtn(hid, spec.label || key) : "";
+  // the last word, the unit and the "i" stay together, so the "i" never wraps onto a line of its own
+  const words = String(spec.label || key), cut = words.lastIndexOf(" ") + 1, unit = UNIT(spec.type) ? `&nbsp;<span class="u">${UNIT(spec.type)}</span>` : "";
+  const lab = hb ? `<span>${esc(words.slice(0, cut))}<span class="nw">${esc(words.slice(cut))}${unit}${hb}</span></span>` : `<span>${esc(words)}${unit}</span>`;
+  const hl = spec.help ? helpLine(hid, esc(spec.help)) : "";
   const tip = `title="${esc((spec.label || key) + (spec.help ? ": " + spec.help : ""))}"`;
   const d = `data-path="${path}" data-type="${spec.type}"`;
+  // a choice can show other words than the value it stores (a saved job keeps the value): "labels": {value: words}
+  // (and US spelling for the values that have the other one: "centre" stays "centre" in the job)
+  const optLab = o => spec.labels?.[o] ?? usSpell(String(o));
   switch (spec.type) {
-    case "bool": return `<div class="f wide" ${tip}>${lab}${seg(path, "bool", [[true, "On"], [false, "Off"]], !!val)}</div>`;
+    case "bool": return `<div class="f wide" ${tip}>${lab}${seg(path, "bool", [[true, "On"], [false, "Off"]], !!val)}${hl}</div>`;
     case "choice":
       // a long list (phones, patterns) would be a wall of buttons: a drop-down instead
-      if (spec.options.length > 8) return `<label class="f wide" ${tip}>${lab}<select ${d}>${spec.options.map(o => `<option${String(o) === String(val) ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`;
+      if (spec.options.length > 8) return `<label class="f wide" ${tip}>${lab}<select ${d}>${spec.options.map(o => `<option value="${esc(o)}"${String(o) === String(val) ? " selected" : ""}>${esc(optLab(o))}</option>`).join("")}</select>${hl}</label>`;
       // names too long for a third of the row get all of it; on a phone, so do more than six
-      return `<div class="f wide${spec.options.some(o => String(o).length > 14) ? " full" : spec.options.length > 6 ? " many" : ""}" ${tip}>${lab}${seg(path, "choice", spec.options.map(o => [o, o]), val)}</div>`;
-    case "longtext": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="5" spellcheck="false">${esc(val)}</textarea></label>`;
+      return `<div class="f wide${spec.options.some(o => String(optLab(o)).length > 14) ? " full" : spec.options.length > 6 ? " many" : ""}" ${tip}>${lab}${seg(path, "choice", spec.options.map(o => [o, optLab(o)]), val)}${hl}</div>`;
+    case "longtext": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="5" spellcheck="false">${esc(val)}</textarea>${hl}</label>`;
     case "file": case "image": {
       const has = val && typeof val === "object" && (val.text || val.data);
       const info = !has ? "none loaded" : spec.type === "image" ? `${esc(val.name || "picture")} · ${val.w} × ${val.h} px` : `${esc(val.name || "file")} · ${(val.text.length / 1024).toFixed(1)} KB`;
-      return `<div class="f wide full" ${tip}>${lab}<span class="filebox"><button type="button" class="ib" data-act="loadfile" data-path="${path}" data-type="${spec.type}" data-accept="${esc(spec.accept || (spec.type === "image" ? "image/*" : ""))}">${SVG('<path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/>')}Load</button><span class="fname">${info}</span>${has ? `<button type="button" class="ib del" data-act="clearfile" data-path="${path}" title="Remove" aria-label="Remove">${SVG(IC.del)}</button>` : ""}</span></div>`;
+      return `<div class="f wide full" ${tip}>${lab}<span class="filebox"><button type="button" class="ib" data-act="loadfile" data-path="${path}" data-type="${spec.type}" data-accept="${esc(spec.accept || (spec.type === "image" ? "image/*" : ""))}">${SVG('<path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/>')}Load</button><span class="fname">${info}</span>${has ? `<button type="button" class="ib del" data-act="clearfile" data-path="${path}" title="Remove" aria-label="Remove">${SVG(IC.del)}</button>` : ""}</span>${hl}</div>`;
     }
     case "font": {
       const f = fontValue(val);
-      return `<div class="f wide full" ${tip}>${lab}<span class="filebox"><button type="button" class="ib" data-act="pickfont" data-path="${path}">${SVG('<path d="M3 19L8.5 5h1L15 19M5.2 14h7.6"/><path d="M15.5 12.5c1-1.4 2.4-2 3.7-1.6 1.2.4 1.5 1.6 1.3 3.1L20 19M20.4 15.2c-2.4-.4-4.6.2-4.7 2-.1 1.4 1.4 2.1 2.8 1.6 1.2-.4 1.8-1.4 1.9-2.7"/>')}Choose</button><span class="fname fontname" style="${fontCss(f, fontLabel(f))}">${esc(fontLabel(f))}</span></span></div>`;
+      return `<div class="f wide full" ${tip}>${lab}<span class="filebox"><button type="button" class="ib" data-act="pickfont" data-path="${path}">${SVG('<path d="M3 19L8.5 5h1L15 19M5.2 14h7.6"/><path d="M15.5 12.5c1-1.4 2.4-2 3.7-1.6 1.2.4 1.5 1.6 1.3 3.1L20 19M20.4 15.2c-2.4-.4-4.6.2-4.7 2-.1 1.4 1.4 2.1 2.8 1.6 1.2-.4 1.8-1.4 1.9-2.7"/>')}Choose</button><span class="fname fontname" style="${fontCss(f, fontLabel(f))}">${esc(fontLabel(f))}</span></span>${hl}</div>`;
     }
-    case "points": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="2" placeholder="x,y; x,y">${esc(Array.isArray(val) ? val.map(p => p.join(",")).join("; ") : val)}</textarea></label>`;
-    case "text": return `<label class="f wide" ${tip}>${lab}<input ${d} value="${esc(val)}"></label>`;
+    case "points": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="2" placeholder="x,y; x,y">${esc(Array.isArray(val) ? val.map(p => p.join(",")).join("; ") : val)}</textarea>${hl}</label>`;
+    case "text": return `<label class="f wide" ${tip}>${lab}<input ${d} value="${esc(val)}">${hl}</label>`;
     default: {
       const step = spec.type === "int" ? 1 : "any";
       const mm = `${spec.min != null ? `min="${toUnits(spec, spec.min)}"` : ""} ${spec.max != null ? `max="${toUnits(spec, spec.max)}"` : ""}`;
-      return `<label class="f" ${tip}>${lab}<input type="number" inputmode="decimal" step="${step}" ${mm} ${d} value="${esc(val)}"></label>`;
+      return `<label class="f" ${tip}>${lab}<input type="number" inputmode="decimal" step="${step}" ${mm} ${d} value="${esc(val)}">${hl}</label>`;
     }
   }
 }
@@ -697,7 +735,7 @@ function machSave() {
   section = machBack && machBack !== "setup" ? machBack : "stock";
 }
 function machInfo(m) {
-  const travel = +m.travel_x > 0 && +m.travel_y > 0 ? `${fmtN(m.travel_x)} × ${fmtN(m.travel_y)}${+m.travel_z > 0 ? " × " + fmtN(m.travel_z) : ""} ${UNIT("length")} travel` : "size not set: travel check off";
+  const travel = +m.travel_x > 0 && +m.travel_y > 0 ? `${fmtN(m.travel_x)} × ${fmtN(m.travel_y)}${+m.travel_z > 0 ? " × " + fmtN(m.travel_z) : ""} ${UNIT("length")} travel` : "work area not set, so the job size isn't checked";
   const spin = +m.spindle_max > 0 ? ` · spindle ${+m.spindle_min > 0 ? (+m.spindle_min).toLocaleString() + " to " : "up to "}${(+m.spindle_max).toLocaleString()} rpm` : "";
   const cls = CSFeeds.CLASSES[m.mclass] ? ` · ${CSFeeds.CLASSES[m.mclass].label.toLowerCase()} machine` : "";
   const top = +m.cut_max > 0 ? `, cuts up to ${(+m.cut_max).toLocaleString()} ${UNIT("feed")}` : "";
@@ -715,14 +753,14 @@ function machineBlock() {
   const own = !custom ? "" : `
       <div class="f wide">Controller${seg("mdraft.post", "text", POSTS.map(p => [p.name, POSTSHORT[p.name] || p.label]), d.post)}</div>
       <div class="grid">
-        ${field({ type: "length", label: "Travel X", help: "0 = not set" }, "", d.travel_x ?? 0, "mdraft.travel_x")}
-        ${field({ type: "length", label: "Travel Y", help: "0 = not set" }, "", d.travel_y ?? 0, "mdraft.travel_y")}
-        ${field({ type: "length", label: "Travel Z", help: "0 = not set" }, "", d.travel_z ?? 0, "mdraft.travel_z")}
-        ${field({ type: "rpm", label: "Spindle min", help: "0 = not set" }, "", d.spindle_min ?? 0, "mdraft.spindle_min")}
-        ${field({ type: "rpm", label: "Spindle max", help: "0 = not set" }, "", d.spindle_max ?? 0, "mdraft.spindle_max")}
-        ${field({ type: "feed", label: "Top cutting feed", help: "the fastest Auto feeds will cut; 0 = 3000 mm/min" }, "", d.cut_max ?? 0, "mdraft.cut_max")}
+        ${field({ type: "length", label: "Travel X", help: "0 = not known (not checked)." }, "", d.travel_x ?? 0, "mdraft.travel_x")}
+        ${field({ type: "length", label: "Travel Y", help: "0 = not known (not checked)." }, "", d.travel_y ?? 0, "mdraft.travel_y")}
+        ${field({ type: "length", label: "Travel Z", help: "0 = not known (not checked)." }, "", d.travel_z ?? 0, "mdraft.travel_z")}
+        ${field({ type: "rpm", label: "Spindle min", help: "0 = not known (not checked)." }, "", d.spindle_min ?? 0, "mdraft.spindle_min")}
+        ${field({ type: "rpm", label: "Spindle max", help: "0 = not known (not checked)." }, "", d.spindle_max ?? 0, "mdraft.spindle_max")}
+        ${field({ type: "feed", label: "Top cutting feed", help: "The fastest speed Auto will cut at. 0 = 3000 mm/min." }, "", d.cut_max ?? 0, "mdraft.cut_max")}
       </div>
-      <div class="f wide" title="How hard Auto feeds pushes this machine">Machine build${seg("mdraft.mclass", "text", Object.entries(CSFeeds.CLASSES).map(([k, c]) => [k, c.label]), d.mclass || "hobby")}</div>
+      ${fw("mdraft.mclass", "Machine build", "How hard Auto feeds pushes this machine.", seg("mdraft.mclass", "text", Object.entries(CSFeeds.CLASSES).map(([k, c]) => [k, c.label]), d.mclass || "hobby"))}
       <div class="help">${esc((CSFeeds.CLASSES[d.mclass] || CSFeeds.CLASSES.hobby).help)}</div>`;
   const pick = chosen && !custom ? `<div class="mach-pick"><b>${esc(d.machine_id)}</b> · ${esc(POSTSHORT[d.post] || d.post)}<br>${machInfo(d)}</div>` : "";
   return `<div class="f wide" style="margin-bottom:0">Machine: tap a make, then its model</div>
@@ -769,20 +807,20 @@ const OPICON = {
   "frame.scroll": '<rect x="2.5" y="4.5" width="19" height="15" rx="1"/><rect x="6.5" y="8.5" width="11" height="7"/><circle cx="4.5" cy="6.5" r="1"/><circle cx="19.5" cy="6.5" r="1"/><circle cx="4.5" cy="17.5" r="1"/><circle cx="19.5" cy="17.5" r="1"/>',
 };
 const opIcon = id => SVG(OPICON[id] || '<path d="M12 5v14M5 12h14"/>');
-const opBtn = o => `<button class="ib" data-act="add" data-op="${o.id}" title="${esc(o.description || o.name)}">${opIcon(o.id)}${esc(o.name)}</button>`;
+const opBtn = o => `<button class="ib" data-act="add" data-op="${o.id}" title="${esc(o.blurb || firstLine(o) || o.name)}">${opIcon(o.id)}${esc(o.name)}</button>`;
 // ops of these categories sit under one button in the op row that opens to them
 // related ops sit under one button that opens to its parts (his rule, Dec 22: "Organize this way when available");
 // a category with a single op stays a plain button. icon: an svg path, or the id of the op whose icon it borrows
 const GROUPS = {
-  "Engraving": { title: "Engraving: lettering, V-carve, inlay, dial ticks, ruler, scroll frame", icon: "text.lettering" },
-  "Holes": { title: "Holes: drill holes, drill grid, bolt circle, grill / vent holes, counterbore", icon: "drill.points" },
-  "Pockets": { title: "Pockets: rectangular and circular", icon: "pocket.rect" },
-  "Profiles": { title: "Profiles: rectangle profile and shape cutout (SVG / DXF)", icon: "profile.rect" },
-  "Projects": { title: "Projects: boxes, speaker enclosure, guitar, stands", icon: "box.panels" },
-  "Slots": { title: "Slots: straight slot and arc / circle groove", icon: "slot.line" },
-  "Surfacing": { title: "Surfacing: dome / dish and image relief", icon: "surface.dome" },
+  "Engraving": { title: "Engraving: lettering, V-carve, inlay, dial ticks, ruler, scroll frame", what: "Lettering, V-carving, inlays, dial and ruler marks, and a scroll frame.", icon: "text.lettering" },
+  "Holes": { title: "Holes: drill holes, drill grid, bolt circle, grill / vent holes, counterbore", what: "Single holes, a grid of holes, holes on a circle, grill or vent holes, and counterbores.", icon: "drill.points" },
+  "Pockets": { title: "Pockets: rectangular and circular", what: "Rectangular and round pockets.", icon: "pocket.rect" },
+  "Profiles": { title: "Profiles: rectangle profile and shape cutout (SVG / DXF)", what: "Cut out a rectangle, or shapes from an SVG or DXF drawing.", icon: "profile.rect" },
+  "Projects": { title: "Projects: boxes, speaker enclosure, guitar, stands", what: "Boxes, a speaker box, an electric guitar, and phone stands.", icon: "box.panels" },
+  "Slots": { title: "Slots: straight slot and arc / circle groove", what: "A straight slot, and an arc or circle groove.", icon: "slot.line" },
+  "Surfacing": { title: "Surfacing: dome / dish and image relief", what: "A dome or dish, and a carving from a picture.", icon: "surface.dome" },
   "Boat Shop": { title: "Boat Shop: parts for a sailboat (grate, drop boards, ladder, rudder sensor housing)",
-                 icon: '<path d="M12 3v13M12 4l7 11h-7M11 6L5 15h6"/><path d="M3 18h18l-2.5 3h-13z"/>' },
+                 what: "Parts for a sailboat: a grate, drop boards, a ladder, and a rudder sensor housing.", icon: '<path d="M12 3v13M12 4l7 11h-7M11 6L5 15h6"/><path d="M3 18h18l-2.5 3h-13z"/>' },
 };
 const isGroup = c => GROUPS[c] && OPS.filter(o => o.category === c).length > 1;
 const grpIcon = g => GROUPS[g].icon.startsWith("<") ? SVG(GROUPS[g].icon) : opIcon(GROUPS[g].icon);
@@ -797,6 +835,19 @@ function opRow() {
   }).join("");
 }
 let opGroup = "";
+// the help an "i" at the end of an op row opens: one line for each of its buttons (an op's first sentence)
+function firstLine(o) { return o.blurb || String(o.description || "").split(/(?<=[.!?])\s+/)[0]; }
+const helpRows = rows => rows.map(([n, t]) => `<span class="hr"><b>${esc(n)}</b>: ${esc(t)}</span>`).join("");
+function opRowHelp(sub) {
+  const id = helpId(sub ? "ops-" + sub : "ops"), rows = [];
+  if (sub) for (const o of OPS.filter(o => o.category === sub)) rows.push([o.name, firstLine(o)]);
+  else { const seen = new Set(), last = o => o.category === "Boat Shop";
+    for (const o of OPS.filter(o => !last(o)).concat(OPS.filter(last))) {
+      if (!isGroup(o.category)) rows.push([o.name, firstLine(o)]);
+      else if (!seen.has(o.category)) { seen.add(o.category); rows.push([o.category, GROUPS[o.category].what]); }
+    } }
+  return [helpBtn(id, sub ? sub + " operations" : "The operations"), `<div class="oph">${helpLine(id, helpRows(rows))}</div>`];
+}
 // ops of other Cheese Shop versions, for a job saved there
 const NOT_HERE = { "profile.cut": "Profile cut", "pocket.shape": "Pocket: any shape", "edge.profile": "Edge: chamfer / round-over",
   "joint.cut": "Joints", "hang.keyhole": "Keyhole hanger", "thread.mill": "Helical bore / thread mill", "project.tray": "Tray / sign blank",
@@ -865,10 +916,10 @@ const toolState = (t, k) => !job.feeds ? "" : t.mine?.[k] ? "mine" : "auto";
 const stepState = (s, k, auto) => !job.feeds || !(k in auto) ? "" : s.mine?.[k] ? "mine" : "auto";
 function tagField(html, state, path) {
   if (!state) return html;
-  const i = html.lastIndexOf("</label>");
+  const h = html.lastIndexOf('<span class="hl"'), i = h > 0 ? h : html.lastIndexOf("</label>");   // the mark goes before the help line, which stays last
   if (!html.startsWith('<label class="f"') || i < 0) return html;
-  return html.replace('<label class="f"', `<label class="f ${state}"`).slice(0, i + state.length + 1) +
-    `<span class="amk"><i>auto</i><button type="button" data-act="autoback" data-path="${path}" title="Back to the Auto value">↺ auto</button></span></label>`;
+  return `<label class="f ${state}"` + html.slice('<label class="f"'.length, i) +
+    `<span class="amk"><i>auto</i><button type="button" data-act="autoback" data-path="${path}" title="Back to the Auto value">↺ auto</button></span>` + html.slice(i);
 }
 const AUTO_IC = '<path d="M12 3l1.8 4.7L18.5 9l-4.7 1.8L12 15.5l-1.8-4.7L5.5 9l4.7-1.3zM18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z"/>';
 const BADGE = ["Avoid", "Works", "Good", "Best"];
@@ -881,7 +932,7 @@ function autoPanel() {
     const t = job.tools[n], tm = toolMm(t), ops = usersOf(n), isOpen = autoTool === n;
     const r = c ? CSFeeds.tool(tm, c) : null;
     const cutName = t.type === "flat" || t.type === "ball" ? (CSFeeds.CUTS.find(x => x[0] === (t.cut || "up")) || [0, "Upcut"])[1] + " · " : "";
-    const head = `<button class="ib wide-btn bitrow ${isOpen ? "on" : ""}" data-act="autotool" data-n="${n}" aria-expanded="${isOpen}"><span class="tn">T${n}</span><span class="mn">${esc(t.name)}</span><span class="mp">${cutName}${CSFeeds.flutesOf(tm)} fl</span>${r ? `<span class="mc">${r.rpm.toLocaleString()}${r.dial ? ` · dial ${r.dial}` : ""}</span>` : ""}</button>`;
+    const head = `<button class="ib wide-btn bitrow ${isOpen ? "on" : ""}" data-act="autotool" data-n="${n}" aria-expanded="${isOpen}"><span class="tn">T${n}</span><span class="mn">${esc(t.name)}</span><span class="mp">${cutName}${CSFeeds.flutesOf(tm)} flute${CSFeeds.flutesOf(tm) > 1 ? "s" : ""}</span>${r ? `<span class="mc">${r.rpm.toLocaleString()}${r.dial ? ` · dial ${r.dial}` : ""}</span>` : ""}</button>`;
     const fits = F ? [...new Set(ops)].map(o => CSFeeds.fit(tm, CSFeeds.famOf(mat), o)).filter(f => f && f[0] < 2) : [];
     const warn = [...new Set(fits.map(f => `<div class="help ${f[0] ? "fitw" : "fitb"}">${esc(f[1])}</div>`))].join("") + (r?.thin ? `<div class="help fitw">${esc(r.why.at(-1))}</div>` : "");
     if (!isOpen) return head + warn;
@@ -890,8 +941,8 @@ function autoPanel() {
     return head + `<div class="opbar sub bitsub">
       ${cuts}<div class="f wide">Flutes${seg(`tools.${n}.flutes`, "int", [[1, "1"], [2, "2"], [3, "3"], [4, "4"]], CSFeeds.flutesOf(tm))}</div>
       ${warn}${r ? `<div class="help">${r.why.map(esc).join(" ")}</div>` : ""}
-      ${t.mine && Object.values(t.mine).some(Boolean) ? `<button class="ib wide-btn" data-act="autotoolback" data-n="${n}">↺ T${n} feeds back to Auto</button>` : ""}
-      <div class="f wide" style="margin-top:6px">Swap for${F ? ", best first for " + esc(mat.toLowerCase()) + (ops.length ? " and its steps" : "") : ""}</div>
+      ${t.mine && Object.values(t.mine).some(Boolean) ? `<button class="ib wide-btn" data-act="autotoolback" data-n="${n}">↺ Reset T${n} to Auto</button>` : ""}
+      <div class="f wide" style="margin-top:6px">${F ? "Better bits for " + esc(mat.toLowerCase()) + (ops.length ? " and these steps" : "") + ", best first" : "Other bits"}</div>
       <div class="bitlist">${rank.map(x => `<button class="ib bitpick" data-act="autobit" data-n="${n}" data-v="${CSFeeds.BITS.indexOf(x.bit)}">${x.score >= 0 ? `<span class="bdg b${x.score}">${BADGE[x.score]}</span>` : ""}<span class="bn">${esc(x.bit.name)}</span>${x.why ? `<span class="bw">${esc(x.why)}</span>` : ""}</button>`).join("")}</div></div>`;
   }).join("");
   const notes = F ? CSFeeds.notes(CSFeeds.famOf(mat)).map(n => `<div class="help fitw">${esc(n)}</div>`).join("") : "";
@@ -900,14 +951,14 @@ function autoPanel() {
       : "Pick a material and every bit and step gets its rpm, feeds, depth per pass and stepover for your machine."}</div>
     <div class="f wide">Material</div>
     <div class="opbar mach">${CSFeeds.MATERIALS.map(([g]) => `<button class="ib grp ${grp === g ? "on" : ""}" data-act="autogrp" data-v="${esc(g)}" aria-expanded="${grp === g}">${esc(g)}</button>`).join("")}</div>
-    ${grp ? `<div class="opbar sub mach">${CSFeeds.MATERIALS.find(m => m[0] === grp)[1].map(m => `<button class="ib ${mat === m[0] ? "on" : ""}" data-act="automat" data-v="${esc(m[0])}">${esc(m[0])}${m[2] ? `<span class="ms">${m[2]} Janka</span>` : ""}</button>`).join("")}</div>` : ""}
+    ${grp ? `<div class="opbar sub mach">${CSFeeds.MATERIALS.find(m => m[0] === grp)[1].map(m => `<button class="ib ${mat === m[0] ? "on" : ""}" data-act="automat" data-v="${esc(m[0])}">${esc(m[0])}${m[2] ? `<span class="ms">hardness ${m[2]}</span>` : ""}</button>`).join("")}</div>` : ""}
     <div class="f wide">How hard to push</div>
     <div class="opbar mach">${Object.entries(CSFeeds.LEVELS).map(([k, l]) => `<button class="ib ${lvl === k ? "on" : ""}" data-act="autolevel" data-v="${k}">${l.label}<span class="ms">${esc(l.help)}</span></button>`).join("")}</div>
     <div class="help">${esc((CSFeeds.CLASSES[job.mclass] || CSFeeds.CLASSES.hobby).label)} machine${job.machine_id && !isCustom(job) ? ` (${esc(job.machine_id)})` : ""}, cuts up to ${(+job.cut_max || fromMm(3000, 0)).toLocaleString()} ${UNIT("feed")}. <button class="ib inl" data-act="sec" data-v="setup">Machine</button></div>
     ${notes}
     <div class="f wide" style="margin-top:8px">Bits</div>
     ${bits}
-    <div class="mach-acts"><button class="ib solid" data-act="autodone">${SVG('<path d="M5 12l5 5 9-10"/>')}Done</button>${anyMine ? `<button class="ib" data-act="autoall">All back to Auto</button>` : ""}${F ? `<button class="ib" data-act="autooff" title="Stop setting numbers; the ones there now stay">Turn off</button>` : ""}</div>
+    <div class="mach-acts"><button class="ib solid" data-act="autodone">${SVG('<path d="M5 12l5 5 9-10"/>')}Done</button>${anyMine ? `<button class="ib" data-act="autoall">All back to Auto</button>` : ""}${F ? `<button class="ib" data-act="autooff" title="Stop Auto. The numbers now in place stay.">Turn off</button>` : ""}</div>
   </div>`;
 }
 
@@ -990,26 +1041,25 @@ function renderScan() {
   $("#pane-job").innerHTML = `
     <div class="scanhead">${SCAN_ONLY ? "" : `<button class="ib" data-act="scanback" title="Back to the job">${SVG('<path d="M15 6l-6 6 6 6"/>')}Job</button>`}
       <span class="h" style="margin:0">Scan G-code</span></div>
-    <div class="desc help scanintro">Load a G-code file from any CAM program. The scanner finds what breaks bits or stops the
-      controller: rapids through the stock, missing Z lifts, the spindle off, codes GRBL or FluidNC reject, arcs they refuse,
-      bad feeds. It fixes what it can in a copy and checks each bit's feeds and speeds. Your file isn't changed.</div>
+    <div class="desc help scanintro">Load any G-code file. The scanner finds mistakes that break bits or stop the machine, fixes what
+      it can in a copy, and checks the feeds and speeds. Your own file isn't changed.</div>
     <div class="filebox scanfile"><button class="ib solid" data-act="scanload">${SVG('<path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/>')}Load G-code</button>
       <span class="fname">${scanFile ? `${esc(scanFile.name)} · ${scanFile.lines.toLocaleString()} lines` : "no file loaded"}</span>
       ${scanFile ? `<button class="ib del" data-act="scanclear" title="Clear: unload this file" aria-label="Clear the file">${SVG(IC.del)}</button>`
         : `<button class="ib" data-act="scansample" title="Load an example file with the usual mistakes, to see what the scanner does">Example</button>`}</div>
     <div id="scanres"></div>
     <details class="scanset" ${scanSetOpen ? "open" : ""}><summary>Machine and stock</summary>
-      <div class="f wide" title="The controller that will run the file: what it accepts decides what is an error">Controller${seg("scan.post", "text", SCAN_POSTS, o.post)}</div>
-      <div class="f wide" title="Where Z0 was set: the checks measure everything from the stock top">Z0 is on the${seg("scan.z0", "text", [["top", "Stock top"], ["bottom", "Spoilboard"]], o.z0)}</div>
-      <div class="f wide" title="By hand: a router switched on by hand (no spindle checks)">Spindle${seg("scan.spindle", "text", [["gcode", "Run by the G-code (M3/S)"], ["manual", "Switched by hand"]], o.spindle)}</div>
+      ${fw("scan.post", "Controller", "The controller that will run the file. What it accepts decides what counts as an error.", seg("scan.post", "text", SCAN_POSTS, o.post))}
+      ${fw("scan.z0", "Z0 is on the", "Where Z0 was set on the machine. The checks measure from the board top.", seg("scan.z0", "text", [["top", "Stock top"], ["bottom", "Spoilboard"]], o.z0))}
+      ${fw("scan.spindle", "Spindle", "Switched by hand: a router you turn on yourself, so there are no spindle checks.", seg("scan.spindle", "text", [["gcode", "Run by the G-code (M3/S)"], ["manual", "Switched by hand"]], o.spindle))}
       <div class="grid">
-        ${num("Stock thickness", "stock_t", "mmv", "for the spoilboard check, and needed when Z0 is on the spoilboard; 0 = not set")}
-        ${num("Safe Z", "safe_z", "mmv", "the height the fixes lift to")}
-        ${num("Clearance", "clear", "mmv", "above the stock top, where fixes start a plunge")}
-        ${num("Top feed", "max_feed", "mmf", "the fastest your machine moves; caps the suggested feeds")}
-        ${num("Spindle min", "rpm_min", "rpm", "lowest rpm the spindle runs")}
-        ${num("Spindle max", "rpm_max", "rpm", "highest rpm the spindle runs")}
-        ${num("Spin-up", "dwell", "time", "pause after M3 before cutting")}
+        ${num("Stock thickness", "stock_t", "mmv", "Used to catch cuts into the spoilboard, and needed when Z0 is on the spoilboard. 0 = not known.")}
+        ${num("Safe Z", "safe_z", "mmv", "The height the fixes lift the bit to.")}
+        ${num("Clearance", "clear", "mmv", "Height above the board top where a fix starts the bit down.")}
+        ${num("Top feed", "max_feed", "mmf", "The fastest your machine moves. The suggested feeds stay under it.")}
+        ${num("Spindle min", "rpm_min", "rpm", "The lowest rpm your spindle runs.")}
+        ${num("Spindle max", "rpm_max", "rpm", "The highest rpm your spindle runs.")}
+        ${num("Spin-up", "dwell", "time", "Seconds to let the spindle get up to speed before cutting.")}
       </div>
     </details>`;
   renderScanRes();
@@ -1044,15 +1094,15 @@ function renderScanRes() {
     return `<div class="fs">
       <div class="fs-h"><span class="tn">${t.key === "0" ? "Bit" : "T" + esc(t.key)}</span>
         <label title="Diameter">Ø<input type="number" step="any" min="0.1" inputmode="decimal" data-path="${p}.d" data-type="number" value="${+t.d.toFixed(3)}" aria-label="diameter mm">mm</label>
-        <label title="Flutes (cutting edges)">fl<input type="number" step="1" min="1" max="8" inputmode="numeric" data-path="${p}.flutes" data-type="int" value="${t.flutes}" aria-label="flutes"></label>
+        <label title="Flutes (cutting edges)">flutes<input type="number" step="1" min="1" max="8" inputmode="numeric" data-path="${p}.flutes" data-type="int" value="${t.flutes}" aria-label="flutes"></label>
         ${seg(`${p}.type`, "text", [["flat", "Flat"], ["ball", "Ball"], ["vbit", "V"], ["drill", "Drill"]], t.type)}
-        ${t.type === "vbit" ? `<label title="Included angle">∠<input type="number" step="any" min="1" max="179" data-path="${p}.angle" data-type="number" value="${t.angle}" aria-label="V angle"></label>` : ""}</div>
+        ${t.type === "vbit" ? `<label title="V-bit tip angle, e.g. 60 or 90">∠<input type="number" step="any" min="1" max="179" data-path="${p}.angle" data-type="number" value="${t.angle}" aria-label="V angle"></label>` : ""}</div>
       <div class="fs-src">Size ${src}${t.label ? `: <span title="${esc(t.label)}">${esc(t.label.slice(0, 60))}</span>` : ""}</div>
-      <div class="fstw"><table class="fst"><tr><th></th><th>rpm</th><th>feed</th><th>plunge</th><th>chip mm/tooth</th></tr>
+      <div class="fstw"><table class="fst"><tr><th></th><th>rpm</th><th>feed</th><th>plunge</th><th>bite per tooth (mm)</th></tr>
         <tr><td>File</td><td>${Math.round(t.rpm)}${t.rpmSrc === "file" ? "" : "*"}</td><td>${t.cut ? Math.round(t.cut) : "–"}${t.cutMax > t.cut * 1.05 ? `<small> to ${Math.round(t.cutMax)}</small>` : ""}</td><td>${t.plunge ? Math.round(t.plunge) : "–"}</td><td class="${t.verdict[0]}">${t.chip ? t.chip.toFixed(3) : "–"}</td></tr>
         <tr><td>Suggested</td><td>${r.rpm}</td><td>${r.feed}</td><td>${r.plunge}</td><td>${r.chip[0].toFixed(3)} to ${r.chip[1].toFixed(3)}</td></tr></table></div>
       <div class="verdict ${t.verdict[0]}">Chip load ${esc(t.verdict[1])}.</div>
-      ${t.rpmSrc !== "file" ? `<div class="help">* no S in the file: ${t.rpmSrc === "dial" ? "the router's dial setting" : "the rpm below"} is assumed. ${SCAN_ONLY ? "" : ""}</div>` : ""}
+      ${t.rpmSrc !== "file" ? `<div class="help">* The file sets no spindle speed, so ${t.rpmSrc === "dial" ? "the router's dial setting" : "the speed below"} is used.</div>` : ""}
       ${r.doc ? `<div class="help">Depth per pass: ${t.docMax ? `up to ${t.docMax.toFixed(1)} mm in the file` : "no side cuts measured"}; about ${r.doc.toFixed(1)} mm for a full-width pass in ${esc(SCAN_MATERIALS.find(m => m[0] === scanOpts.material)?.[1].toLowerCase() || "")}.</div>` : ""}
       ${t.notes.map(n => `<div class="help">${esc(n)}</div>`).join("")}
       ${t.cut > 0 ? `<button class="ib wide-btn ${t.apply ? "on" : ""}" data-act="scanfs" data-k="${esc(t.key)}" aria-pressed="${t.apply}">${t.apply ? "Applied to the fixed file (click to undo)" : `Apply ${scanOpts.spindle === "gcode" ? r.rpm + " rpm and " : ""}these feeds to the fixed file`}</button>` : ""}
@@ -1060,10 +1110,10 @@ function renderScanRes() {
   }).join("");
   el.innerHTML = sum + `<div class="h">Problems</div>` + (iss || `<div class="help">None found.</div>`) +
     `<div class="h">Feeds and speeds</div>
-     <div class="f wide" title="The material the file cuts: sets the chip load and depth advice">Material${seg("scan.material", "text", SCAN_MATERIALS, scanOpts.material)}</div>
-     <div class="f wide" title="How hard a machine of this build can cut: light, hobby or rigid (the same scale as Auto feeds)">Machine build${seg("scan.mclass", "text", Object.entries(CSFeeds.CLASSES).map(([k, c]) => [k, c.label]), scanOpts.mclass || (SCAN_ONLY ? "hobby" : job.mclass || "hobby"))}</div>
+     ${fw("scan.material", "Material", "What the file cuts. It sets the suggested feeds and depths.", seg("scan.material", "text", SCAN_MATERIALS, scanOpts.material))}
+     ${fw("scan.mclass", "Machine build", "How hard a machine like yours can cut: light, hobby or rigid (the same as Auto feeds).", seg("scan.mclass", "text", Object.entries(CSFeeds.CLASSES).map(([k, c]) => [k, c.label]), scanOpts.mclass || (SCAN_ONLY ? "hobby" : job.mclass || "hobby")))}
      ${tools || `<div class="help">No cutting moves found.</div>`}
-     <div class="help">Chip loads are the figures published for hobby routers, scaled to this machine's build; the advice aims at the low end and stays under your top feed. Air-cut a new file first.</div>`;
+     <div class="help">Suggestions come from hobby-router charts, scaled to this machine's build, on the safe side and under your top feed. Run a new file in the air first.</div>`;
 }
 
 // jump to a line of the corrected file in the G-code pane
@@ -1090,12 +1140,12 @@ function renderJob() {
     const fields = Object.entries(op.params).filter(([, spec]) => shown(spec, s.params, op.params))
       .map(([k, spec]) => [k, labelFor(spec, s.params, op.params)])
       .map(([k, spec]) => spec.stock && +job.stock_t > 0
-        ? field(Object.assign({}, spec, { label: spec.label + " (Stock)", help: "the job's stock thickness, shared with the Stock step and every operation that uses one" }), k, job.stock_t, "stock_t")
+        ? field(Object.assign({}, spec, { label: spec.label + " (Stock)", help: "Set on the Stock tab, and shared with every step that uses it." }), k, job.stock_t, "stock_t")
         : tagField(field(spec, k, s.params[k], `steps.${i}.params.${k}`), stepState(s, k, auto), `steps.${i}.params.${k}`)).join("");
     const said = stepMsgs(s);
     return `<div class="step ${isOpen ? "open" : ""} ${s.enabled ? "" : "off"} ${said.bad ? "bad" : ""}" data-id="${s.id}">
       <div class="step-h" data-act="toggle" data-i="${i}" title="${esc(op.description || "")}">
-        <span class="n">${i + 1}</span><span class="si">${opIcon(s.op)}</span><span class="name">${esc(op.name)}</span>
+        <span class="n">${i + 1}</span><span class="si">${opIcon(s.op)}</span><span class="name">${esc(op.name)}${op.description ? helpBtn(helpId("step-" + s.id), op.name) : ""}</span>
         ${toolSeg(i, s.tool)}
         <span class="acts">
           ${ib("en", i, s.enabled ? "eye" : "eyeoff", s.enabled ? "Skip this step" : "Include this step", s.enabled ? "" : "on")}
@@ -1104,6 +1154,7 @@ function renderJob() {
           ${ib("del", i, "del", "Delete", "del")}
         </span>
       </div>
+      ${op.description ? helpLine(helpId("step-" + s.id), esc(op.description)) : ""}
       <div class="step-m">${said.html}</div>
       <div class="step-b"><div class="tool-bit">${bitPick(`data-bit-step="${i}"`, s.tool)}</div><div class="grid">${fields}</div></div></div>`;
   }).join("").replace(/data-act="up" data-i="0"/, '$& disabled').replace(new RegExp(`data-act="down" data-i="${last}"`), '$& disabled');
@@ -1114,14 +1165,14 @@ function renderJob() {
       <input class="t-name" data-path="tools.${n}.name" data-type="text" value="${esc(t.name)}" aria-label="T${n} name">
       <label class="tf t-d"><span class="m">Ø ${UNIT("length")}</span><input type="number" step="any" min="0.01" inputmode="decimal" data-path="tools.${n}.diameter" data-type="number" value="${t.diameter}" aria-label="T${n} diameter" title="Diameter"></label>
       <label class="tf t-rpm"><span class="m">rpm</span><input type="number" step="100" min="0" inputmode="numeric" class="${toolState(t, "rpm")}" data-path="tools.${n}.rpm" data-type="number" value="${t.rpm}" aria-label="T${n} rpm" title="Spindle rpm${job.feeds ? (t.mine?.rpm ? " (yours)" : " (Auto)") : ""}"></label>
-      <button class="ib t-cc ${t.center_cut !== false ? "on" : ""}" data-act="pick" data-path="tools.${n}.center_cut" data-type="bool" data-v="${t.center_cut === false}" title="${t.center_cut !== false ? "Center-cutting: can plunge straight down. Click if it can't." : "Not center-cutting: operations on auto will ramp or helix in. Click if it can plunge."}" aria-label="T${n} can plunge">${SVG('<path d="M12 3v14M7 12l5 5 5-5M5 21h14"/>')}<span class="m">Plunges</span></button>
+      <button class="ib t-cc ${t.center_cut !== false ? "on" : ""}" data-act="pick" data-path="tools.${n}.center_cut" data-type="bool" data-v="${t.center_cut === false}" title="${t.center_cut !== false ? "This bit can go straight down into the wood. Tap if it can't." : "This bit can't go straight down, so cuts ramp or spiral in. Tap if it can."}" aria-label="T${n} drills down">${SVG('<path d="M12 3v14M7 12l5 5 5-5M5 21h14"/>')}<span class="m">Drills down</span></button>
       <button class="ib del t-del" data-act="deltool" data-n="${n}" title="Delete T${n}${stepsUsing(n).length ? ` (${stepList(stepsUsing(n))} move to another tool)` : ""}" aria-label="Delete T${n}">${SVG(IC.del)}</button></div>
       <div class="tool-used">${stepsUsing(n).length ? "used by " + stepList(stepsUsing(n)) : "not used yet"}</div>
       <div class="tool-bit">${bitPick(`data-bit-tool="${n}"`)}</div>
       <div class="tool2"><span></span>${seg(`tools.${n}.type`, "text", [["flat", "Flat"], ["ball", "Ball"], ["vbit", "V-bit"], ["drill", "Drill"]], t.type || "flat")}
-      ${(t.type || "flat") === "vbit" ? `<label class="t-ang" title="Included angle"><span class="d">∠</span><span class="m">Angle °</span><input type="number" step="any" min="1" max="179" data-path="tools.${n}.angle" data-type="number" value="${t.angle || ""}" placeholder="60" aria-label="T${n} angle"></label>` : "<span></span>"}
-      <label class="t-f" title="Feed, used by operations whose feed is 0${job.feeds ? (t.mine?.feed ? " (yours)" : " (Auto)") : ""}"><span class="d">F</span><span class="m">Feed</span><input type="number" step="any" min="1" class="${toolState(t, "feed")}" data-path="tools.${n}.feed" data-type="number" value="${t.feed ?? 1000}" aria-label="T${n} feed"></label>
-      <label class="t-fz" title="Plunge feed, used by operations whose plunge is 0${job.feeds ? (t.mine?.plunge ? " (yours)" : " (Auto)") : ""}"><span class="d">Fz</span><span class="m">Plunge</span><input type="number" step="any" min="1" class="${toolState(t, "plunge")}" data-path="tools.${n}.plunge" data-type="number" value="${t.plunge ?? 300}" aria-label="T${n} plunge"></label></div></div>`;
+      ${(t.type || "flat") === "vbit" ? `<label class="t-ang" title="V-bit tip angle, e.g. 60 or 90"><span class="d">∠</span><span class="m">Angle °</span><input type="number" step="any" min="1" max="179" data-path="tools.${n}.angle" data-type="number" value="${t.angle || ""}" placeholder="60" aria-label="T${n} angle"></label>` : "<span></span>"}
+      <label class="t-f" title="Cutting speed for this bit. Steps use it unless they set their own${job.feeds ? (t.mine?.feed ? " (yours)" : " (Auto)") : ""}"><span class="d">F</span><span class="m">Feed</span><input type="number" step="any" min="1" class="${toolState(t, "feed")}" data-path="tools.${n}.feed" data-type="number" value="${t.feed ?? 1000}" aria-label="T${n} feed"></label>
+      <label class="t-fz" title="Speed going down into the wood. Steps use it unless they set their own${job.feeds ? (t.mine?.plunge ? " (yours)" : " (Auto)") : ""}"><span class="d">Fz</span><span class="m">Down feed</span><input type="number" step="any" min="1" class="${toolState(t, "plunge")}" data-path="tools.${n}.plunge" data-type="number" value="${t.plunge ?? 300}" aria-label="T${n} plunge"></label></div></div>`;
   }).join("");
 
   const stockSet = +job.stock_w > 0 && +job.stock_d > 0;
@@ -1132,43 +1183,42 @@ function renderJob() {
   const next = (k, lab) => `<button class="ib solid wide-btn" data-act="sec" data-v="${k}">${lab} →</button>`;
   const body = {
     stock: `
-      <div class="desc help" style="margin:0 0 8px">The block you are cutting. Its size places the work zero, draws the
-        stock in the preview and warns when a cut runs off it; its thickness fills every operation that asks for one.</div>
+      <div class="desc help" style="margin:0 0 8px">The size of your board, so the preview can draw it and warn you when a cut goes off the edge.</div>
       <label class="f wide">Job name<input data-path="name" data-type="text" value="${esc(job.name || "")}"></label>
       <div class="grid" style="margin-top:6px">
-        ${field({ type: "length", label: "Width (X)", help: "0 = not set" }, "", job.stock_w ?? 0, "stock_w")}
-        ${field({ type: "length", label: "Depth (Y)", help: "0 = not set" }, "", job.stock_d ?? 0, "stock_d")}
-        ${field({ type: "length", label: "Thickness", help: "used by every operation that asks for one; 0 = each sets its own" }, "", job.stock_t ?? 0, "stock_t")}
+        ${field({ type: "length", label: "Width (X)", help: "Leave 0 if you don't know it yet." }, "", job.stock_w ?? 0, "stock_w")}
+        ${field({ type: "length", label: "Depth (Y)", help: "Leave 0 if you don't know it yet." }, "", job.stock_d ?? 0, "stock_d")}
+        ${field({ type: "length", label: "Thickness", help: "Steps that cut through, or need the board thickness, use this. 0 = set it in each step." }, "", job.stock_t ?? 0, "stock_t")}
       </div>
-      <div class="f wide" title="Where the machine's X0 Y0 is on the stock. Anything but front-left needs the width and depth.">Work zero${seg("zero", "text", [["front-left", "Front-left"], ["centre", "Centre"], ["back-left", "Back-left"], ["front-right", "Front-right"], ["back-right", "Back-right"]], job.zero || "front-left")}</div>
-      <div class="help">Z0 = the top of the stock.</div>
+      ${fw("zero", "Work zero", "The spot on the board where you set X0 Y0 on the machine. Anything but Front-left needs Width and Depth.", seg("zero", "text", [["front-left", "Front-left"], ["centre", "Center"], ["back-left", "Back-left"], ["front-right", "Front-right"], ["back-right", "Back-right"]], job.zero || "front-left"))}
+      <div class="help">Set Z0 on the top of the board.</div>
       ${next("tools", "Next: tools")}`,
     setup: `
-      ${machinePicked ? "" : `<div class="help need-h">Pick your machine, then Save. Until you do, the G-code is made for GRBL.</div>`}
+      ${machinePicked ? "" : `<div class="help need-h">Pick your machine, then Save. Until then the G-code suits most hobby machines (GRBL).</div>`}
       ${machineBlock()}${machOpen ? "" : `
-      <div class="f wide" title="Switching converts every size, depth and feed of the job">Units${seg("units", "text", [["mm", "Millimeters"], ["in", "Inches"]], job.units === "in" ? "in" : "mm")}</div>
-      <div class="f wide" title="Default for every operation set to auto. Climb: better finish, needs a rigid machine with no backlash. Conventional: safer on belt-driven or loose machines.">Cut direction${seg("direction", "text", [["climb", "Climb"], ["conventional", "Conventional"]], job.direction || "climb")}</div>
+      ${fw("units", "Units", "Switching converts every size, depth and feed in the job.", seg("units", "text", [["mm", "Millimeters"], ["in", "Inches"]], job.units === "in" ? "in" : "mm"))}
+      ${fw("direction", "Cut direction", "For every step left on auto. Climb gives a cleaner edge but needs a stiff machine. Conventional is safer on belt-driven machines.", seg("direction", "text", [["climb", "Climb"], ["conventional", "Conventional"]], job.direction || "climb"))}
       <div class="grid" style="margin-top:6px">
-        ${field({ type: "length", label: "Safe Z" }, "", job.safe_z, "safe_z")}
-        ${field({ type: "length", label: "Clearance", help: "above stock top" }, "", job.clearance, "clearance")}
-        ${field({ type: "feed", label: "Rapid", help: "for time estimates" }, "", job.rapid_rate, "rapid_rate")}
-        ${field({ type: "percent", label: "Full-width feed", help: "where the bit cuts its full width (slotting, a pocket's first ring) the feed eases to this % of the step's; 100 = off", min: 20, max: 100 }, "", job.slot_feed ?? 100, "slot_feed")}
+        ${field({ type: "length", label: "Safe Z", help: "Height above the board top the bit moves at between cuts. Keep it above your clamps." }, "", job.safe_z, "safe_z")}
+        ${field({ type: "length", label: "Clearance", help: "Height above the board top where the bit stops moving fast and starts down at the plunge feed." }, "", job.clearance, "clearance")}
+        ${field({ type: "feed", label: "Rapid", help: "Your machine's fast-move speed. Only used to estimate the run time." }, "", job.rapid_rate, "rapid_rate")}
+        ${field({ type: "percent", label: "Slot feed", help: "Where the bit cuts its full width (a slot, a pocket's first ring), the feed slows to this % of the step's. 100 = no slow-down.", min: 20, max: 100 }, "", job.slot_feed ?? 100, "slot_feed")}
       </div>
-      <div class="f wide" title="Arcs: runs of short straight moves that follow a curve are written as G2 / G3 arcs (within 0.01 mm): much smaller files and smoother motion. Lines only: every move a straight line.">Curves as${seg("arc_fit", "bool", [[true, "Arcs (G2 / G3)"], [false, "Lines only"]], !!job.arc_fit)}</div>`}`,
+      ${fw("arc_fit", "Curves as", "Arcs: smaller files and smoother curves. Lines only: for a controller that has trouble with arcs.", seg("arc_fit", "bool", [[true, "Arcs (G2 / G3)"], [false, "Lines only"]], !!job.arc_fit))}`}`,
     tools: `
-      <div class="tool-head"><span></span><span>Name</span><span>Ø ${UNIT("length")}</span><span>rpm</span><span title="Center-cutting (can plunge)">Plunge</span><span></span></div>
+      <div class="tool-head"><span></span><span>Name</span><span>Ø ${UNIT("length")}</span><span>rpm</span><span title="Can the bit go straight down into the wood?">Drills down</span><span></span></div>
       <div class="tools">${tools}</div>
       <button class="ib wide-btn" data-act="addtool">${SVG(IC.plus)}Add tool</button>
       ${next("ops", "Next: operations")}`,
     ops: `
-      <div class="opbar">${opRow()}</div>
-      ${opGroup && isGroup(opGroup) ? `<div class="opbar sub">${OPS.filter(o => o.category === opGroup).map(opBtn).join("")}</div>` : ""}
-      ${stockSet ? "" : `<div class="help" style="display:flex;align-items:center;gap:8px;margin-bottom:6px">No stock size yet: set it to see the block in the preview and catch cuts that run off it. <button class="ib" data-act="sec" data-v="stock">Stock</button></div>`}
+      ${(([b, l]) => `<div class="opbar">${opRow()}${b}</div>${l}`)(opRowHelp(""))}
+      ${opGroup && isGroup(opGroup) ? (([b, l]) => `<div class="opbar sub">${OPS.filter(o => o.category === opGroup).map(opBtn).join("")}${b}</div>${l}`)(opRowHelp(opGroup)) : ""}
+      ${stockSet ? "" : `<div class="help" style="display:flex;align-items:center;gap:8px;margin-bottom:6px">Set the board size so the preview can show it and warn about cuts off the edge. <button class="ib" data-act="sec" data-v="stock">Stock</button></div>`}
       <div class="job-m">${jobMsgs()}</div>
       <div class="steps">${steps || `<div class="empty">Tap an operation above.</div>`}</div>`,
   };
   $("#pane-job").innerHTML = `
-    <div class="menu">${tabs.map(([k, lab, ic]) => `<button class="ib ${section === k ? "on" : ""}${k === "setup" && !machinePicked ? " need" : ""}" data-act="sec" data-v="${k}" title="${k === "setup" ? (machinePicked ? "Machine: post-processor, units, cut direction, heights" : "Pick your machine: the G-code is made for GRBL until you do") : lab}">${SVG(ic)}${k === "setup" ? "" : lab}</button>` +
+    <div class="menu">${tabs.map(([k, lab, ic]) => `<button class="ib ${section === k ? "on" : ""}${k === "setup" && !machinePicked ? " need" : ""}" data-act="sec" data-v="${k}" title="${k === "setup" ? (machinePicked ? "Machine, units, cut direction and safe heights" : "Pick your machine. Until then the G-code suits most hobby machines (GRBL)") : lab}">${SVG(ic)}${k === "setup" ? "" : lab}</button>` +
       (k === "tools" ? `<button class="ib autob ${autoOpen ? "on" : ""} ${job.feeds ? "set" : ""}" data-act="autofeeds" aria-expanded="${autoOpen}" title="${job.feeds ? `Auto feeds: ${esc(job.feeds.mat)}, ${CSFeeds.LEVELS[job.feeds.level].label}` : "Auto feeds: pick the material, bits and how hard to push"}">${SVG(AUTO_IC)}Auto</button>` : "")).join("")}</div>
     ${autoOpen ? autoPanel() : ""}
     ${body[section]}`;
@@ -1176,7 +1226,7 @@ function renderJob() {
 
 // Change bit: swap the bit of a tool, or of one step, without starting over. A step that shares its
 // tool gets a new tool of its own, so the other steps keep theirs.
-const bitPick = (attrs, n) => `<select class="bitpick" ${attrs} aria-label="Change bit" title="Change bit: sets the name, size, type, cut and flutes"><option value="">${job.tools[n] ? `T${n}: ${esc(job.tools[n].name || "bit")} (change…)` : "Change bit…"}</option>${CSFeeds.BITS.map((b, i) => `<option value="${i}">${esc(b.name)}</option>`).join("")}</select>`;
+const bitPick = (attrs, n) => `<select class="bitpick" ${attrs} aria-label="Change bit" title="Pick a bit from the list"><option value="">${job.tools[n] ? `T${n}: ${esc(job.tools[n].name || "bit")} (change…)` : "Change bit…"}</option>${CSFeeds.BITS.map((b, i) => `<option value="${i}">${esc(b.name)}</option>`).join("")}</select>`;
 function setBit(t, b) {
   Object.assign(t, { name: b.name, diameter: fromMm(b.d, 4), type: b.type, angle: b.angle || 0, cut: b.cut || "up", flutes: b.flutes, center_cut: !/^Surfacing/.test(b.name) });
   if (t.mine) t.mine = {};
@@ -1429,7 +1479,7 @@ function fixLabel(s, fix) {
   if (fix.shrink) return "Fit it to the stock";
   if (fix.rpm) return `Set T${fix.rpm.tool} to ${fix.rpm.to.toLocaleString()} rpm`;
   if (fix.angle) return `Set T${fix.angle.tool} to ${fix.angle.to}°`;
-  if (fix.clear) return fix.clear.includes("tc_at") ? "Change bits where it stops" : "Don't use a touch plate";
+  if (fix.clear) return fix.clear.includes("tc_at") ? "Change bits wherever the machine stops" : "Don't use a touch plate";
   if (fix.set) return "Set " + Object.entries(fix.set).map(([k, v]) => sayValue(s, k, v)).join(", ");
   const b = bitFix(s, fix);
   return `Use ${b.tool ? `T${b.tool}: ${job.tools[b.tool]?.name || "bit"}` : b.bit.name}`;
@@ -1492,7 +1542,7 @@ function toJob() {
 function runMsgs() {
   const R = result || {}, out = [], ids = R.ids || [];
   const add = (cls, text, step, fix) => { const id = ids[step - 1] || ""; if (!R.settled?.has(id + JSON.stringify(fix))) out.push({ cls: fix?.load ? "todo" : cls, text, fix, id }); };
-  for (const e of R.step_errors || []) add("err", e.error + (R.ok && !e.fix?.load ? ": left out" : ""), e.step, e.fix);
+  for (const e of R.step_errors || []) add("err", e.error + (R.ok && !e.fix?.load ? ". This step is left out of the G-code." : ""), e.step, e.fix);
   if (!R.ok && R.error && !out.length) add("err", R.error, R.step, R.fix);
   if (R.ok) for (const w of R.warnings || []) add("warn", w, R.warning_fixes?.[w]?.step, R.warning_fixes?.[w]?.fix);
   return out;
@@ -1579,6 +1629,7 @@ function onAct(e) {
   const t = e.target.closest("[data-act]");
   if (!t || t.disabled || e.target.matches("select,input,textarea")) return;
   const i = +t.dataset.i, a = t.dataset.act, S = job.steps;
+  if (a === "help") return;   // tap help opens and closes on its own (setHelp)
   if (a === "toggle") { const id = S[i].id; open.has(id) ? open.delete(id) : open.add(id); t.parentElement.classList.toggle("open"); return; }
   if (a === "sec") {
     if (t.dataset.v === "setup" && section !== "setup") { machBack = section; if (!machinePicked && !machOpen) machStart(); }
@@ -1762,7 +1813,7 @@ $("#proj").addEventListener("click", onAct);
 // without folder access download instead.
 function download(name, text, type) {
   return OutputFolder.saveAndTell("cheeseshop",
-    "a folder for Cheese Shop's files (Documents\\Projects\\Cheese Shop\\output on this PC)", name, text, type);
+    "a folder you pick for Cheese Shop files", name, text, type);
 }
 const slug = () => (job.name || "job").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "job";
 function exportJob() { const { ...j } = job; download(slug() + ".json", JSON.stringify({ ...j, steps: j.steps.map(({ id, put, ...s }) => s) }, null, 2), "application/json"); }
@@ -1860,7 +1911,7 @@ function renderOutput() {
 }
 function renderOutput0() {
   const m = $("#msgs"), st = $("#stats"), g = $("#gcode");
-  const full = saveFailed ? `<div class="warn">This job is too big for the browser to keep (or storage is off) - use Export to save it.</div>` : "";
+  const full = saveFailed ? `<div class="warn">This job is too big to keep in the browser (or its storage is off). Save it to a file with Export.</div>` : "";
   $("#dl").disabled = $("#copy").disabled = !result.ok;
   $("#resume").disabled = !result.ok && !(scanOn && scanFile);
   const cut = job.steps.filter(s => s.enabled).map(s => s.id).join();
@@ -1877,12 +1928,12 @@ function renderOutput0() {
   $("#cv").style.opacity = 1;
   const left = (result.step_errors || []).length, rows = scanOn ? [] : runMsgs();
   m.innerHTML = full +
-    (left ? `<div class="err">INCOMPLETE: ${left} step${left > 1 ? "s" : ""} left out of the G-code</div>` : "") +
+    (left ? `<div class="err">INCOMPLETE: ${left} step${left > 1 ? "s are" : " is"} missing from the G-code. See the red messages.</div>` : "") +
     rows.filter(r => r.cls !== "warn").map(msgRow).join("") +
     (result.notes || []).map(n => `<div class="note">${esc(n)}</div>`).join("") +
     (scanOn ? result.warnings.map(w => `<div class="warn">${esc(w)}</div>`) : rows.filter(r => r.cls === "warn").map(msgRow)).join("");
   const b = result.cut_bounds || result.bounds;
-  st.innerHTML = [["Lines", result.lines], ["Cycle time", "~" + fmtTime(result.time_s)], ["X cut", rng(b, 0)], ["Y cut", rng(b, 1)], ["Z cut", rng(b, 2)]]
+  st.innerHTML = [["Lines", result.lines], ["Cycle time", "~" + fmtTime(result.time_s)], ["X range", rng(b, 0)], ["Y range", rng(b, 1)], ["Z range", rng(b, 2)]]
     .map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${k}</span></div>`).join("");
   showCode(result.gcode.split("\n"));
   if (!view.userMoved) fit();
@@ -1938,7 +1989,7 @@ async function resumeJob() {
   const text = result?.ok && result.gcode ? result.gcode : scanOn ? scanFile?.text || "" : "";
   if (!text) return OutputFolder.toast("Nothing to resume: make the G-code first");
   if (!scanOn && !(await exportOk("Make the resume file"))) return;
-  const spec = prompt("Resume from where it stopped:\n  a line number (1234)\n  a step (s3)\n  or FluidNC's progress (47.5%: from its screen or web page, backed up 20 lines)", "");
+  const spec = prompt("Start again from where it stopped. Type one of these:\n  a line number (1234)\n  a step (s3)\n  or the % done from FluidNC (47.5%; it starts 20 lines earlier to be safe)", "");
   if (spec == null || !spec.trim()) return;
   const w = Resume.where(text, spec);
   if (w.error) return OutputFolder.toast(w.error);

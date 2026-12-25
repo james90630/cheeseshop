@@ -4,11 +4,9 @@ from . import _common as c
 
 META = {"id": "box.panels", "name": "Box panels", "category": "Projects",
         "blurb": "Six box panels nested on one sheet",
-        "description": "The six panels of a box (outside size), nested on a sheet: rabbet or butt "
-                       "joints, holding tabs, profile cut to the exact finished size. Rabbets can be "
-                       "cleared with a bigger bit: add a step set to 'rabbets (bit 1)' and a step set "
-                       "to 'profiles (bit 2)', each with its own tool. From the 2-bit box panel "
-                       "generator."}
+        "description": "The six panels of a box (outside size), nested on a sheet, with rabbet or butt joints and "
+                       "holding tabs, cut to the exact finished size. To clear the rabbets with a bigger bit, add a "
+                       "step set to 'rabbets (bit 1)' and a step set to 'profiles (bit 2)', each with its own bit."}
 
 PANELS = ("top", "bottom", "front", "back", "left", "right")
 SAFE = 5  # the engine's own retract height
@@ -41,11 +39,11 @@ PARAMS = {
     "tabWidth": {"type": "length", "label": "Tab length", "default": 6, "min": 0.1},
     "tabHeight": {"type": "length", "label": "Tab height", "default": 1.5, "min": 0.1},
     "profileBit": {"type": "length", "label": "Profile bit Ø", "default": 3.175, "min": 0.1,
-                   "help": "planned for by a rabbets step; a profiles step uses its own tool"},
+                   "help": "The bit the profiles step will use. A rabbets step plans for it; a profiles step uses its own bit."},
     "rabbetBit": {"type": "length", "label": "Rabbet bit Ø", "default": 6.35, "min": 0.1,
-                  "help": "planned for by a profiles step; a rabbets step uses its own tool"},
+                  "help": "The bit the rabbets step will use. A profiles step plans for it; a rabbets step uses its own bit."},
     "passDepth": {"type": "length", "label": "Profile depth per pass", "default": 1, "min": 0.05,
-                  "help": "about 1 mm for a 1/8 in bit in plywood; the old 0.3 took hours"},
+                  "help": "About 1 mm for a 1/8 in bit in plywood."},
     "rbPassDepth": {"type": "length", "label": "Rabbet depth per pass", "default": 1, "min": 0.05},
     "cutThrough": {"type": "length", "label": "Cut-through", "default": 0.2, "min": 0, "max": 2},
     **c.DIRECTION,
@@ -79,7 +77,7 @@ def generate(p, ctx):
     q.update(plungeFeed=p["plunge"], spindle=ctx.tool.rpm, rbSpindle=ctx.tool.rpm)
     cut = p["cut"]
     if cut != "everything" and not p["rabbetOn"]:
-        raise ParamError("rabbets are off, so there is one file only: set 'This step cuts' to everything",
+        raise ParamError("Rabbets are off, so there is nothing to split: set 'This step cuts' to everything",
                          fix={"set": {"cut": "everything"}})
     if cut == "everything":
         q.update(toolDia=d, rbToolOn=False, rbToolDia=d)

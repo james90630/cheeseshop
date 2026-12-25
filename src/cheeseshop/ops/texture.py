@@ -39,7 +39,7 @@ PARAMS = {
              "when": {"pattern": ["hammered", "strokes"]}, "help": "how much sizes and places wander"},
     "seed": {"type": "int", "label": "Seed", "default": 1, "min": 0, "max": 99999,
              "when": {"pattern": ["hammered", "strokes"]}, "help": "another number = another random layout"},
-    "margin": {"type": "length", "label": "Margin", "default": 1, "min": 0, "help": "the bit's centre stays this far inside the shape"},
+    "margin": {"type": "length", "label": "Margin", "default": 1, "min": 0, "help": "the bit's center stays this far inside the shape"},
     **c.feeds(1500, 400),
 }
 PARAMS["shape"] = dict(PARAMS["shape"], help="the area to texture: a shape of the size below, a drawing, or lettering")

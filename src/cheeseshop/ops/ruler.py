@@ -4,8 +4,8 @@ from ..core.stock import _reach
 
 META = {"id": "engrave.ruler", "name": "Ruler scale", "category": "Engraving",
         "blurb": "Tick marks along a straight line",
-        "description": "Straight graduation marks with medium ticks every 5th and long "
-                       "ticks every 10th mark. Ticks hang off the baseline toward +Y (or +X)."}
+        "description": "Ruler marks along a line, with longer ticks every 5th and 10th mark. The ticks stand up "
+                       "from the line (toward +Y, or +X when the ruler runs along Y)."}
 
 PARAMS = {
     "x": {"type": "length", "label": "Start X", "default": 10},
@@ -22,7 +22,7 @@ PARAMS = {
     "major_len": {"type": "length", "label": "Long tick", "default": 6, "min": 0.01},
     "baseline": {"type": "bool", "label": "Cut baseline", "default": False},
     "depth": {"type": "length", "label": "Depth", "default": 0.3, "min": 0.001},
-    "stepdown": {"type": "length", "label": "Max stepdown", "default": 0.3, "min": 0.01},
+    "stepdown": {"type": "length", "label": "Depth per pass", "default": 0.3, "min": 0.01},
     "feed": {"type": "feed", "label": "Feed", "default": 600, "min": 1},
     "plunge": {"type": "feed", "label": "Plunge feed", "default": 150, "min": 1},
 }

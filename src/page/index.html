@@ -17,9 +17,9 @@
     <div class="acts" id="proj">
       <button class="ib" data-act="scan" id="scanbtn" title="Scan a G-code file: find and fix mistakes, check feeds and speeds" aria-label="Scan G-code"><svg viewBox="0 0 24 24"><path d="M4 6h9M4 10h6M4 14h4"/><circle cx="15.5" cy="14.5" r="4"/><path d="M18.5 17.5L22 21"/></svg>Scan</button>
       <button class="ib" data-act="new" title="New job" aria-label="New job"><svg viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM14 3v4h4M12 11v6M9 14h6"/></svg></button>
-      <button class="ib" data-act="import" title="Import job (.json)" aria-label="Import job"><svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/></svg></button>
-      <button class="ib" data-act="export" title="Export job (.json)" aria-label="Export job"><svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 15V4M7 10l5 5 5-5"/></svg></button>    </div>
-    <div class="status" id="status" data-state="loading" role="status">Loading Python</div>
+      <button class="ib" data-act="import" title="Open a saved job (.json)" aria-label="Open a saved job"><svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/></svg></button>
+      <button class="ib" data-act="export" title="Save this job to a file (.json)" aria-label="Save this job to a file"><svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 15V4M7 10l5 5 5-5"/></svg></button>    </div>
+    <div class="status" id="status" data-state="loading" role="status">Loading…</div>
   </header>
 
   <main class="app">
@@ -37,7 +37,7 @@
       <div class="tb">
         <span class="title">Preview</span>
         <div class="seg" id="viewmode">
-          <button data-v="top" aria-pressed="true">Top</button><button data-v="side" aria-pressed="false">Side</button><button data-v="sim" aria-pressed="false" title="Simulated cut: the toolpaths replayed on a block, each with its tool's shape; red = a rapid through uncut material">Sim</button>
+          <button data-v="top" aria-pressed="true">Top</button><button data-v="side" aria-pressed="false">Side</button><button data-v="sim" aria-pressed="false" title="Shows the finished cut. Red marks a fast move through uncut wood.">Sim</button>
         </div>
         <span class="spacer"></span>
         <button class="ib" id="zout" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
@@ -53,7 +53,7 @@
       <div class="tb">
         <span class="title">G-code</span>
         <span class="spacer"></span>
-        <button class="ib" id="resume" title="Resume after a stop: a file that starts part-way (from a line, a step, or FluidNC's % done), with a safe way back down" aria-label="Resume after a stop"><svg viewBox="0 0 24 24"><path d="M6 4v16M10 5l9 7-9 7z"/></svg></button>
+        <button class="ib" id="resume" title="Restart a stopped job from where it left off, with a safe way back down" aria-label="Restart a stopped job"><svg viewBox="0 0 24 24"><path d="M6 4v16M10 5l9 7-9 7z"/></svg></button>
         <button class="ib" id="copy" title="Copy G-code" aria-label="Copy"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/></svg></button>
         <button class="ib solid" id="dl" title="Save the G-code (.nc)"><svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 15V4M7 10l5 5 5-5"/></svg>.nc</button>
       </div>

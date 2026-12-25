@@ -5,10 +5,9 @@ from . import _common as c
 
 META = {"id": "stand.phone", "name": "Phone stand", "category": "Projects",
         "blurb": "Phone stand with speaker horn and cable slot",
-        "description": "Phone stand from the phone stand generator: a slot that holds the phone's "
-                       "bottom end (USB-C and speaker), optional speaker horn and USB-C cable "
-                       "channel (both make it two pieces cut side by side, then glued), portrait "
-                       "or landscape, holding tabs. Pick a phone or enter a custom size."}
+        "description": "A phone stand with a slot for the phone's bottom end, and an optional speaker horn and "
+                       "charging-cable slot (with either, it is two pieces cut side by side, then glued). Portrait or "
+                       "landscape. Pick a phone or enter a custom size."}
 
 PHONES = E.meta("phonestand", "phones", ["Custom size"])
 THICKNESS = "tTop"

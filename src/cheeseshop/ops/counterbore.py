@@ -6,19 +6,18 @@ from . import _common as c
 
 META = {"id": "pocket.counterbore", "name": "Counterbore", "category": "Holes",
         "blurb": "Screw-head recess plus through hole",
-        "description": "Counterbore plus through hole at each point, with one end mill. "
-                       "Defaults fit an M6 socket head cap screw. Both diameters must be "
-                       "larger than the tool."}
+        "description": "A screw-head recess and a through hole at each point, cut with one end mill. The "
+                       "defaults fit an M6 socket head cap screw. Both sizes must be bigger than the bit."}
 
 PARAMS = {
     "points": {"type": "points", "label": "Hole centers", "default": "20,20; 60,20",
                "help": "x,y pairs separated by ;"},
-    "cb_dia": {"type": "length", "label": "Counterbore dia", "default": 11, "min": 0.01},
+    "cb_dia": {"type": "length", "label": "Counterbore Ø", "default": 11, "min": 0.01},
     "cb_depth": {"type": "length", "label": "Counterbore depth", "default": 6.5, "min": 0.001},
-    "hole_dia": {"type": "length", "label": "Hole dia", "default": 6.6, "min": 0.01},
+    "hole_dia": {"type": "length", "label": "Hole Ø", "default": 6.6, "min": 0.01},
     "hole_depth": {"type": "length", "label": "Total depth", "default": 15, "min": 0.001,
                    "help": "from stock top"},
-    "stepdown": {"type": "length", "label": "Max stepdown", "default": 1.5, "min": 0.01},
+    "stepdown": {"type": "length", "label": "Depth per pass", "default": 1.5, "min": 0.01},
     "pattern": pocket_circle.PARAMS["pattern"],
     **c.stepover(40, 90),
     **c.feeds(600, 200),

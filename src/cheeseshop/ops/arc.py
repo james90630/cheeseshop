@@ -4,15 +4,15 @@ from ..core.paths import z_levels, approach, arc_by_angle
 from . import _common as c
 
 META = {"id": "path.arc", "name": "Arc / circle groove", "category": "Slots",
-        "blurb": "The tool runs along an arc or full circle",
-        "description": "Tool center follows an arc. Angles: 0 = +X, positive sweep = "
-                       "counterclockwise. Sweep 360 cuts a full ring. Ramp entry slopes down "
-                       "along the arc instead of plunging."}
+        "blurb": "A groove along an arc or a full circle",
+        "description": "The bit's center follows an arc. Angles: 0° is to the right, and a positive sweep goes "
+                       "counterclockwise; a sweep of 360 cuts a full ring. Ramp entry slopes down along the arc "
+                       "instead of going straight down."}
 
 PARAMS = {
     "cx": {"type": "length", "label": "Center X", "default": 50},
     "cy": {"type": "length", "label": "Center Y", "default": 50},
-    "diameter": {"type": "length", "label": "Arc dia", "default": 40, "min": 0.01,
+    "diameter": {"type": "length", "label": "Arc Ø", "default": 40, "min": 0.01,
                  "help": "of the tool center path"},
     "start": {"type": "angle", "label": "Start angle", "default": 0},
     "sweep": {"type": "angle", "label": "Sweep", "default": 90, "min": -360, "max": 360},

@@ -39,7 +39,6 @@ sub(r"<title>.*?</title>", "<title>G-code Scanner</title>")
 rep('<div class="brand">Cheese Shop</div>', '<div class="brand">G-code Scanner</div><div class="tag">from Cheese Shop</div>')
 sub(r'(<div class="acts" id="proj">).*?(</div>)', r"\1\2")
 sub(r'(<button role="tab" data-tab="job" aria-selected="true">.*?</svg>)Job(</button>)', r"\1Scan\2")
-rep('role="status">Loading Python</div>', 'role="status">Loading</div>')
 rep(":root{\n", ":root{color-scheme:dark;\n", 1)
 
 # saving: the viewer's downloads capability inside a Claude artifact, a download link elsewhere

@@ -82,7 +82,7 @@ setTimeout(() => {
   q('[data-act="autogrp"][data-v="Metal"]').click(); q('[data-act="automat"][data-v="Aluminium"]').click();
   t1 = saved().tools["1"];
   ok(t1.feed === 1234 && t1.mine.feed && t1.plunge < 600, `your tool feed stays (F${t1.feed}); the rest follow aluminium (Fz${t1.plunge})`);
-  ok(/Air blast/.test(q(".autop").textContent), "aluminium carries its note");
+  ok(/air blast/.test(q(".autop").textContent), "aluminium carries its note");
   // inches
   q('.menu [data-v="setup"]').click();
   q('[data-act="pick"][data-path="units"][data-v="in"]').click();

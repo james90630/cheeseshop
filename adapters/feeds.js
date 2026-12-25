@@ -90,8 +90,8 @@ var CSFeeds = (function () {
   };
   var LEVELS = {
     gentle: { label: "Gentle", c: .75, d: .6, help: "first cuts, small bits" },
-    standard: { label: "Standard", c: 1, d: 1, help: "published numbers" },
-    push: { label: "Push", c: 1.2, d: 1.35, help: "a machine you know" }
+    standard: { label: "Standard", c: 1, d: 1, help: "normal speeds" },
+    push: { label: "Push", c: 1.2, d: 1.35, help: "faster, once you trust your machine" }
   };
   // router speed dials (dial number, rpm): Carbide 3D's chart for its Compact Router, Makita RT0701C's
   var DIALS = {
@@ -173,10 +173,11 @@ var CSFeeds = (function () {
   // the chip this bit should take (mm per tooth) for a kind of cut, and why
   function chipFor(t, k, x, why) {
     var F = x.F, z = flutesOf(t), r = chipRange(x.fam, t, x.mclass), chip = r[0] * x.lvl.c, m = t.type === "vbit" ? x.cls.v : x.cls.c[F.g];
-    why.push("Chip from the published tables for hobby routers, for " + (t.type === "vbit" ? "a V-bit" : z === 1 && F.o ? "a single-flute bit" : "a bit") + " this size" +
-             (m !== 1 ? ", x" + m + " for a " + x.mclass + " machine" : "") + (x.lvl.c !== 1 ? ", x" + x.lvl.c + " for " + x.lvl.label : "") + ".");
+    var adj = [m !== 1 ? "your " + x.mclass + " machine" : "", x.lvl.c !== 1 ? x.lvl.label + " push" : ""].filter(Boolean);
+    why.push("From hobby-router charts for " + (t.type === "vbit" ? "a V-bit" : z === 1 && F.o ? "a single-flute bit" : "a bit") + " this size" +
+             (adj.length ? ", adjusted for " + adj.join(" and ") : "") + ".");
     if (t.cut === "down" && t.type !== "vbit") chip *= .9;
-    if (t.type === "drill" || k === "drill" && t.type !== "vbit") { chip *= .5; why.push("Drilling: half the side-cutting chip."); }
+    if (t.type === "drill" || k === "drill" && t.type !== "vbit") { chip *= .5; why.push("Drilling: fed at half the side-cut rate."); }
     return { chip: chip, range: r, z: z };
   }
   // spindle and feeds for a bit: {rpm, feed, plunge, dial, chip, range, thin, why}
@@ -190,11 +191,11 @@ var CSFeeds = (function () {
       x.dial.forEach(function (d) { if (Math.abs(d[1] - rpm) < Math.abs(best[1] - rpm)) best = d; });
       dial = best[0]; rpm = best[1]; feed = Math.min(x.top, rpm * z * chip);
     }
-    if (feed >= x.top - 1) why.push("Feed held at the machine's top cutting feed.");
+    if (feed >= x.top - 1) why.push("Capped at your machine's top cutting speed.");
     var real = feed / (rpm * z), thin = real < chip * 0.6;
-    if (thin) why.push(F.g === "plastic" ? "The machine can't feed fast enough for a proper chip: plastic may melt. A single-flute bit helps."
-      : F.g === "metal" ? "The machine can't feed fast enough for a proper chip: the bit rubs. A single-flute bit helps."
-      : "The machine can't feed fast enough for a proper chip: wood may burn. A single-flute or smaller bit helps.");
+    if (thin) why.push(F.g === "plastic" ? "Your machine can't move fast enough for this bit, so the plastic may melt. A 1-flute bit helps."
+      : F.g === "metal" ? "Your machine can't move fast enough for this bit, so it rubs instead of cutting. A 1-flute bit helps."
+      : "Your machine can't move fast enough for this bit, so the wood may burn. A 1-flute or smaller bit helps.");
     var drill = t.type === "drill" || k === "drill";
     var plunge = drill ? feed : Math.min(feed * F.sh, x.top / 3);
     if (x.ztop) plunge = Math.min(plunge, x.ztop);
@@ -247,7 +248,7 @@ var CSFeeds = (function () {
     if (k === "drill") return t.type === "drill" ? [3, "A true drill: clean, straight holes."] : t.type === "flat" ? [1, "Plunges or spirals each hole; slower than a drill."] : [0, "A ball or V-bit can't drill a proper hole."];
     if (k === "surface") return t.type === "ball" ? [3, "Smooth curved surface."] : [1, "A flat bit leaves steps on curves; finish with a ball nose."];
     if (t.type === "vbit") {
-      if (g === "metal" && flutesOf(t) > 1) return [0, "Two-flute carbide-tipped V-bits aren't for aluminium (Amana): use a single-flute engraver."];
+      if (g === "metal" && flutesOf(t) > 1) return [0, "Two-flute V-bits aren't made for aluminum: use a single-flute engraver."];
       return k === "vcarve" ? [3, "The right bit for V-carving."] : [1, "Works for a light engraving pass."];
     }
     if (t.type === "drill") return [0, "A drill can't cut sideways."];
@@ -257,8 +258,8 @@ var CSFeeds = (function () {
       up: { wood: [2, "Clears chips well; the top edge may fuzz."], sheet: k === "profile" ? [1, "Tears the top veneer; compression gives clean faces."] : [2, "Fine for pockets; the top may fuzz."], plastic: [1, "Two flutes can melt plastic: an O-flute bit is better."], metal: [1, "Works with light passes; a single-flute bit clears better."] },
       down: { wood: k === "profile" ? [1, "Packs chips in a deep through cut: an upcut or compression bit clears better."] : [2, "Clean top edge; keep passes shallow."], sheet: k === "pocket" ? [3, "Clean veneer, no lifting."] : [2, "Clean top face."], plastic: [0, "Re-cuts chips and melts plastic: use an O-flute bit."], metal: [0, "Packs chips; aluminium welds to the bit: use a single-flute aluminium bit."] },
       comp: { wood: [2, "Clean top and bottom faces."], sheet: k === "profile" ? [3, "Clean faces on both sides of a through cut."] : [1, "Shallow passes stay in its upcut tip and fuzz the top."], plastic: [0, "Packs chips and melts plastic: use an O-flute bit."], metal: [0, "Packs chips: use a single-flute aluminium bit."] },
-      oflute: { wood: [1, "Works; a slower feed."], sheet: [1, "Works; a slower feed."], plastic: [3, "Polished edge; big chips carry the heat away."], metal: [2, "Good in aluminium too."] },
-      alu: { wood: [1, "Works; a slower feed."], sheet: [1, "Works; a slower feed."], plastic: [2, "Good chip clearing."], metal: [3, "Made for aluminium and brass."] },
+      oflute: { wood: [1, "Works; a slower feed."], sheet: [1, "Works; a slower feed."], plastic: [3, "Polished edge; big chips carry the heat away."], metal: [2, "Good in aluminum too."] },
+      alu: { wood: [1, "Works; a slower feed."], sheet: [1, "Works; a slower feed."], plastic: [2, "Good chip clearing."], metal: [3, "Made for aluminum and brass."] },
       straight: { wood: [1, "Fine for shallow work; chips don't lift out."], sheet: [2, "Clean veneer on shallow cuts."], plastic: [1, "Chips don't lift out: watch for melting."], metal: [0, "Packs chips: use a single-flute aluminium bit."] }
     };
     return (T[cut] || T.up)[g];
@@ -275,10 +276,10 @@ var CSFeeds = (function () {
   // notes a material always carries
   function notes(fam) {
     var n = [];
-    if (FAM[fam] && FAM[fam].g === "metal") n.push("Air blast or a drop of WD-40, short stick-out, no AlTiN-coated bits.");
+    if (FAM[fam] && FAM[fam].g === "metal") n.push("Use an air blast or a drop of WD-40, keep the bit short in the collet, and don't use AlTiN-coated bits.");
     if (fam === "pvc") n.push("PVC gives off harmful fumes if it overheats: dust collection on, keep the chip up.");
     if (fam === "acrx") n.push("Extruded acrylic melts more easily than cast: a single O-flute bit is best.");
-    if (FAM[fam] && FAM[fam].inferred) n.push("Starting point: inferred, not straight from a chart. Air-cut first.");
+    if (FAM[fam] && FAM[fam].inferred) n.push("No chart for this material, so these are estimates. Do a test run in the air first.");
     return n;
   }
   return { FAM: FAM, MATERIALS: MATERIALS, BY_NAME: BY_NAME, CLASSES: CLASSES, LEVELS: LEVELS, DIALS: DIALS, CUTS: CUTS, BITS: BITS, KEYS: KEYS, bitByKey: bitByKey,

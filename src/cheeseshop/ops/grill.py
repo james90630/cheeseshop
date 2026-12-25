@@ -21,8 +21,8 @@ PARAMS = {
               "help": "center to center"},
     "layout": {"type": "choice", "label": "Pattern", "default": "rings",
                "options": ["rings", "sunflower", "hex", "square"]},
-    "hole": {"type": "length", "label": "Hole dia", "default": 3, "min": 0,
-             "help": "keeps every hole edge inside the outline"},
+    "hole": {"type": "length", "label": "Hole Ø", "default": 3, "min": 0,
+             "help": "Size of each hole. Every hole stays inside the outline."},
     **{k: v for k, v in drill.PARAMS.items() if k != "points"},
 }
 

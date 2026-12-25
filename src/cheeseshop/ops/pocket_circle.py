@@ -5,14 +5,14 @@ from . import _common as c
 
 META = {"id": "pocket.circle", "name": "Circular pocket / bore", "category": "Pockets",
         "blurb": "Clear a round recess, or bore a hole",
-        "description": "Enters at the center, then clears out to the wall. Rings: separate "
-                       "circles. Spiral: one smooth continuous path, never stops. Works as a "
-                       "helical bore when the hole is close to tool size."}
+        "description": "A round pocket or hole, cleared from the center out to the wall. Rings: separate "
+                       "circles. Spiral: one smooth path that never stops. Works as a helical bore when the "
+                       "hole is close to the bit size."}
 
 PARAMS = {
     "cx": {"type": "length", "label": "Center X", "default": 0},
     "cy": {"type": "length", "label": "Center Y", "default": 0},
-    "diameter": {"type": "length", "label": "Hole diameter", "default": 20, "min": 0.01},
+    "diameter": {"type": "length", "label": "Hole Ø", "default": 20, "min": 0.01},
     **c.depth(5),
     "pattern": {"type": "choice", "label": "Pattern", "default": "spiral",
                 "options": ["rings", "spiral"]},

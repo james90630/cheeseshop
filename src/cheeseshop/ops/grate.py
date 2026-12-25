@@ -14,11 +14,11 @@ from . import _pocket as PK
 
 META = {"id": "marine.grate", "name": "Grate (cockpit / shower)", "category": "Boat Shop",
         "blurb": "Teak cockpit or shower grate: strips, square openings, solid frame",
-        "description": "A grate of strips with square openings in a solid frame, cut from a glued-up slab. "
-                       "One side: the openings go right through, flat on top. Two sides: side 1 channels along Y "
-                       "and flip pins, flip left to right onto the pins, side 2 channels across X (they meet in "
-                       "square holes, the classic half-lap look), then the cut-out. Strips are spread evenly to fit, "
-                       "so set the strip width and the gap you'd like and the gap comes out a little different."}
+        "description": "A cockpit or shower grate: strips with square openings in a solid frame, cut from one or two sides "
+                       "of a glued-up slab. One side: the openings go right through. Two sides: side 1 cuts the grooves "
+                       "along Y and the flip pins; flip it left to right onto the pins; side 2 cuts the grooves across X "
+                       "(they meet in square holes, the classic look), then the cut-out. The strips are spread evenly, so "
+                       "the gap comes out a little different from the one you type."}
 
 THICKNESS = "thickness"
 ONE = "one side: openings through"
@@ -33,7 +33,7 @@ PARAMS = {
     "width": {"type": "length", "label": "Width (X)", "default": 600, "min": 60},
     "length": {"type": "length", "label": "Length (Y)", "default": 900, "min": 60},
     "thickness": {"type": "length", "label": "Slab thickness", "default": 28, "min": 6,
-                  "help": "5/4 teak is about 28; the Stock step's thickness when it is set"},
+                  "help": "5/4 teak is about 28; the Stock tab thickness, when it is set"},
     "corner_r": {"type": "length", "label": "Corner radius", "default": 20, "min": 0},
     "frame": {"type": "length", "label": "Frame width", "default": 50, "min": 5, "help": "solid border all round"},
     "strip": {"type": "length", "label": "Strip width", "default": 25, "min": 3},
@@ -44,7 +44,7 @@ PARAMS = {
     **B.pin_fields({"method": [SIDE1]}),
     "tabs": {"type": "int", "label": "Tabs", "default": 8, "min": 0, "max": 30, "when": CUTS},
     "breakthrough": {"type": "length", "label": "Breakthrough", "default": 0.5, "min": 0},
-    "stepdown": {"type": "length", "label": "Max stepdown", "default": 4, "min": 0.01},
+    "stepdown": {"type": "length", "label": "Depth per pass", "default": 4, "min": 0.01},
     **PK.PATTERN,
     **c.stepover(45, 90),
     **c.feeds(1000, 300),

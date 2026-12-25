@@ -14,16 +14,13 @@ from .vcarve_design import vbit_angle
 
 META = {"id": "text.lettering", "name": "Lettering", "category": "Engraving",
         "blurb": "Engrave or carve text in any font",
-        "description": "Text in a big library of fonts: script and calligraphy faces, blackletter, serif, "
-                       "sans, display and handwriting, many writing systems, single-line engraving fonts, "
-                       "or your own TTF / OTF. Kerning, ligatures and the font's swashes and alternates. "
-                       "Straight, or round a circle, ellipse, rectangle or polygon, along a wave or your "
-                       "own line. Outline fonts are V-carved, single-line fonts engraved."}
+        "description": "Carve or engrave text in any font, straight or around a shape (circle, ellipse, rectangle, "
+                       "polygon, a wave or your own line). Outline fonts are V-carved; single-line fonts are engraved."}
 
 PARAMS = {
     **L.fields(),
-    "cx": {"type": "length", "label": "Centre X", "default": 100},
-    "cy": {"type": "length", "label": "Centre Y", "default": 100},
+    "cx": {"type": "length", "label": "Center X", "default": 100},
+    "cy": {"type": "length", "label": "Center Y", "default": 100},
     "rotate": {"type": "angle", "label": "Rotate", "default": 0},
     "mirror": {"type": "bool", "label": "Mirror", "default": False, "help": "for carving the back of glass or a stamp"},
     "mode": {"type": "choice", "label": "Cut", "default": "auto", "options": ["auto", "vcarve", "engrave"],
@@ -39,7 +36,7 @@ PARAMS = {
     "flatClear": {"type": "bool", "label": "Clear flat areas", "default": False},
     "clearStepover": {"type": "percent", "label": "Clearing stepover", "default": 10, "min": 1, "max": 90,
                       "when": {"flatClear": [True]}},
-    "res": {"type": "length", "label": "Path resolution", "default": 0.05, "min": 0.01,
+    "res": {"type": "length", "label": "Path detail", "default": 0.05, "min": 0.01,
             "help": "finer keeps hairlines and swash tips crisp; coarser runs faster"},
     "feed": {"type": "feed", "label": "Feed", "default": 1200, "min": 1},
     "plunge": {"type": "feed", "label": "Plunge feed", "default": 400, "min": 1},

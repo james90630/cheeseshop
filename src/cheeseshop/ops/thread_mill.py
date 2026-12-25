@@ -22,8 +22,8 @@ THREAD = {"mode": ["internal thread", "external thread"]}
 
 PARAMS = {
     "mode": {"type": "choice", "label": "Cut", "default": "helical bore", "options": MODES},
-    "cx": {"type": "length", "label": "Centre X", "default": 50},
-    "cy": {"type": "length", "label": "Centre Y", "default": 50},
+    "cx": {"type": "length", "label": "Center X", "default": 50},
+    "cy": {"type": "length", "label": "Center Y", "default": 50},
     "diameter": {"type": "length", "label": "Diameter", "default": 10, "min": 0.1,
                  "help": "the hole (bore); the thread's major diameter (threads)"},
     "depth": {"type": "length", "label": "Depth", "default": 6, "min": 0.01, "help": "hole depth, or thread length"},

@@ -368,7 +368,7 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
     adds nothing to tp) when the step can't be cut."""
     tn = int(step.get("tool", 1))
     if tn not in tools:
-        raise ParamError(f"tool T{tn} is not in the tool table", fix={"tool": min(tools)})
+        raise ParamError(f"T{tn} isn't in the Tools tab: pick another bit", fix={"tool": min(tools)})
     tool = tools[tn]
     params = validate(mod.PARAMS, step.get("params"), units)
     # feeds left at 0 come from the tool; a job-wide stock thickness fills the op's own
@@ -379,7 +379,7 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
         params[mod.THICKNESS] = stock_t
     if params.get("through"):   # cut right through: the depth follows the stock
         if stock_t <= 0:
-            raise ParamError("Through stock needs the stock thickness: set it in the Stock step", fix={"goto": "stock"})
+            raise ParamError("Through stock needs the board thickness: set it on the Stock tab", fix={"goto": "stock"})
         params["depth"] = stock_t + params["breakthrough"]
 
     ctx = Ctx(tool=tool, units=units, safe_z=safe_z, clearance=clearance, direction=direction, prev=list(areas))
@@ -403,7 +403,7 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
             least = mod.PARAMS[mod.THICKNESS].get("min") or 0 if getattr(mod, "THICKNESS", None) else 0
             least = least / INCH if units == "in" else least
             if 0 < stock_t < least - 1e-9 and "too thin" not in str(e):   # the board is the reason, whatever the op says
-                raise ParamError(f"the {stock_t:g} {units} stock is too thin for this, it needs {least:.3g} {units} or more ({e})",
+                raise ParamError(f"The {stock_t:g} {units} board is too thin: this needs {least:.3g} {units} or more ({e})",
                                  fix={"goto": "stock"}) from e
             raise
         mx = my = 0.0   # the Origin move, and then where each copy goes
@@ -424,7 +424,7 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
                 if params.get("fill"):
                     sw, sd = stock_wd
                     if not (sw > 0 and sd > 0):
-                        raise ParamError("Fill the stock needs the stock width and depth: set them in the Stock step",
+                        raise ParamError("Fill the stock needs the board width and depth: set them on the Stock tab",
                                          fix={"goto": "stock"})
                     nx = int((sw - box[0] + gap + 1e-6) // bw)
                     ny = int((sd - box[1] + gap + 1e-6) // bh)
@@ -446,12 +446,12 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
         if slot < 0.999 and tool.kind in ("flat", "ball"):
             eased = engage.ease(sub, tool.radius, ctx.top, slot, 1.0 if units == "mm" else 1 / 25.4)
             if eased is sub and sub.moves:   # the model gave up (a step too large for its grid): say so
-                ctx.warn("full-width feed easing was skipped: this step is too large to model, so it keeps its feed")
+                ctx.warn("Feed not slowed for full-width cuts (Machine tab): this step is too big to check, so it keeps its feed")
             sub = eased
         problems = validate_moves(sub.moves, unit=1.0 if units == "mm" else 25.4)
         if problems:   # a bad toolpath is left out like any step that can't be cut (and is never kept in the cache)
             more = f" (and {len(problems) - 1} more)" if len(problems) > 1 else ""
-            raise ParamError(f"the toolpath it made can't be cut safely: {problems[0]['msg']}{more}")
+            raise ParamError(f"This step made a path that can't be cut safely, so try other settings for it ({problems[0]['msg']}{more})")
         aims = [{"z": t["z"], "polys": [[_turn(x + mx, y + my, q, dx, dy) for x, y in poly] for poly in t["polys"]]}
                 for t in ctx.targets for q, dx, dy in copies]
         hit = (list(sub.moves), (sub.x, sub.y, sub.z), list(ctx.warnings), list(ctx.notes),
@@ -495,8 +495,8 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
             small = min(len(cells), len(prev_cells))
             # a real share of both, or most of a small step (a few holes inside a pocket)
             if (both > 20 and both > 0.02 * small) or (both >= 3 and both >= 0.5 * small):
-                warnings.append(f"{label} cuts where {prev_label} already cut (about {both * CELL * CELL:.0f} mm²) - "
-                                "check the positions if that isn't meant")
+                warnings.append(f"{label} cuts over {prev_label} (about {both * CELL * CELL:.0f} mm²). "
+                                "Check the positions if you didn't mean that.")
     occupied.append((mod.META["id"], label, cells))
     tp.extend(sub)
     tp.rapid(z=safe_z)
@@ -521,13 +521,13 @@ def _finish(job, tp, notes, spans, areas, step_errors, targets=()):
     # the whole job once more, with the tool and spindle order: a fault here is the engine's, not a setting
     problems = validate_moves(tp.moves, unit=1.0 if job.get("units", "mm") == "mm" else 25.4, check_state=True)
     if problems:
-        raise JobError(f"internal check failed: {problems[0]['msg']}")
+        raise JobError(f"Something went wrong making the G-code. Please report it, with this: {problems[0]['msg']}")
     # work zero: with a stock size, the machine can be zeroed on its centre or another corner
     zero = job.get("zero", "front-left")
     sw, sd = float(job.get("stock_w") or 0), float(job.get("stock_d") or 0)
     if zero != "front-left":
         if not (sw > 0 and sd > 0):
-            raise JobError(f"work zero '{zero}' needs the stock width and depth (Stock step)", fix={"goto": "stock"})
+            raise JobError(f"Work zero '{zero}' needs the board width and depth (Stock tab)", fix={"goto": "stock"})
         zx, zy = anchor((0, 0, sw, sd), {"centre": "centre", "back-left": "top-left", "front-right": "bottom-right",
                                          "back-right": "top-right"}[zero])
         shift(tp, -zx, -zy)

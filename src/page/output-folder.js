@@ -97,7 +97,7 @@
     const touch = !!window.matchMedia && matchMedia('(pointer:coarse)').matches;
     if (touch || !window.showDirectoryPicker) {
       download(name, data, mime);
-      return touch ? `${name} is in your downloads` : `${name} went to the browser's download folder (use Edge to save into ${folderHint})`;
+      return touch ? `${name} is in your downloads` : `${name} is in your Downloads folder (Edge can save into ${folderHint} instead)`;
     }
     try {
       const dir = await folder(tool, folderHint);

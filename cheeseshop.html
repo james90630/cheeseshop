@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Cheese Shop 1.11.2: CNC operations</title>
+<title>Cheese Shop 1.11.3: CNC operations</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧀</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -58,6 +58,22 @@ label.f.wide,.f.full{grid-column:1/-1}
   .grid>.f>:nth-child(2){align-self:start}
 }
 label.f .u{color:var(--gold-lo)}
+/* tap help (1.11.3): the "i" beside a name, and the line it opens under the field (a field in a row of three gets the whole row while open) */
+.hi{position:relative;display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;margin:0 0 0 5px;border:1px solid var(--gold-lo);border-radius:50%;color:var(--gold);font:italic 700 10px/1 Georgia,"Times New Roman",serif;letter-spacing:0;text-transform:none;vertical-align:1px;cursor:pointer;flex:none;user-select:none;-webkit-tap-highlight-color:transparent}
+.hi::before{content:"";position:absolute;inset:-7px}
+.hi:hover,.hi:focus-visible{color:var(--gold-hi);border-color:var(--gold)}
+.hi[aria-expanded=true]{background:var(--gold);border-color:var(--gold);color:#050505}
+.hl{display:block;margin:4px 0 2px;padding:5px 8px;border-left:2px solid var(--gold);border-radius:0 4px 4px 0;background:rgba(214,170,74,.08);color:var(--text);font:400 12.5px/1.4 var(--ui);letter-spacing:0;text-transform:none;white-space:normal;cursor:auto}
+.hl[hidden]{display:none}
+.nw{white-space:nowrap}
+.hl b{color:var(--gold-hi);font-weight:600}
+.hl .hr{display:block}
+.hl .hr+.hr{margin-top:3px}
+.grid>.f.hopen{grid-column:1/-1}
+.step>.hl{margin:0 8px 6px}
+.opbar>.hi{place-self:center;margin:0}
+.oph>.hl{margin:-2px 0 8px}
+@supports (grid-template-rows:subgrid){ .grid>.f.hopen{grid-row:span 4} }
 input,select,textarea{background:var(--field);border:1px solid #222;border-radius:4px;padding:4px 6px;width:100%;min-width:0;font-size:13.5px}
 .ib{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:28px;height:28px;padding:0 6px;background:none;border:1px solid #222;border-radius:4px;color:var(--muted);cursor:pointer;font:600 12.5px var(--label);letter-spacing:.03em;flex:none}
 .ib:hover:not(:disabled){color:var(--gold-hi);border-color:var(--line-strong);background:rgba(214,170,74,.08)}
@@ -326,6 +342,9 @@ label.f.auto .amk button,label.f.mine .amk i{display:none}
   input:not([type=checkbox]),select{min-height:36px;font-size:16px}
   .ib,.opbar.mach .ib,.btn,.seg button,.fixit,.lnk,#undo button,.amk button{min-height:36px}
   .ib,.lnk{min-width:36px}
+  .hi{width:18px;height:18px;margin-left:6px;font-size:12px;vertical-align:-1px}
+  .hi::before{inset:-10px}   /* 36 px for a finger, without making the row taller */
+  .hl{font-size:14px}
   .seg.pick button{flex:1 1 auto;padding:5px 6px;font-size:14px;line-height:1.2;white-space:normal}
   label.f,.fs-h label{font-size:12px}
   .help,.opbar .ib{font-size:12.5px}
@@ -382,13 +401,13 @@ label.f.auto .amk button,label.f.mine .amk i{display:none}
 <body>
 <div class="shell">
   <header class="bar">
-    <div class="brand">Cheese Shop</div><div class="ver" title="Cheese Shop version">1.11.2</div>
+    <div class="brand">Cheese Shop</div><div class="ver" title="Cheese Shop version">1.11.3</div>
     <div class="acts" id="proj">
       <button class="ib" data-act="scan" id="scanbtn" title="Scan a G-code file: find and fix mistakes, check feeds and speeds" aria-label="Scan G-code"><svg viewBox="0 0 24 24"><path d="M4 6h9M4 10h6M4 14h4"/><circle cx="15.5" cy="14.5" r="4"/><path d="M18.5 17.5L22 21"/></svg>Scan</button>
       <button class="ib" data-act="new" title="New job" aria-label="New job"><svg viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM14 3v4h4M12 11v6M9 14h6"/></svg></button>
-      <button class="ib" data-act="import" title="Import job (.json)" aria-label="Import job"><svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/></svg></button>
-      <button class="ib" data-act="export" title="Export job (.json)" aria-label="Export job"><svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 15V4M7 10l5 5 5-5"/></svg></button>    </div>
-    <div class="status" id="status" data-state="loading" role="status">Loading Python</div>
+      <button class="ib" data-act="import" title="Open a saved job (.json)" aria-label="Open a saved job"><svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/></svg></button>
+      <button class="ib" data-act="export" title="Save this job to a file (.json)" aria-label="Save this job to a file"><svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 15V4M7 10l5 5 5-5"/></svg></button>    </div>
+    <div class="status" id="status" data-state="loading" role="status">Loading…</div>
   </header>
 
   <main class="app">
@@ -406,7 +425,7 @@ label.f.auto .amk button,label.f.mine .amk i{display:none}
       <div class="tb">
         <span class="title">Preview</span>
         <div class="seg" id="viewmode">
-          <button data-v="top" aria-pressed="true">Top</button><button data-v="side" aria-pressed="false">Side</button><button data-v="sim" aria-pressed="false" title="Simulated cut: the toolpaths replayed on a block, each with its tool's shape; red = a rapid through uncut material">Sim</button>
+          <button data-v="top" aria-pressed="true">Top</button><button data-v="side" aria-pressed="false">Side</button><button data-v="sim" aria-pressed="false" title="Shows the finished cut. Red marks a fast move through uncut wood.">Sim</button>
         </div>
         <span class="spacer"></span>
         <button class="ib" id="zout" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
@@ -422,7 +441,7 @@ label.f.auto .amk button,label.f.mine .amk i{display:none}
       <div class="tb">
         <span class="title">G-code</span>
         <span class="spacer"></span>
-        <button class="ib" id="resume" title="Resume after a stop: a file that starts part-way (from a line, a step, or FluidNC's % done), with a safe way back down" aria-label="Resume after a stop"><svg viewBox="0 0 24 24"><path d="M6 4v16M10 5l9 7-9 7z"/></svg></button>
+        <button class="ib" id="resume" title="Restart a stopped job from where it left off, with a safe way back down" aria-label="Restart a stopped job"><svg viewBox="0 0 24 24"><path d="M6 4v16M10 5l9 7-9 7z"/></svg></button>
         <button class="ib" id="copy" title="Copy G-code" aria-label="Copy"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/></svg></button>
         <button class="ib solid" id="dl" title="Save the G-code (.nc)"><svg viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 15V4M7 10l5 5 5-5"/></svg>.nc</button>
       </div>
@@ -441,7 +460,7 @@ label.f.auto .amk button,label.f.mine .amk i{display:none}
 
 params -> Operation -> Toolpath IR -> Post-processor -> G-code
 """
-__version__ = "1.11.2"
+__version__ = "1.11.3"
 </script>
 <script type="text/x-python" data-path="cheeseshop/__main__.py">
 import sys
@@ -1793,7 +1812,7 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
     adds nothing to tp) when the step can't be cut."""
     tn = int(step.get("tool", 1))
     if tn not in tools:
-        raise ParamError(f"tool T{tn} is not in the tool table", fix={"tool": min(tools)})
+        raise ParamError(f"T{tn} isn't in the Tools tab: pick another bit", fix={"tool": min(tools)})
     tool = tools[tn]
     params = validate(mod.PARAMS, step.get("params"), units)
     # feeds left at 0 come from the tool; a job-wide stock thickness fills the op's own
@@ -1804,7 +1823,7 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
         params[mod.THICKNESS] = stock_t
     if params.get("through"):   # cut right through: the depth follows the stock
         if stock_t <= 0:
-            raise ParamError("Through stock needs the stock thickness: set it in the Stock step", fix={"goto": "stock"})
+            raise ParamError("Through stock needs the board thickness: set it on the Stock tab", fix={"goto": "stock"})
         params["depth"] = stock_t + params["breakthrough"]
 
     ctx = Ctx(tool=tool, units=units, safe_z=safe_z, clearance=clearance, direction=direction, prev=list(areas))
@@ -1828,7 +1847,7 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
             least = mod.PARAMS[mod.THICKNESS].get("min") or 0 if getattr(mod, "THICKNESS", None) else 0
             least = least / INCH if units == "in" else least
             if 0 < stock_t < least - 1e-9 and "too thin" not in str(e):   # the board is the reason, whatever the op says
-                raise ParamError(f"the {stock_t:g} {units} stock is too thin for this, it needs {least:.3g} {units} or more ({e})",
+                raise ParamError(f"The {stock_t:g} {units} board is too thin: this needs {least:.3g} {units} or more ({e})",
                                  fix={"goto": "stock"}) from e
             raise
         mx = my = 0.0   # the Origin move, and then where each copy goes
@@ -1849,7 +1868,7 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
                 if params.get("fill"):
                     sw, sd = stock_wd
                     if not (sw > 0 and sd > 0):
-                        raise ParamError("Fill the stock needs the stock width and depth: set them in the Stock step",
+                        raise ParamError("Fill the stock needs the board width and depth: set them on the Stock tab",
                                          fix={"goto": "stock"})
                     nx = int((sw - box[0] + gap + 1e-6) // bw)
                     ny = int((sd - box[1] + gap + 1e-6) // bh)
@@ -1871,12 +1890,12 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
         if slot < 0.999 and tool.kind in ("flat", "ball"):
             eased = engage.ease(sub, tool.radius, ctx.top, slot, 1.0 if units == "mm" else 1 / 25.4)
             if eased is sub and sub.moves:   # the model gave up (a step too large for its grid): say so
-                ctx.warn("full-width feed easing was skipped: this step is too large to model, so it keeps its feed")
+                ctx.warn("Feed not slowed for full-width cuts (Machine tab): this step is too big to check, so it keeps its feed")
             sub = eased
         problems = validate_moves(sub.moves, unit=1.0 if units == "mm" else 25.4)
         if problems:   # a bad toolpath is left out like any step that can't be cut (and is never kept in the cache)
             more = f" (and {len(problems) - 1} more)" if len(problems) > 1 else ""
-            raise ParamError(f"the toolpath it made can't be cut safely: {problems[0]['msg']}{more}")
+            raise ParamError(f"This step made a path that can't be cut safely, so try other settings for it ({problems[0]['msg']}{more})")
         aims = [{"z": t["z"], "polys": [[_turn(x + mx, y + my, q, dx, dy) for x, y in poly] for poly in t["polys"]]}
                 for t in ctx.targets for q, dx, dy in copies]
         hit = (list(sub.moves), (sub.x, sub.y, sub.z), list(ctx.warnings), list(ctx.notes),
@@ -1920,8 +1939,8 @@ def _step(mod, step, idx, label, tools, tp, cur, units, safe_z, clearance, direc
             small = min(len(cells), len(prev_cells))
             # a real share of both, or most of a small step (a few holes inside a pocket)
             if (both > 20 and both > 0.02 * small) or (both >= 3 and both >= 0.5 * small):
-                warnings.append(f"{label} cuts where {prev_label} already cut (about {both * CELL * CELL:.0f} mm²) - "
-                                "check the positions if that isn't meant")
+                warnings.append(f"{label} cuts over {prev_label} (about {both * CELL * CELL:.0f} mm²). "
+                                "Check the positions if you didn't mean that.")
     occupied.append((mod.META["id"], label, cells))
     tp.extend(sub)
     tp.rapid(z=safe_z)
@@ -1946,13 +1965,13 @@ def _finish(job, tp, notes, spans, areas, step_errors, targets=()):
     # the whole job once more, with the tool and spindle order: a fault here is the engine's, not a setting
     problems = validate_moves(tp.moves, unit=1.0 if job.get("units", "mm") == "mm" else 25.4, check_state=True)
     if problems:
-        raise JobError(f"internal check failed: {problems[0]['msg']}")
+        raise JobError(f"Something went wrong making the G-code. Please report it, with this: {problems[0]['msg']}")
     # work zero: with a stock size, the machine can be zeroed on its centre or another corner
     zero = job.get("zero", "front-left")
     sw, sd = float(job.get("stock_w") or 0), float(job.get("stock_d") or 0)
     if zero != "front-left":
         if not (sw > 0 and sd > 0):
-            raise JobError(f"work zero '{zero}' needs the stock width and depth (Stock step)", fix={"goto": "stock"})
+            raise JobError(f"Work zero '{zero}' needs the board width and depth (Stock tab)", fix={"goto": "stock"})
         zx, zy = anchor((0, 0, sw, sd), {"centre": "centre", "back-left": "top-left", "front-right": "bottom-right",
                                          "back-right": "top-right"}[zero])
         shift(tp, -zx, -zy)
@@ -2655,12 +2674,12 @@ def parse_points(v):
                 continue
             parts = [s for s in chunk.replace(" ", ",").split(",") if s]
             if len(parts) != 2:
-                raise ParamError(f"bad point '{chunk}' (use x,y; x,y)")
+                raise ParamError(f"Can't read '{chunk}': type points as x,y; x,y")
             pts.append((float(parts[0]), float(parts[1])))
     if not pts:
         raise ParamError("at least one point is required")
     if not all(math.isfinite(c) for p in pts for c in p):
-        raise ParamError("a point is not a finite number (NaN and infinity are not allowed)")
+        raise ParamError("a point isn't a number")
     return pts
 
 
@@ -2698,18 +2717,18 @@ def _coerce(name, spec, v):
         if t in NUMERIC:
             v = float(v)
             if not math.isfinite(v):
-                raise ParamError(f"{label}: '{v}' is not a finite number (NaN and infinity are not allowed)")
+                raise ParamError(f"{label}: '{v}' isn't a number")
         elif t == "int":
             f = float(v)
             if not math.isfinite(f):
-                raise ParamError(f"{label}: '{v}' is not a finite number (NaN and infinity are not allowed)")
+                raise ParamError(f"{label}: '{v}' isn't a number")
             v = int(f)
         elif t == "bool":
             v = v in (True, 1, "1", "true", "True", "on", "yes")
         elif t == "choice":
             v = str(v)
             if v not in spec["options"]:
-                raise ParamError(f"{label}: '{v}' is not one of {spec['options']}")
+                raise ParamError(f"{label}: '{v}' isn't one of the choices ({', '.join(map(str, spec['options']))})")
         elif t == "points":
             v = parse_points(v)
         elif t in ("text", "longtext"):
@@ -2888,9 +2907,12 @@ _REGISTRY = {}
 ANCHORS = ["as set", "centre", "bottom-left", "bottom-right", "top-left", "top-right",
            "bottom-centre", "top-centre", "left-centre", "right-centre"]
 PLACED = {"when": {"place": ANCHORS[1:]}}
+# the words the page shows for them (the values above stay, so saved jobs keep working)
+LABELS = {"as set": "fields below", "centre": "center", "bottom-centre": "bottom-center", "top-centre": "top-center",
+          "left-centre": "left-center", "right-centre": "right-center"}
 PLACE = {
-    "place": {"type": "choice", "label": "Origin", "default": "as set", "options": ANCHORS,
-              "help": "as set = where the fields below put it; otherwise that point of the cut's outline goes to Place X/Y"},
+    "place": {"type": "choice", "label": "Place by", "default": "as set", "options": ANCHORS, "labels": LABELS,
+              "help": "fields below: the cut goes where its own fields put it. Any other: that point of the cut goes to Place X / Y."},
     "place_x": {"type": "length", "label": "Place X", "default": 0, **PLACED},
     "place_y": {"type": "length", "label": "Place Y", "default": 0, **PLACED},
 }
@@ -2910,9 +2932,9 @@ COPIES = {
                  "help": "the step repeated side by side"},
     "copies_y": {"type": "int", "label": "Copies up (Y)", "default": 1, "min": 1, "max": 100},
     "copy_gap": {"type": "length", "label": "Gap between copies", "default": 5, "min": 0,
-                 "help": "between the cuts of neighbouring copies (bit width included)"},
+                 "help": "between the cuts of neighboring copies (bit width included)"},
     "fill": {"type": "bool", "label": "Fill the stock", "default": False,
-             "help": "as many copies as fit on the stock (Stock step) from where this one is; put it in a corner with Origin"},
+             "help": "as many copies as fit on the stock (Stock tab) from where this one is; put it in a corner with Place by"},
     "fill_mode": {"type": "choice", "label": "Fill with", "default": "boxes", "when": {"fill": [True]},
                   "options": ["boxes", "tight", "tight, may turn 90°"],
                   "help": "boxes: a plain grid. tight: rows slide into each other's gaps, every other row may turn 180° "
@@ -2991,7 +3013,9 @@ def tool_feed(key, spec):
     """'feed' / 'plunge' fields may be left at 0 to use the step tool's feeds (Tools)."""
     if spec.get("type") == "feed" and key in ("feed", "plunge"):
         spec = {**spec, "default": 0, "min": 0, "tool_feed": True,
-                "help": ((spec.get("help") + "; ") if spec.get("help") else "") + "0 = the tool's"}
+                "help": ((spec.get("help") + "; ") if spec.get("help") else "") +
+                        ("0 = use the bit's plunge feed from the Tools tab." if "plunge" in spec.get("label", "").lower()
+                         else "0 = use the bit's feed from the Tools tab.")}
     return spec
 
 
@@ -3024,8 +3048,8 @@ WASTE = 1.3                # lumber bought per lumber used, for the board-feet n
 
 PINS = {
     "pins": {"type": "bool", "label": "Flip pins", "default": True,
-             "help": "two dowel holes outside the part, through into the spoilboard; flip the stock left to right onto "
-                     "dowels in them for the second side"},
+             "help": "Two dowel holes outside the part, into the spoilboard, so you can flip the board left to right "
+                     "onto dowels and line it up for side 2."},
     "pin_d": {"type": "length", "label": "Flip pin Ø", "default": 8, "min": 3, "when": {"pins": [True]}},
     "pin_off": {"type": "length", "label": "Pins out from the part", "default": 15, "min": 5, "when": {"pins": [True]},
                 "help": "from the part's side to the pin's edge"},
@@ -3108,7 +3132,7 @@ def deg(a):
 
 def depth(default=3.0):
     return {"depth": {"type": "length", "label": "Depth", "default": default, "min": 0.001},
-            "stepdown": {"type": "length", "label": "Max stepdown", "default": 1.5, "min": 0.01}}
+            "stepdown": {"type": "length", "label": "Depth per pass", "default": 1.5, "min": 0.01}}
 
 
 def feeds(feed=1000, plunge=300):
@@ -3118,24 +3142,24 @@ def feeds(feed=1000, plunge=300):
 
 def stepover(default=45, max_=90):
     return {"stepover": {"type": "percent", "label": "Stepover", "default": default,
-                         "min": 5, "max": max_, "help": "% of tool diameter"}}
+                         "min": 5, "max": max_, "help": "Sideways step between passes, as % of the bit width."}}
 
 
 DIRECTION = {"direction": {"type": "choice", "label": "Cut direction", "default": "auto",
                            "options": ["auto", "climb", "conventional"],
-                           "help": "auto = the Machine setting (gear)"}}
+                           "help": "auto = use the Machine tab setting."}}
 
 RAMP = {"ramp_angle": {"type": "angle", "label": "Ramp angle", "default": 3, "min": 0, "max": 30,
-                       "help": "slope for ramp and helix entries"}}
+                       "help": "How steeply the bit slopes or spirals down into the cut."}}
 
 FINISH = {"finish": {"type": "length", "label": "Finish allowance", "default": 0, "min": 0,
-                     "help": "0 = off. Roughs this far from the wall, then one light wall pass"}}
+                     "help": "Leaves this much on the walls, then takes one light final pass. 0 = off."}}
 
 
 def entry(*options):
     return {"entry": {"type": "choice", "label": "Entry", "default": "auto",
                       "options": ["auto", *options],
-                      "help": "auto = plunge only if the tool is center-cutting"}}
+                      "help": "auto = straight down if the bit can, otherwise ramp or spiral in."}}
 
 
 def climb(p, ctx):
@@ -3150,7 +3174,7 @@ def pick_entry(p, ctx, prefer, safe):
     if e == "auto":
         e = safe if prefer == "plunge" and not ctx.tool.center_cut else prefer
     if e == "plunge" and not ctx.tool.center_cut:
-        ctx.warn("plunge entry with a tool marked not center-cutting")
+        ctx.warn("Entry is set to plunge, but this bit is marked as one that can't go straight down")
     return e
 </script>
 <script type="text/x-python" data-path="cheeseshop/ops/_contour.py">
@@ -3538,7 +3562,7 @@ def pick(r, key=None):
     files = r["files"]
     if key is None:
         if len(files) != 1:
-            raise ParamError(f"expected one file, the generator made {len(files)}")
+            raise ParamError(f"Something went wrong making this step. Please report it, with this: expected one file, the generator made {len(files)}")
         return files[0]
     for f in files:
         if key in f["name"]:
@@ -3587,7 +3611,7 @@ def _parse(text, ctx, dx, dy, safe_above):
             if gv in (0, 1, 2, 3):
                 g = int(gv)
             elif gv == 20:
-                raise ParamError("the generator wrote inches (G20); Cheese Shop expects mm from it")
+                raise ParamError("Something went wrong making this step. Please report it, with this: the generator wrote inches (G20)")
         if "F" in w:
             f = w["F"]
         if not any(k in w for k in "XYZ"):
@@ -3603,7 +3627,7 @@ def _parse(text, ctx, dx, dy, safe_above):
             tp.feed(nx, ny, nz, f=f or 100.0)
         else:
             if "I" not in w and "J" not in w:
-                raise ParamError("arc without I/J in generated G-code")
+                raise ParamError("Something went wrong making this step. Please report it, with this: an arc without I/J")
             tp.arc(nx, ny, w.get("I", 0.0), w.get("J", 0.0), g == 2, f or 100.0, z=nz)
         x, y, z = nx, ny, nz
     tp.rapid(z=ctx.safe_z)
@@ -4569,7 +4593,7 @@ FIELDS = {
     "text": {"type": "longtext", "label": "Text", "default": "Cheese Shop",
              "help": "new lines start new lines of lettering"},
     "font": {"type": "font", "label": "Font", "default": DEFAULT_FONT,
-             "help": "about 2,000 open-licensed families, single-line engraving fonts, or your own TTF / OTF"},
+             "help": "About 2,000 free fonts, single-line engraving fonts, or your own font file (TTF / OTF)."},
     "fontWeight": {"type": "int", "label": "Weight", "default": 400, "min": 100, "max": 900,
                    "help": "100 thin to 900 black; the nearest the font has is used"},
     "italic": {"type": "bool", "label": "Italic", "default": False},
@@ -4579,9 +4603,11 @@ FIELDS = {
                  "help": "added between letters; keep 0 for joined script faces"},
     "lineSpacing": {"type": "number", "label": "Line spacing", "default": 1, "min": 0.3, "max": 5,
                     "help": "1 = the font's own spacing"},
-    "align": {"type": "choice", "label": "Align lines", "default": "centre", "options": ["centre", "left", "right"]},
-    "vAlign": {"type": "choice", "label": "Centre Y is", "default": "centre", "options": ["centre", "baseline", "top"],
-               "help": "centre = middle of the capitals; baseline = the line the first row sits on"},
+    "align": {"type": "choice", "label": "Align lines", "default": "centre", "options": ["centre", "left", "right"],
+              "labels": {"centre": "center"}},
+    "vAlign": {"type": "choice", "label": "Text sits on", "default": "centre", "options": ["centre", "baseline", "top"],
+               "labels": {"centre": "center"},
+               "help": "Where Center Y is on the text: the middle of the capitals, the line the first row stands on, or the top."},
     "kerning": {"type": "bool", "label": "Kerning", "default": True},
     "ligatures": {"type": "bool", "label": "Ligatures", "default": True},
     "contextual": {"type": "bool", "label": "Contextual alternates", "default": True,
@@ -4589,25 +4615,25 @@ FIELDS = {
     "swash": {"type": "bool", "label": "Swashes", "default": False, "help": "flourished letters, where the font has them"},
     "salt": {"type": "bool", "label": "Stylistic alternates", "default": False},
     "ss": {"type": "int", "label": "Stylistic set", "default": 0, "min": 0, "max": 20, "help": "0 = none; 1 to 20 where the font has them"},
-    "features": {"type": "text", "label": "More OpenType features", "default": "",
-                 "help": "e.g. dlig, onum, cv02=3 (outline fonts)"},
+    "features": {"type": "text", "label": "Font feature codes (advanced)", "default": "",
+                 "help": "Extra OpenType codes for outline fonts, e.g. dlig, onum, cv02=3. Leave empty if unsure."},
     "layout": {"type": "choice", "label": "Text follows", "default": "straight", "options": LAYOUTS},
     "radius": {"type": "length", "label": "Radius", "default": 50, "min": 1, "when": {"layout": ["circle", "polygon"]}},
     "shapeW": {"type": "length", "label": "Shape width", "default": 140, "min": 1, "when": {"layout": ["ellipse", "rectangle"]}},
     "shapeH": {"type": "length", "label": "Shape height", "default": 70, "min": 1, "when": {"layout": ["ellipse", "rectangle"]}},
     "corner": {"type": "length", "label": "Corner radius", "default": 10, "min": 0, "when": {"layout": ["rectangle"]}},
     "sides": {"type": "int", "label": "Sides", "default": 6, "min": 3, "max": 24, "when": {"layout": ["polygon"]}},
-    "at": {"type": "angle", "label": "Text centred at", "default": 90, "when": {"layout": CLOSED},
+    "at": {"type": "angle", "label": "Text centered at", "default": 90, "when": {"layout": CLOSED},
            "help": "degrees round the shape: 90 = top, 270 = bottom, 0 = right"},
     "direction": {"type": "choice", "label": "Reading", "default": "clockwise", "options": ["clockwise", "anticlockwise"],
                   "when": {"layout": CLOSED},
-                  "help": "clockwise: letters stand on the outside (tops of rings); anticlockwise: they hang inside, "
+                  "help": "clockwise: letters stand on the outside (tops of rings); counterclockwise: they hang inside, "
                           "upright along the bottom"},
     "waveAmp": {"type": "length", "label": "Wave height", "default": 6, "min": 0, "when": {"layout": ["wave"]}},
     "waveLen": {"type": "length", "label": "Wave length", "default": 80, "min": 5, "when": {"layout": ["wave"]}},
     "guide": {"type": "file", "label": "Guide line (SVG / DXF)", "default": "", "accept": ".svg,.dxf",
-              "when": {"layout": ["own line"]}, "help": "the longest line or shape in the file; it is centred on Centre X / Y"},
-    "guideAt": {"type": "percent", "label": "Text centred at", "default": 50, "min": 0, "max": 100,
+              "when": {"layout": ["own line"]}, "help": "the longest line or shape in the file; it is centered on Center X / Y"},
+    "guideAt": {"type": "percent", "label": "Text centered at", "default": 50, "min": 0, "max": 100,
                 "when": {"layout": ["own line"]}, "help": "% along the line"},
     "flip": {"type": "bool", "label": "Run the line the other way", "default": False, "when": {"layout": ["own line"]}},
     "guideOffset": {"type": "length", "label": "Lift off the line", "default": 0, "when": {"layout": CURVED},
@@ -5244,23 +5270,22 @@ from ._contour import Loop
 ADAPTIVE = "adaptive (light, deep)"
 TROCHOIDAL = "trochoidal (loops, deep)"
 PATTERN = {"pattern": {"type": "choice", "label": "Pattern", "default": "offset", "options": ["offset", ADAPTIVE, TROCHOIDAL],
-                       "help": "offset = rings at the stepover, the usual stepdown; adaptive = a narrow middle first, then thin "
-                               "rings at a deep stepdown; trochoidal = small loops that creep along at a deep stepdown, the "
-                               "bit never buried (least load on the bit, best in hard wood, aluminium and plastics)"},
+                       "help": "offset: rings at the stepover, normal depth per pass. adaptive and trochoidal: thin cuts "
+                               "taken deep, easiest on the bit; best in hardwood, aluminum and plastic."},
            "adaptive_stepover": {"type": "percent", "label": "Adaptive stepover", "default": 15, "min": 3, "max": 40,
-                                 "when": {"pattern": [ADAPTIVE]}, "adv": True, "help": "% of the tool diameter per ring"},
+                                 "when": {"pattern": [ADAPTIVE]}, "adv": True, "help": "% of the bit width per ring"},
            "troch_loop": {"type": "percent", "label": "Loop width", "default": 60, "min": 10, "max": 100,
                           "when": {"pattern": [TROCHOIDAL]}, "adv": True,
-                          "help": "% of the tool diameter: how wide each loop is (the slot it cuts is the bit plus this)"},
+                          "help": "How wide each loop is, as % of the bit width (the slot is the bit plus this)."},
            "troch_step": {"type": "percent", "label": "Step per loop", "default": 10, "min": 2, "max": 40,
                           "when": {"pattern": [TROCHOIDAL]}, "adv": True,
-                          "help": "% of the tool diameter the loop moves on at each turn: the most new wood the bit takes"},
-           "adaptive_stepdown": {"type": "length", "label": "Deep stepdown", "default": 12, "min": 0.1,
+                          "help": "How far each loop moves on, as % of the bit width: the most new wood the bit takes."},
+           "adaptive_stepdown": {"type": "length", "label": "Deep depth per pass", "default": 12, "min": 0.1,
                                  "when": {"pattern": [ADAPTIVE, TROCHOIDAL]}, "adv": True,
                                  "help": "how deep the thin rings or loops go at once; keep it under the bit's cutting length"}}
 DOGBONE = {"dogbone": {"type": "choice", "label": "Corners", "default": "round", "options": ["round", "dogbone", "T-bone"],
-                       "help": "round = the bit's radius stays in inside corners; dogbone / T-bone = the bit runs into "
-                               "each corner so a square part fits (T-bone: along the longer side, less visible)"}}
+                       "help": "round: inside corners keep the bit's curve. dogbone / T-bone: the bit cuts into each corner "
+                               "so a square part fits (T-bone cuts along the longer side, less visible)."}}
 REST = {"rest": {"type": "length", "label": "Rest: bigger bit Ø", "default": 0, "min": 0,
                  "help": "0 = clear it all; else only what a bit this size (an earlier step) couldn't reach"},
         "rest_prev": {"type": "bool", "label": "Rest: only what earlier steps left", "default": False,
@@ -5508,7 +5533,7 @@ def run(tp, ctx, q, p, depth, *, finish=0.0, dogbone="round", rest=0.0, dogbone_
             ctx.warn("no earlier step reaches this depth here: the whole pocket is cleared")
     data = call(q, ctx, p, finish, dogbone, rest, adaptive, dogbone_in, trochoid)
     if not data["comps"]:
-        raise ParamError("nothing to pocket")
+        raise ParamError("Nothing to pocket: the shape is smaller than the bit")
     if data.get("region"):
         ctx.targets.append({"polys": data["region"], "z": ctx.top - depth})
     cut(tp, ctx, data, p, depth, p["stepdown"], p["feed"], p["plunge"], p.get("ramp_angle", 3), adaptive,
@@ -5575,7 +5600,7 @@ OFF = {"when": {"through": [False]}}
 
 FIELDS = {
     "through": {"type": "bool", "label": "Through stock", "default": False,
-                "help": "depth = the stock thickness (Stock step) + breakthrough"},
+                "help": "Cut all the way through the board: the depth is the Stock tab thickness plus Breakthrough."},
     "breakthrough": {"type": "length", "label": "Breakthrough", "default": 0.5, "min": 0, **ON,
                      "help": "how far past the stock bottom (into the spoilboard)"},
 }
@@ -5597,15 +5622,15 @@ from ..core.paths import z_levels, approach, arc_by_angle
 from . import _common as c
 
 META = {"id": "path.arc", "name": "Arc / circle groove", "category": "Slots",
-        "blurb": "The tool runs along an arc or full circle",
-        "description": "Tool center follows an arc. Angles: 0 = +X, positive sweep = "
-                       "counterclockwise. Sweep 360 cuts a full ring. Ramp entry slopes down "
-                       "along the arc instead of plunging."}
+        "blurb": "A groove along an arc or a full circle",
+        "description": "The bit's center follows an arc. Angles: 0° is to the right, and a positive sweep goes "
+                       "counterclockwise; a sweep of 360 cuts a full ring. Ramp entry slopes down along the arc "
+                       "instead of going straight down."}
 
 PARAMS = {
     "cx": {"type": "length", "label": "Center X", "default": 50},
     "cy": {"type": "length", "label": "Center Y", "default": 50},
-    "diameter": {"type": "length", "label": "Arc dia", "default": 40, "min": 0.01,
+    "diameter": {"type": "length", "label": "Arc Ø", "default": 40, "min": 0.01,
                  "help": "of the tool center path"},
     "start": {"type": "angle", "label": "Start angle", "default": 0},
     "sweep": {"type": "angle", "label": "Sweep", "default": 90, "min": -360, "max": 360},
@@ -5650,8 +5675,8 @@ from .ruler import check_marks
 
 META = {"id": "engrave.bezel", "name": "Dial / bezel ticks", "category": "Engraving",
         "blurb": "Tick marks around a circle",
-        "description": "Radial graduation marks around a center, with long ticks every Nth "
-                       "mark. Tool center runs on the lines; use a V-bit or small end mill."}
+        "description": "Tick marks around a circle, with a long tick every few. The bit's center runs on the lines: "
+                       "use a V-bit or a small end mill."}
 
 PARAMS = {
     "cx": {"type": "length", "label": "Center X", "default": 50},
@@ -5666,7 +5691,7 @@ PARAMS = {
     "major_len": {"type": "length", "label": "Long tick", "default": 6, "min": 0.01},
     "outward": {"type": "bool", "label": "Ticks point outward", "default": True},
     "depth": {"type": "length", "label": "Depth", "default": 0.3, "min": 0.001},
-    "stepdown": {"type": "length", "label": "Max stepdown", "default": 0.3, "min": 0.01},
+    "stepdown": {"type": "length", "label": "Depth per pass", "default": 0.3, "min": 0.01},
     "feed": {"type": "feed", "label": "Feed", "default": 600, "min": 1},
     "plunge": {"type": "feed", "label": "Plunge feed", "default": 150, "min": 1},
 }
@@ -5706,13 +5731,13 @@ from ..core.schema import ParamError
 
 META = {"id": "drill.boltcircle", "name": "Bolt circle", "category": "Holes",
         "blurb": "Evenly spaced holes on a circle",
-        "description": "Evenly spaced holes on a circle. First hole at the start angle "
-                       "(0 = +X, counterclockwise)."}
+        "description": "Evenly spaced holes on a circle. The first hole is at the start angle: 0° is to the right, "
+                       "and angles go counterclockwise."}
 
 PARAMS = {
     "cx": {"type": "length", "label": "Center X", "default": 50},
     "cy": {"type": "length", "label": "Center Y", "default": 50},
-    "circle": {"type": "length", "label": "Circle dia", "default": 60, "min": 0.01},
+    "circle": {"type": "length", "label": "Circle Ø", "default": 60, "min": 0.01},
     "count": {"type": "int", "label": "Holes", "default": 6, "min": 1, "max": 360},
     "start": {"type": "angle", "label": "Start angle", "default": 0},
     "span": {"type": "angle", "label": "Span", "default": 360, "min": 0.01, "max": 360,
@@ -5745,11 +5770,9 @@ from . import _common as c
 
 META = {"id": "box.panels", "name": "Box panels", "category": "Projects",
         "blurb": "Six box panels nested on one sheet",
-        "description": "The six panels of a box (outside size), nested on a sheet: rabbet or butt "
-                       "joints, holding tabs, profile cut to the exact finished size. Rabbets can be "
-                       "cleared with a bigger bit: add a step set to 'rabbets (bit 1)' and a step set "
-                       "to 'profiles (bit 2)', each with its own tool. From the 2-bit box panel "
-                       "generator."}
+        "description": "The six panels of a box (outside size), nested on a sheet, with rabbet or butt joints and "
+                       "holding tabs, cut to the exact finished size. To clear the rabbets with a bigger bit, add a "
+                       "step set to 'rabbets (bit 1)' and a step set to 'profiles (bit 2)', each with its own bit."}
 
 PANELS = ("top", "bottom", "front", "back", "left", "right")
 SAFE = 5  # the engine's own retract height
@@ -5782,11 +5805,11 @@ PARAMS = {
     "tabWidth": {"type": "length", "label": "Tab length", "default": 6, "min": 0.1},
     "tabHeight": {"type": "length", "label": "Tab height", "default": 1.5, "min": 0.1},
     "profileBit": {"type": "length", "label": "Profile bit Ø", "default": 3.175, "min": 0.1,
-                   "help": "planned for by a rabbets step; a profiles step uses its own tool"},
+                   "help": "The bit the profiles step will use. A rabbets step plans for it; a profiles step uses its own bit."},
     "rabbetBit": {"type": "length", "label": "Rabbet bit Ø", "default": 6.35, "min": 0.1,
-                  "help": "planned for by a profiles step; a rabbets step uses its own tool"},
+                  "help": "The bit the rabbets step will use. A profiles step plans for it; a rabbets step uses its own bit."},
     "passDepth": {"type": "length", "label": "Profile depth per pass", "default": 1, "min": 0.05,
-                  "help": "about 1 mm for a 1/8 in bit in plywood; the old 0.3 took hours"},
+                  "help": "About 1 mm for a 1/8 in bit in plywood."},
     "rbPassDepth": {"type": "length", "label": "Rabbet depth per pass", "default": 1, "min": 0.05},
     "cutThrough": {"type": "length", "label": "Cut-through", "default": 0.2, "min": 0, "max": 2},
     **c.DIRECTION,
@@ -5820,7 +5843,7 @@ def generate(p, ctx):
     q.update(plungeFeed=p["plunge"], spindle=ctx.tool.rpm, rbSpindle=ctx.tool.rpm)
     cut = p["cut"]
     if cut != "everything" and not p["rabbetOn"]:
-        raise ParamError("rabbets are off, so there is one file only: set 'This step cuts' to everything",
+        raise ParamError("Rabbets are off, so there is nothing to split: set 'This step cuts' to everything",
                          fix={"set": {"cut": "everything"}})
     if cut == "everything":
         q.update(toolDia=d, rbToolOn=False, rbToolDia=d)
@@ -5851,10 +5874,8 @@ from . import _engine as E
 
 META = {"id": "box.vmitre", "name": "V-bit mitre box", "category": "Projects",
         "blurb": "Box panels with mitred edges, cut by V-bit",
-        "description": "Box panels with a 45° mitre on every edge, cut round each panel with a 90° "
-                       "V-bit from the sheet's top (inside) face. A bit smaller than the groove steps "
-                       "the waste out in loops. Onion skin or holding tabs. From the V-bit mitre box "
-                       "generator."}
+        "description": "Box panels with 45° mitred edges, cut around each panel with a 90° V-bit from the sheet's top "
+                       "(inside) face. The panels are held by a thin skin or by tabs."}
 
 PANELS = ("top", "bottom", "front", "back", "left", "right")
 SAFE = 5  # the engine's own retract height
@@ -5881,7 +5902,7 @@ PARAMS = {
     "tabHeight": {"type": "length", "label": "Tab height", "default": 1, "min": 0.1},
     "cutThrough": {"type": "length", "label": "Cut-through", "default": 0.2, "min": 0, "max": 2},
     "tipFlat": {"type": "length", "label": "Bit tip flat", "default": 0, "min": 0},
-    "stepDown": {"type": "length", "label": "Step-down", "default": 1, "min": 0.05},
+    "stepDown": {"type": "length", "label": "Depth per pass", "default": 1, "min": 0.05},
     "springOn": {"type": "bool", "label": "Spring pass", "default": True, "help": "repeats the last depth once"},
     "feed": {"type": "feed", "label": "Feed", "default": 800, "min": 1},
     "plunge": {"type": "feed", "label": "Plunge feed", "default": 200, "min": 1},
@@ -5915,19 +5936,18 @@ from . import _common as c
 
 META = {"id": "pocket.counterbore", "name": "Counterbore", "category": "Holes",
         "blurb": "Screw-head recess plus through hole",
-        "description": "Counterbore plus through hole at each point, with one end mill. "
-                       "Defaults fit an M6 socket head cap screw. Both diameters must be "
-                       "larger than the tool."}
+        "description": "A screw-head recess and a through hole at each point, cut with one end mill. The "
+                       "defaults fit an M6 socket head cap screw. Both sizes must be bigger than the bit."}
 
 PARAMS = {
     "points": {"type": "points", "label": "Hole centers", "default": "20,20; 60,20",
                "help": "x,y pairs separated by ;"},
-    "cb_dia": {"type": "length", "label": "Counterbore dia", "default": 11, "min": 0.01},
+    "cb_dia": {"type": "length", "label": "Counterbore Ø", "default": 11, "min": 0.01},
     "cb_depth": {"type": "length", "label": "Counterbore depth", "default": 6.5, "min": 0.001},
-    "hole_dia": {"type": "length", "label": "Hole dia", "default": 6.6, "min": 0.01},
+    "hole_dia": {"type": "length", "label": "Hole Ø", "default": 6.6, "min": 0.01},
     "hole_depth": {"type": "length", "label": "Total depth", "default": 15, "min": 0.001,
                    "help": "from stock top"},
-    "stepdown": {"type": "length", "label": "Max stepdown", "default": 1.5, "min": 0.01},
+    "stepdown": {"type": "length", "label": "Depth per pass", "default": 1.5, "min": 0.01},
     "pattern": pocket_circle.PARAMS["pattern"],
     **c.stepover(40, 90),
     **c.feeds(600, 200),
@@ -5978,7 +5998,7 @@ PARAMS = {
     "shape": {"type": "choice", "label": "Shape", "default": "dome", "options": ["dome", "dish"]},
     "tip": {"type": "choice", "label": "Bit end", "default": "flat", "options": ["flat", "ball"],
             "help": "ball gives a smoother surface with fewer steps"},
-    "stepdown": {"type": "length", "label": "Max stepdown", "default": 1.5, "min": 0.01},
+    "stepdown": {"type": "length", "label": "Depth per pass", "default": 1.5, "min": 0.01},
     "stepover": {"type": "percent", "label": "Rough stepover", "default": 40, "min": 5, "max": 90,
                  "help": "% of tool diameter"},
     "finish_stepover": {"type": "percent", "label": "Finish stepover", "default": 8, "min": 1,
@@ -6062,7 +6082,7 @@ def generate(p, ctx):
         raise ParamError(f"area is smaller than the {ctx.tool.diameter:g} tool", fix={"bit_under": p["diameter"]})
     if p["tip"] == "ball" and getattr(ctx.tool, "kind", "flat") != "ball":
         # computed for a ball, cut with a flat end mill, the bit's corners would dig in: plan for a flat
-        ctx.warn(f"Bit end is ball but T{ctx.tool.number} is a {getattr(ctx.tool, 'kind', 'flat')} bit: computed as flat",
+        ctx.warn(f"Bit end is ball but T{ctx.tool.number} is a {getattr(ctx.tool, 'kind', 'flat')} bit: cut as for a flat bit",
                  {"set": {"tip": "flat"}})
         p = {**p, "tip": "flat"}
     elif p["tip"] == "flat" and getattr(ctx.tool, "kind", "flat") == "ball":
@@ -6074,7 +6094,7 @@ def generate(p, ctx):
     cw = not c.climb(p, ctx)
     outward = p["shape"] == "dome"  # start where the surface is highest: no plunge needed
     if not outward and not ctx.tool.center_cut:
-        ctx.warn("dish ends at the center; the last turns cut with the bit's center")
+        ctx.warn("The dish comes to a point in the middle, so the last turns cut with the bit's center")
 
     deepest = min(tip(0.0), tip(R))
     top = ctx.top
@@ -6101,8 +6121,7 @@ from . import _through
 
 META = {"id": "drill.points", "name": "Drill holes", "category": "Holes",
         "blurb": "Drill at a list of points",
-        "description": "Straight or peck drilling at a list of points. "
-                       "Cycles are expanded into G0/G1, so it runs on GRBL too."}
+        "description": "Drill holes at the points you list, straight down or in pecks. Works on every controller, GRBL too."}
 
 PARAMS = {
     "points": {"type": "points", "label": "Hole locations", "default": "10,10; 50,10; 90,10",
@@ -6195,9 +6214,8 @@ from .drill import PARAMS as DRILL, drill_at, shortest
 
 META = {"id": "drill.grid", "name": "Drill grid", "category": "Holes",
         "blurb": "Holes in rows and columns",
-        "description": "Holes on a rectangular grid inside an area, drilled row by row (or column by "
-                       "column) in a serpentine so the tool never travels back across the work. Same "
-                       "drilling as Drill holes: optional pecking and dwell."}
+        "description": "Holes in rows and columns inside an area. The bit goes back and forth so it never travels "
+                       "back across the work. Drills like Drill holes, with pecking and a pause if you want them."}
 
 ROUTES = ["rows", "columns", "shortest path"]
 
@@ -6209,13 +6227,13 @@ PARAMS = {
     "spacing_x": {"type": "length", "label": "Spacing X", "default": 20, "min": 0.01},
     "spacing_y": {"type": "length", "label": "Spacing Y", "default": 20, "min": 0.01},
     "margin": {"type": "length", "label": "Edge margin", "default": 10, "min": 0,
-               "help": "no hole centre closer than this to the area edge"},
+               "help": "no hole center closer than this to the area edge"},
     "align": {"type": "choice", "label": "Grid", "default": "centred", "options": ["centred", "from corner"],
-              "help": "centred spreads the leftover evenly on both sides"},
+              "help": "centered spreads the leftover evenly on both sides"},
     **{k: v for k, v in DRILL.items() if k not in ("points", "order")},
     # its own key, not Drill holes' "order": a remembered "as listed" from before can't break a job
     "route": {"type": "choice", "label": "Drill order", "default": "rows", "options": ROUTES,
-              "help": "rows / columns = serpentine along X / along Y"},
+              "help": "rows: back and forth along X. columns: back and forth along Y."},
 }
 
 
@@ -6264,12 +6282,11 @@ from . import _pocket as PK
 
 META = {"id": "marine.dropboards", "name": "Drop-board set (companionway)", "category": "Boat Shop",
         "blurb": "Companionway washboards: tapered, ship-lap joints, vents",
-        "description": "A set of companionway drop boards (washboards) sized from the opening: top and bottom width, "
-                       "height and how many boards, with a clearance each side. Ship-lap joints (two sides): side 1, "
-                       "front up, rabbets the top edges, cuts the vent slots in the top board and drills flip pins; "
-                       "flip left to right onto the pins; side 2, back up, rabbets the bottom edges and cuts the "
-                       "boards out. Square edges: one side. The boards are laid out one above the other in the order "
-                       "they go in, bottom board nearest you."}
+        "description": "Companionway drop boards sized to your opening, with ship-lap or square joints and vent slots. "
+                       "Ship-lap is cut from two sides: side 1 front up (top edges, vent slots, flip pins), then flip the "
+                       "board left to right onto the pins for side 2 (bottom edges, then the boards are cut out). "
+                       "Square edges are cut from one side. The boards are laid out in the order they go in, "
+                       "bottom board nearest you."}
 
 THICKNESS = "thickness"
 LAP = "ship-lap"
@@ -6290,7 +6307,7 @@ PARAMS = {
                "help": "sill to the top of the opening (under the hatch)"},
     "boards": {"type": "int", "label": "Boards", "default": 3, "min": 1, "max": 8},
     "thickness": {"type": "length", "label": "Board thickness", "default": 22, "min": 6,
-                  "help": "the slides' groove width less a little; the Stock step's thickness when it is set"},
+                  "help": "A little less than the groove the boards slide in. The Stock tab thickness, when it is set."},
     "clearance": {"type": "length", "label": "Side clearance", "default": 1.5, "min": 0,
                   "help": "taken off each side so the boards slide in when wet"},
     "lap": {"type": "length", "label": "Lap height", "default": 12, "min": 0.5, "when": SHIPLAP,
@@ -6303,7 +6320,7 @@ PARAMS = {
     **B.pin_fields({"joint": [LAP], "side": [FRONT]}),
     "tabs": {"type": "int", "label": "Tabs per board", "default": 4, "min": 0, "max": 20},
     "breakthrough": {"type": "length", "label": "Breakthrough", "default": 0.5, "min": 0},
-    "stepdown": {"type": "length", "label": "Max stepdown", "default": 4, "min": 0.01},
+    "stepdown": {"type": "length", "label": "Depth per pass", "default": 4, "min": 0.01},
     **PK.PATTERN,
     **c.stepover(45, 90),
     **c.feeds(1000, 300),
@@ -6483,11 +6500,11 @@ from . import _pocket as PK
 
 META = {"id": "marine.grate", "name": "Grate (cockpit / shower)", "category": "Boat Shop",
         "blurb": "Teak cockpit or shower grate: strips, square openings, solid frame",
-        "description": "A grate of strips with square openings in a solid frame, cut from a glued-up slab. "
-                       "One side: the openings go right through, flat on top. Two sides: side 1 channels along Y "
-                       "and flip pins, flip left to right onto the pins, side 2 channels across X (they meet in "
-                       "square holes, the classic half-lap look), then the cut-out. Strips are spread evenly to fit, "
-                       "so set the strip width and the gap you'd like and the gap comes out a little different."}
+        "description": "A cockpit or shower grate: strips with square openings in a solid frame, cut from one or two sides "
+                       "of a glued-up slab. One side: the openings go right through. Two sides: side 1 cuts the grooves "
+                       "along Y and the flip pins; flip it left to right onto the pins; side 2 cuts the grooves across X "
+                       "(they meet in square holes, the classic look), then the cut-out. The strips are spread evenly, so "
+                       "the gap comes out a little different from the one you type."}
 
 THICKNESS = "thickness"
 ONE = "one side: openings through"
@@ -6502,7 +6519,7 @@ PARAMS = {
     "width": {"type": "length", "label": "Width (X)", "default": 600, "min": 60},
     "length": {"type": "length", "label": "Length (Y)", "default": 900, "min": 60},
     "thickness": {"type": "length", "label": "Slab thickness", "default": 28, "min": 6,
-                  "help": "5/4 teak is about 28; the Stock step's thickness when it is set"},
+                  "help": "5/4 teak is about 28; the Stock tab thickness, when it is set"},
     "corner_r": {"type": "length", "label": "Corner radius", "default": 20, "min": 0},
     "frame": {"type": "length", "label": "Frame width", "default": 50, "min": 5, "help": "solid border all round"},
     "strip": {"type": "length", "label": "Strip width", "default": 25, "min": 3},
@@ -6513,7 +6530,7 @@ PARAMS = {
     **B.pin_fields({"method": [SIDE1]}),
     "tabs": {"type": "int", "label": "Tabs", "default": 8, "min": 0, "max": 30, "when": CUTS},
     "breakthrough": {"type": "length", "label": "Breakthrough", "default": 0.5, "min": 0},
-    "stepdown": {"type": "length", "label": "Max stepdown", "default": 4, "min": 0.01},
+    "stepdown": {"type": "length", "label": "Depth per pass", "default": 4, "min": 0.01},
     **PK.PATTERN,
     **c.stepover(45, 90),
     **c.feeds(1000, 300),
@@ -6605,8 +6622,8 @@ PARAMS = {
               "help": "center to center"},
     "layout": {"type": "choice", "label": "Pattern", "default": "rings",
                "options": ["rings", "sunflower", "hex", "square"]},
-    "hole": {"type": "length", "label": "Hole dia", "default": 3, "min": 0,
-             "help": "keeps every hole edge inside the outline"},
+    "hole": {"type": "length", "label": "Hole Ø", "default": 3, "min": 0,
+             "help": "Size of each hole. Every hole stays inside the outline."},
     **{k: v for k, v in drill.PARAMS.items() if k != "points"},
 }
 
@@ -6830,18 +6847,11 @@ from . import _guitarshapes as GS
 
 META = {"id": "guitar.electric", "name": "Electric guitar (body, neck, fretboard)", "category": "Projects",
         "blurb": "Body, neck and fretboard for a bolt-on guitar",
-        "description": "A solid electric guitar body for a bolt-on neck, the neck and its fretboard, each on its "
-                       "own blank. Work picks what this step cuts: body top (neck pocket, neck screw holes, "
-                       "humbucker routes), body back (control cavity, pot and switch holes, cover recess), the "
-                       "back and top carves (round-overs, belly cut, arm bevel, carved arch; rough with a flat "
-                       "bit, finish with a ball nose), a relief carved into the face from a picture or STL, body "
-                       "outline (one of the built-in shapes: single-cut, double-cut, offset, slab, angular, V; or your own "
-                       "SVG / DXF); neck front (truss rod channel, tuner holes), neck back carve (rough with a "
-                       "flat bit, finish with a ball nose), neck outline; fretboard radius, fret slots, dots, "
-                       "outline. Make one step, duplicate it and change Work so every size stays the same. "
-                       "Sizes follow the standard bolt-on fit (25-1/2\" scale, 56 x 76 x 16 mm pocket); the "
-                       "body shapes are generic and the headstock is original. Flip a blank over its long centreline for the "
-                       "back: the pin holes (cut with the top) line it up."}
+        "description": "Body, neck and fretboard for a bolt-on guitar, each on its own blank. Work picks what each "
+                       "step cuts: make one step, duplicate it and change Work, so every size stays the same. Carves "
+                       "are roughed with a flat bit and finished with a ball nose. Sizes follow the standard bolt-on "
+                       "fit (25-1/2\" scale, 56 x 76 x 16 mm pocket). For the back, flip the blank over its long "
+                       "center line: the pin holes cut with the top line it up."}
 
 THICKNESS = "stockT"
 
@@ -6894,14 +6904,14 @@ PARAMS = {
     "bodyLen": {"type": "length", "label": "Body length", "default": 0, "min": 0,
                 "help": "0 = the drawing's own size; else scaled to this length along the neck line"},
     "bodyJoint": {"type": "length", "label": "Neck joint inset", "default": 0,
-                  "help": "how far inside the drawing's neck end (on the centreline) the neck leaves the body"},
-    "bodyV": {"type": "length", "label": "Centreline shift", "default": 0,
-              "help": "the centreline is the drawing's middle; + moves the outline toward the bass side"},
+                  "help": "how far inside the drawing's neck end (on the center line) the neck leaves the body"},
+    "bodyV": {"type": "length", "label": "Center line shift", "default": 0,
+              "help": "the center line is the drawing's middle; + moves the outline toward the bass side"},
     "bodyMirror": {"type": "bool", "label": "Mirror drawing", "default": False, "help": "flip bass and treble"},
     "pickups": {"type": "choice", "label": "Pickups", "default": "HH", "options": ["HH", "H (bridge)", "none"],
                 "help": "humbuckers on mounting rings"},
     "bridgePU": {"type": "length", "label": "Bridge pickup from saddles", "default": 41, "min": 20,
-                 "help": "saddle line to the pickup's centre"},
+                 "help": "saddle line to the pickup's center"},
     "neckPU": {"type": "length", "label": "Neck pickup from saddles", "default": 150, "min": 60},
     "routeL": {"type": "length", "label": "Pickup route length", "default": 71, "min": 40, "help": "across the strings"},
     "routeW": {"type": "length", "label": "Pickup route width", "default": 40, "min": 15},
@@ -6911,17 +6921,16 @@ PARAMS = {
     "screwD": {"type": "length", "label": "Neck screw hole Ø", "default": 4.75, "min": 3,
                "help": "3/16\" through the body; 1-1/2\" x 2\" plate pattern"},
     "marks": {"type": "bool", "label": "Bridge marks", "default": False,
-              "help": "shallow ticks at the saddle line and the centreline, outside the bridge"},
+              "help": "shallow ticks at the saddle line and the center line, outside the bridge"},
     "spots": {"type": "choice", "label": "Cavity and contours", "default": "placed for the shape",
               "options": ["placed for the shape", "set by hand"],
-              "help": "placed: the control cavity goes in the shape's usual spot, moved and turned as little as "
-                      "needed to fit with wood round it, clear of the pickups and bridge; the arm bevel and belly "
-                      "cut go where the shape has them (none on shapes without them). By hand: the fields below"},
+              "help": "placed: the control cavity, arm bevel and belly cut go where this body shape usually has them, "
+                      "clear of the pickups and bridge. by hand: set them in the fields below."},
     "cavL": {"type": "length", "label": "Control cavity length", "default": 140, "min": 60},
     "cavW": {"type": "length", "label": "Control cavity width", "default": 70, "min": 30},
     "cavU": {"type": "length", "label": "Cavity from saddle line", "default": 40,
-             "help": "control cavity centre, + toward the tail"},
-    "cavV": {"type": "length", "label": "Cavity off centre", "default": -95, "help": "+ = bass side, - = treble"},
+             "help": "control cavity center, + toward the tail"},
+    "cavV": {"type": "length", "label": "Cavity off center", "default": -95, "help": "+ = bass side, - = treble"},
     "coverL": {"type": "length", "label": "Cover length", "default": 156, "min": 0, "help": "8 mm lip round the cavity; 0 = no cover recess"},
     "coverW": {"type": "length", "label": "Cover width", "default": 86, "min": 0},
     "coverD": {"type": "length", "label": "Cover recess depth", "default": 2.5, "min": 0.5, "help": "the cover plate's thickness"},
@@ -6953,8 +6962,8 @@ PARAMS = {
     "bellyLen": {"type": "length", "label": "Belly cut length", "default": 180, "min": 40},
     "relief": {"type": "image", "label": "Face relief (picture or STL)", "default": "", "accept": "image/*,.stl",
                "help": "carved into the top: light = the top's surface, dark = deep; an STL is read from above"},
-    "reliefU": {"type": "length", "label": "Relief from saddle line", "default": 135, "help": "its centre, + toward the tail"},
-    "reliefV": {"type": "length", "label": "Relief off centre", "default": 0, "help": "+ = bass side"},
+    "reliefU": {"type": "length", "label": "Relief from saddle line", "default": 135, "help": "its center, + toward the tail"},
+    "reliefV": {"type": "length", "label": "Relief off center", "default": 0, "help": "+ = bass side"},
     "reliefW": {"type": "length", "label": "Relief width", "default": 100, "min": 0,
                 "help": "across the picture; its height follows; 0 = an STL's own size"},
     "reliefD": {"type": "length", "label": "Relief depth", "default": 4, "min": 0, "help": "black's depth; 0 = an STL's own height"},
@@ -7000,7 +7009,7 @@ PARAMS = {
     "dotDepth": {"type": "length", "label": "Dot depth", "default": 3.0, "min": 0.5},
     # ---- cutting ----
     "pinD": {"type": "length", "label": "Flip pin Ø", "default": 6.35, "min": 3,
-             "help": "dowel pins on the centreline outside the part, through the blank into the spoilboard"},
+             "help": "dowel pins on the center line outside the part, through the blank into the spoilboard"},
     "pinSpoil": {"type": "length", "label": "Pins into spoilboard", "default": 6, "min": 0},
     "tabsOn": {"type": "bool", "label": "Holding tabs", "default": True},
     "tabs": {"type": "int", "label": "Tabs", "default": 8, "min": 2, "max": 20},
@@ -7841,7 +7850,7 @@ def generate(p, ctx):
         raise ParamError(f"the {T:g} mm blank is too thin: this part is made for {own:g} mm and is cut {deepest:g} mm deep",
                          fix={"goto": "stock"})
     if ctx.tool.radius < 0.05 and work not in ("board slots",):
-        raise ParamError("bit too small")
+        raise ParamError("The bit is too small for this part: use a bigger bit")
     if work in BODY:
         body(p, ctx, tp, sp, work, T)
     elif work in NECK:
@@ -7865,10 +7874,9 @@ from . import _pocket as PK
 
 META = {"id": "marine.ladder", "name": "Companionway ladder", "category": "Boat Shop",
         "blurb": "Stringers with housed dadoes, treads with grip grooves",
-        "description": "A companionway ladder from one sheet: two stringers (mirror images) with stopped, housed dadoes "
-                       "for level treads at the ladder's angle, ends cut level to sit on the sole and meet the top, "
-                       "and the treads (the clear width between the stringers plus both dado depths) with grip "
-                       "grooves. Rise is cabin sole to the top of the stringers; the treads split it into equal steps."}
+        "description": "A companionway ladder from one sheet: two stringers with dadoes for level treads, and the treads "
+                       "with grip grooves. Rise is from the cabin sole to the top of the stringers; the treads split it "
+                       "into equal steps."}
 
 THICKNESS = "thickness"
 PARAMS = {
@@ -7879,12 +7887,12 @@ PARAMS = {
     "angle": {"type": "angle", "label": "Ladder angle", "default": 70, "min": 45, "max": 85,
               "help": "from the sole; 65 to 75 is usual on a sailboat"},
     "steps": {"type": "int", "label": "Treads", "default": 5, "min": 1, "max": 15,
-              "help": "equal rises: the top of the stringers is one more step up"},
+              "help": "How many treads. They are spaced evenly, and the top of the stringers is one more step up."},
     "width": {"type": "length", "label": "Clear width", "default": 400, "min": 150,
               "help": "between the stringers"},
     "stringer_w": {"type": "length", "label": "Stringer width", "default": 150, "min": 50},
     "thickness": {"type": "length", "label": "Stock thickness", "default": 28, "min": 10,
-                  "help": "stringers and treads; the Stock step's thickness when it is set"},
+                  "help": "stringers and treads; the Stock tab thickness, when it is set"},
     "tread_d": {"type": "length", "label": "Tread depth", "default": 125, "min": 40},
     "dado_d": {"type": "length", "label": "Dado depth", "default": 8, "min": 2,
                "help": "into the stringer; under half its thickness"},
@@ -7898,7 +7906,7 @@ PARAMS = {
     "part_gap": {"type": "length", "label": "Gap between parts", "default": 20, "min": 3},
     "tabs": {"type": "int", "label": "Tabs per part", "default": 4, "min": 0, "max": 20},
     "breakthrough": {"type": "length", "label": "Breakthrough", "default": 0.5, "min": 0},
-    "stepdown": {"type": "length", "label": "Max stepdown", "default": 4, "min": 0.01},
+    "stepdown": {"type": "length", "label": "Depth per pass", "default": 4, "min": 0.01},
     **PK.PATTERN,
     **c.stepover(45, 90),
     **c.feeds(1000, 300),
@@ -8015,16 +8023,13 @@ from .vcarve_design import vbit_angle
 
 META = {"id": "text.lettering", "name": "Lettering", "category": "Engraving",
         "blurb": "Engrave or carve text in any font",
-        "description": "Text in a big library of fonts: script and calligraphy faces, blackletter, serif, "
-                       "sans, display and handwriting, many writing systems, single-line engraving fonts, "
-                       "or your own TTF / OTF. Kerning, ligatures and the font's swashes and alternates. "
-                       "Straight, or round a circle, ellipse, rectangle or polygon, along a wave or your "
-                       "own line. Outline fonts are V-carved, single-line fonts engraved."}
+        "description": "Carve or engrave text in any font, straight or around a shape (circle, ellipse, rectangle, "
+                       "polygon, a wave or your own line). Outline fonts are V-carved; single-line fonts are engraved."}
 
 PARAMS = {
     **L.fields(),
-    "cx": {"type": "length", "label": "Centre X", "default": 100},
-    "cy": {"type": "length", "label": "Centre Y", "default": 100},
+    "cx": {"type": "length", "label": "Center X", "default": 100},
+    "cy": {"type": "length", "label": "Center Y", "default": 100},
     "rotate": {"type": "angle", "label": "Rotate", "default": 0},
     "mirror": {"type": "bool", "label": "Mirror", "default": False, "help": "for carving the back of glass or a stamp"},
     "mode": {"type": "choice", "label": "Cut", "default": "auto", "options": ["auto", "vcarve", "engrave"],
@@ -8040,7 +8045,7 @@ PARAMS = {
     "flatClear": {"type": "bool", "label": "Clear flat areas", "default": False},
     "clearStepover": {"type": "percent", "label": "Clearing stepover", "default": 10, "min": 1, "max": 90,
                       "when": {"flatClear": [True]}},
-    "res": {"type": "length", "label": "Path resolution", "default": 0.05, "min": 0.01,
+    "res": {"type": "length", "label": "Path detail", "default": 0.05, "min": 0.01,
             "help": "finer keeps hairlines and swash tips crisp; coarser runs faster"},
     "feed": {"type": "feed", "label": "Feed", "default": 1200, "min": 1},
     "plunge": {"type": "feed", "label": "Plunge feed", "default": 400, "min": 1},
@@ -8086,14 +8091,14 @@ from . import _common as c
 
 META = {"id": "pocket.circle", "name": "Circular pocket / bore", "category": "Pockets",
         "blurb": "Clear a round recess, or bore a hole",
-        "description": "Enters at the center, then clears out to the wall. Rings: separate "
-                       "circles. Spiral: one smooth continuous path, never stops. Works as a "
-                       "helical bore when the hole is close to tool size."}
+        "description": "A round pocket or hole, cleared from the center out to the wall. Rings: separate "
+                       "circles. Spiral: one smooth path that never stops. Works as a helical bore when the "
+                       "hole is close to the bit size."}
 
 PARAMS = {
     "cx": {"type": "length", "label": "Center X", "default": 0},
     "cy": {"type": "length", "label": "Center Y", "default": 0},
-    "diameter": {"type": "length", "label": "Hole diameter", "default": 20, "min": 0.01},
+    "diameter": {"type": "length", "label": "Hole Ø", "default": 20, "min": 0.01},
     **c.depth(5),
     "pattern": {"type": "choice", "label": "Pattern", "default": "spiral",
                 "options": ["rings", "spiral"]},
@@ -8532,7 +8537,7 @@ def generate(p, ctx):
     tab_z = bottom + p["tab_height"]
     tabs = p["tabs_per_side"]
     if tabs and p["tab_height"] >= p["depth"]:
-        ctx.warn("tab height is not less than depth; tabs ignored")
+        ctx.warn("Tabs left out: Tab height must be less than the depth")
         tabs = 0
     half = p["tab_width"] / 2 + r
     levels = z_levels(ctx.top, p["depth"], p["stepdown"])
@@ -8611,8 +8616,8 @@ META = {"id": "profile.shape", "name": "Shape cutout (SVG / DXF)", "category": "
 
 PARAMS = {
     "file": {"type": "file", "label": "SVG / DXF file", "default": "", "accept": ".svg,.dxf"},
-    "cx": {"type": "length", "label": "Centre X", "default": 100},
-    "cy": {"type": "length", "label": "Centre Y", "default": 100},
+    "cx": {"type": "length", "label": "Center X", "default": 100},
+    "cy": {"type": "length", "label": "Center Y", "default": 100},
     "fitWidth": {"type": "length", "label": "Fit width", "default": 0, "min": 0,
                  "help": "0 = the file's size; with Fit height too, fits inside both"},
     "fitHeight": {"type": "length", "label": "Fit height", "default": 0, "min": 0, "help": "0 = the file's size"},
@@ -8631,7 +8636,7 @@ PARAMS = {
     "tabs": {"type": "int", "label": "Tabs per shape", "default": 4, "min": 0, "max": 40,
              "help": "0 = no tabs"},
     "tab_spacing": {"type": "length", "label": "Tab spacing", "default": 0, "min": 0,
-                    "help": "0 = Tabs per shape; otherwise one tab about every this far round each outline"},
+                    "help": "0 = use Tabs per shape. Otherwise one tab about every this far around each outline."},
     "tab_width": {"type": "length", "label": "Tab width", "default": 8, "min": 0.1},
     "tab_height": {"type": "length", "label": "Tab height", "default": 2, "min": 0.1},
     "tab_holes": {"type": "bool", "label": "Tabs on holes", "default": True,
@@ -8698,7 +8703,7 @@ def generate(p, ctx):
         if [(s["side"], len(s["loops"])) for s in rr] == [(s["side"], len(s["loops"])) for s in shapes]:
             rough = [[[tuple(v) for v in lp] for lp in s["loops"]] for s in rr]
         else:
-            ctx.warn("the finish allowance changes which shapes the tool fits in; finish pass left out")
+            ctx.warn("Finish pass left out: with the finish allowance, the bit no longer fits some shapes")
         if any(s["side"] == "on" for s in shapes):
             ctx.note("shapes cut on the line get no finish pass")
 
@@ -8749,7 +8754,7 @@ def generate(p, ctx):
         ctx.note(f"{no_room} {'outline is' if no_room == 1 else 'outlines are'} too short for the tabs asked for; "
                  "fewer tabs there (narrower tabs fit more)")
     if not tp.moves:
-        raise ParamError("nothing to cut")
+        raise ParamError("Nothing to cut: the shapes are smaller than the bit, or none are loaded")
     return tp
 </script>
 <script type="text/x-python" data-path="cheeseshop/ops/relief_image.py">
@@ -8757,12 +8762,10 @@ from ..core.schema import ParamError
 from . import _engine as E
 
 META = {"id": "relief.image", "name": "Image relief", "category": "Surfacing",
-        "blurb": "Carve a picture or STL as a 3D relief",
-        "description": "Carves a picture as a 3D relief: light = high, dark = deep (or inverted). "
-                       "The picture is cleaned up (denoise, tone, detail, relief, tool smoothing), "
-                       "then roughed with a flat end mill and finished with a ball nose, flat or "
-                       "V-bit raster. Use one step for roughing and one for finishing, each with "
-                       "its own tool. From the image carve generator."}
+        "blurb": "Carve a picture as a 3D relief",
+        "description": "Carves a picture in 3D: light parts high, dark parts deep (Invert swaps them). Use one step to "
+                       "rough it with a flat end mill and one to finish it with a ball nose, flat or V-bit, each with "
+                       "its own bit."}
 
 PARAMS = {
     "image": {"type": "image", "label": "Picture", "default": "", "help": "PNG, JPG... kept in the job as greyscale"},
@@ -8771,27 +8774,27 @@ PARAMS = {
     "origin": {"type": "choice", "label": "Picture origin", "default": "bottom-left", "options": ["bottom-left", "centre"]},
     "width": {"type": "length", "label": "Width (X)", "default": 150, "min": 1, "help": "height follows the picture"},
     "depth": {"type": "length", "label": "Carve depth", "default": 6, "min": 0.05},
-    "res": {"type": "length", "label": "Resolution", "default": 0.2, "min": 0.02, "help": "heightmap grid spacing"},
+    "res": {"type": "length", "label": "Path detail", "default": 0.2, "min": 0.02, "help": "Smaller = finer and slower."},
     "invert": {"type": "bool", "label": "Invert", "default": False, "help": "on: dark = high"},
     "denoise": {"type": "percent", "label": "Denoise", "default": 60, "min": 0, "max": 100, "help": "0 = off"},
-    "tone": {"type": "percent", "label": "Tone", "default": 50, "min": 0, "max": 100},
-    "detail": {"type": "percent", "label": "Detail", "default": 25, "min": 0, "max": 100},
-    "relief": {"type": "percent", "label": "Relief", "default": 50, "min": 0, "max": 100},
-    "toolSmooth": {"type": "percent", "label": "Tool smooth", "default": 60, "min": 0, "max": 100},
-    "gamma": {"type": "number", "label": "Gamma", "default": 1, "min": 0.2, "max": 4},
+    "tone": {"type": "percent", "label": "Tone", "default": 50, "min": 0, "max": 100, "help": "Evens out light and dark so the carving uses its full depth. 0 = off."},
+    "detail": {"type": "percent", "label": "Detail", "default": 25, "min": 0, "max": 100, "help": "Sharpens edges and texture. 0 = off."},
+    "relief": {"type": "percent", "label": "Relief", "default": 50, "min": 0, "max": 100, "help": "Flattens big shapes and lifts fine detail, for a carved-panel look. 0 = off."},
+    "toolSmooth": {"type": "percent", "label": "Tool smooth", "default": 60, "min": 0, "max": 100, "help": "Smooths away detail finer than the finishing bit can cut. 0 = off."},
+    "gamma": {"type": "number", "label": "Mid-tones (gamma)", "default": 1, "min": 0.2, "max": 4, "help": "1 = as the picture is. Over 1 carves the middle tones deeper; under 1 keeps them higher."},
     "terraces": {"type": "int", "label": "Terraces", "default": 0, "min": 0, "max": 64, "help": "0 = smooth"},
     "pass": {"type": "choice", "label": "This step", "default": "finishing", "options": ["roughing", "finishing"]},
     "finType": {"type": "choice", "label": "Finishing bit", "default": "tool", "options": ["tool", "ball", "flat", "vbit"],
-                "help": "tool = the step tool's type (Tools)"},
+                "help": "tool = the type of this step's bit (Tools tab)."},
     "finAngle": {"type": "angle", "label": "V-bit angle", "default": 0, "min": 0, "max": 179, "help": "0 = the tool's angle"},
     "finishBit": {"type": "length", "label": "Finishing bit Ø", "default": 3.175, "min": 0.1,
-                  "help": "roughing steps smooth the picture for it; finishing steps use their own tool"},
+                  "help": "Size of the bit that will finish the carving. A roughing step plans for it; a finishing step uses its own bit."},
     "fStep": {"type": "percent", "label": "Finish stepover", "default": 10, "min": 1, "max": 100},
     "fDir": {"type": "choice", "label": "Finish raster", "default": "x", "options": ["x", "y", "xy"]},
     "fFeed": {"type": "feed", "label": "Finish feed", "default": 2000, "min": 1},
     "fPlunge": {"type": "feed", "label": "Finish plunge", "default": 500, "min": 1},
     "rStep": {"type": "percent", "label": "Rough stepover", "default": 40, "min": 5, "max": 90},
-    "rDown": {"type": "length", "label": "Rough stepdown", "default": 1.5, "min": 0.05},
+    "rDown": {"type": "length", "label": "Rough depth per pass", "default": 1.5, "min": 0.05},
     "rAllow": {"type": "length", "label": "Rough allowance", "default": 0.4, "min": 0},
     "rFeed": {"type": "feed", "label": "Rough feed", "default": 1500, "min": 1},
     "rPlunge": {"type": "feed", "label": "Rough plunge", "default": 400, "min": 1},
@@ -8816,7 +8819,7 @@ def generate(p, ctx):
     q.update(origin="centre" if p["origin"] == "centre" else "bl", file="rough" if rough else "finish",
              roughDia=d, finDia=p["finishBit"] if rough else d, safeZ=ctx.safe_z, finType=kind, finAngle=angle)
     if rough and ctx.tool.kind != "flat":
-        ctx.warn("roughing is planned for a flat end mill", {"bit": "flat-1/4"})
+        ctx.warn("Roughing needs a flat end mill", {"bit": "flat-1/4"})
     r = E.call("imagecarve", q)
     return E.finish(r, ctx, E.pick(r), p["x"], p["y"])
 </script>
@@ -8832,12 +8835,10 @@ from . import pocket_circle, pocket_rect
 
 META = {"id": "marine.rudder_sensor", "name": "Rudder sensor housing", "category": "Boat Shop",
         "blurb": "Housing for an AS5600 rudder angle sensor",
-        "description": "Housing for an AS5600 magnetic angle module, from one sheet of HDPE or acetal: "
-                       "a base with the board pocket (potted in epoxy), cable channel, mounting flange "
-                       "and screw pilots; a bearing cap (fit it upside down) with the magnet chamber and "
-                       "the shaft bore; the input arm for a ball-joint link rod; and a jig that centres "
-                       "the magnet on the bolt head. The shaft is a 316 stainless hex bolt with the "
-                       "magnet glued to its head. Every part is cut from the top; tabs hold them."}
+        "description": "Housing, cap, arm and magnet jig for an AS5600 rudder angle sensor, from one HDPE or acetal sheet. "
+                       "The board is potted in epoxy in the base; the cap fits upside down over the magnet; the arm "
+                       "takes a ball-joint link rod. The shaft is a 316 stainless hex bolt with the magnet glued to "
+                       "its head. Every part is cut from the top and held by tabs."}
 
 THICKNESS = "stockT"
 SCREWS = ((19.05, '3/4"'), (25.4, '1"'), (31.75, '1-1/4"'), (38.1, '1-1/2"'), (44.45, '1-3/4"'), (50.8, '2"'))
@@ -8851,7 +8852,7 @@ PARAMS = {
     "boardL": {"type": "length", "label": "Board length", "default": 23, "min": 5},
     "fit": {"type": "length", "label": "Board fit", "default": 0.15, "min": 0, "max": 1, "help": "gap each side"},
     "chipDX": {"type": "length", "label": "Chip offset X", "default": 0,
-               "help": "chip centre from board centre (most modules: 0)"},
+               "help": "chip center from board center (most modules: 0)"},
     "chipDY": {"type": "length", "label": "Chip offset Y", "default": 0},
     "pcbT": {"type": "length", "label": "Board thickness", "default": 1.6, "min": 0.4},
     "chipH": {"type": "length", "label": "Chip height", "default": 1.5, "min": 0.5, "help": "SOIC-8 is 1.75 max"},
@@ -9027,8 +9028,8 @@ from ..core.stock import _reach
 
 META = {"id": "engrave.ruler", "name": "Ruler scale", "category": "Engraving",
         "blurb": "Tick marks along a straight line",
-        "description": "Straight graduation marks with medium ticks every 5th and long "
-                       "ticks every 10th mark. Ticks hang off the baseline toward +Y (or +X)."}
+        "description": "Ruler marks along a line, with longer ticks every 5th and 10th mark. The ticks stand up "
+                       "from the line (toward +Y, or +X when the ruler runs along Y)."}
 
 PARAMS = {
     "x": {"type": "length", "label": "Start X", "default": 10},
@@ -9045,7 +9046,7 @@ PARAMS = {
     "major_len": {"type": "length", "label": "Long tick", "default": 6, "min": 0.01},
     "baseline": {"type": "bool", "label": "Cut baseline", "default": False},
     "depth": {"type": "length", "label": "Depth", "default": 0.3, "min": 0.001},
-    "stepdown": {"type": "length", "label": "Max stepdown", "default": 0.3, "min": 0.01},
+    "stepdown": {"type": "length", "label": "Depth per pass", "default": 0.3, "min": 0.01},
     "feed": {"type": "feed", "label": "Feed", "default": 600, "min": 1},
     "plunge": {"type": "feed", "label": "Plunge feed", "default": 150, "min": 1},
 }
@@ -9125,9 +9126,9 @@ PARAMS = {
     "scale": {"type": "percent", "label": "Repeat size", "default": 100, "min": 40, "max": 250,
               "help": "bigger = fewer, longer repeats; always a whole number per side"},
     "cornerSize": {"type": "percent", "label": "Corner size", "default": 100, "min": 50, "max": 250,
-                   "help": "of the frame width; over 100 the corner spreads along the sides", "when": {"corner": ORNATE}},
+                   "help": "% of the frame width. Over 100 spreads the corner along the sides.", "when": {"corner": ORNATE}},
     "cut": {"type": "choice", "label": "Cut", "default": "V-carve", "options": ["V-carve", "engrave"],
-            "help": "V-carve: depth follows the stroke width; engrave: one depth along the centre lines"},
+            "help": "V-carve: the depth follows the stroke width. engrave: one depth along the center lines."},
     "angle": {"type": "angle", "label": "V-bit angle", "default": 0, "min": 0, "max": 175, "help": "0 = the tool's angle"},
     "maxDepth": {"type": "length", "label": "Max depth", "default": 3, "min": 0.05, "when": VC},
     "grooveDepth": {"type": "length", "label": "Engrave depth", "default": 0.6, "min": 0.01, "when": {"cut": ["engrave"]}},
@@ -9137,9 +9138,9 @@ PARAMS = {
                    "when": {"lines": ["both", "inner", "outer"]}},
     "ornWeight": {"type": "percent", "label": "Ornament weight", "default": 100, "min": 50, "max": 200,
                   "help": "heavier or lighter corner ornaments and scrolls", "when": {"corner": ORNATE}},
-    "tipDia": {"type": "length", "label": "Tip flat Ø", "default": 0, "min": 0},
+    "tipDia": {"type": "length", "label": "V-bit tip width", "default": 0, "min": 0, "help": "The flat on the V-bit's tip. 0 for a sharp tip."},
     "passDepth": {"type": "length", "label": "Depth per pass", "default": 0, "min": 0, "help": "0 = one pass"},
-    "res": {"type": "length", "label": "Path resolution", "default": 0.1, "min": 0.02},
+    "res": {"type": "length", "label": "Path detail", "default": 0.1, "min": 0.02, "help": "Smaller = finer and slower."},
     "feed": {"type": "feed", "label": "Feed", "default": 1500, "min": 1},
     "plunge": {"type": "feed", "label": "Plunge feed", "default": 500, "min": 1},
 }
@@ -9169,9 +9170,9 @@ from ..core.paths import z_levels, approach, ramp_entry
 from . import _common as c
 
 META = {"id": "slot.line", "name": "Straight slot", "category": "Slots",
-        "blurb": "A tool-width slot from one point to another",
-        "description": "Tool center runs from start to end, back and forth for each depth pass. "
-                       "Slot width = tool diameter. Ramp entry slopes in along the slot."}
+        "blurb": "A bit-wide slot from one point to another",
+        "description": "The bit's center runs from start to end, back and forth for each depth pass, so the "
+                       "slot is as wide as the bit. Ramp entry slopes in along the slot."}
 
 PARAMS = {
     "x0": {"type": "length", "label": "Start X", "default": 0},
@@ -9653,11 +9654,9 @@ from .speaker_box import nest, travel_order
 
 META = {"id": "stand.landscape", "name": "Landscape speaker stand", "category": "Projects",
         "blurb": "Sideways phone stand with speaker horn",
-        "description": "Landscape phone stand, volume buttons on top: a small two-layer block holds the "
-                       "phone's speaker end (its long edge stands on the table, buttons free), hides at "
-                       "most 3 mm of the screen, and plays the bottom speaker through a horn sized by an "
-                       "acoustic model for the upper bass. With or without a case. Two steps: 'cut + rough' "
-                       "with a flat end mill, then 'horn finish' with a ball nose."}
+        "description": "A sideways phone stand with a horn that boosts the speaker, volume buttons on top. It hides "
+                       "at most 3 mm of the screen and works with or without a case. Two steps: 'cut + rough' with a "
+                       "flat end mill, then 'horn finish' with a ball nose."}
 
 PHONES = E.meta("phonestand", "phones", ["Custom size"])
 DIMS = E.meta("phonestand", "dims", {})
@@ -9693,8 +9692,8 @@ PARAMS = {
               "help": "how far the wall in front of the screen reaches past the phone's end (at most 3 mm)"},
     "t": {"type": "length", "label": "Stock thickness", "default": 19, "min": 12, "stock": True, "help": "both layers"},
     "size": {"type": "choice", "label": "Block size", "default": SIZES[0], "options": SIZES,
-             "help": "auto: tries sizes and keeps the smallest within 1 dB of the best upper bass; smallest: just "
-                     "fits the phone; custom: set it below"},
+             "help": "auto: the smallest block that sounds about as good as the best. smallest: just fits the phone. "
+                     "custom: set it below."},
     "depthD": {"type": "length", "label": "Block depth", "default": 80, "min": 20, "help": "front to back"},
     "heightH": {"type": "length", "label": "Block height", "default": 95, "min": 20},
     "route": {"type": "choice", "label": "Horn route", "default": "auto (best)",
@@ -9720,7 +9719,7 @@ PARAMS = {
     "plunge": {"type": "feed", "label": "Plunge feed", "default": 300, "min": 1},
     "res": {"type": "length", "label": "Horn resolution", "default": 0.2, "min": 0.05, "help": "grid for the 3D horn"},
     "rStep": {"type": "percent", "label": "Rough stepover", "default": 40, "min": 5, "max": 90},
-    "rDown": {"type": "length", "label": "Rough stepdown", "default": 2, "min": 0.1},
+    "rDown": {"type": "length", "label": "Rough depth per pass", "default": 2, "min": 0.1},
     "rAllow": {"type": "length", "label": "Rough allowance", "default": 0.3, "min": 0},
     "fStep": {"type": "percent", "label": "Finish stepover", "default": 10, "min": 2, "max": 60},
     "fDir": {"type": "choice", "label": "Finish raster", "default": "x", "options": ["x", "y", "xy"]},
@@ -9791,7 +9790,7 @@ def generate(p, ctx):
     for w in G["warnings"]:
         ctx.warn(w)
     if rough and ctx.tool.kind not in ("flat", "drill"):
-        ctx.warn("'cut + rough' is planned for a flat end mill", {"bit": "flat-1/8"})
+        ctx.warn("'cut + rough' needs a flat end mill", {"bit": "flat-1/8"})
     if rough and 2 * r > L.PORT_W + 0.05:
         raise ParamError(f"the speaker port is {L.PORT_W:g} mm wide: cut it with a {L.PORT_W:g} mm (1/8\") or smaller end mill",
                          fix={"bit": "flat-1/8"})
@@ -9928,10 +9927,9 @@ from . import _common as c
 
 META = {"id": "stand.phone", "name": "Phone stand", "category": "Projects",
         "blurb": "Phone stand with speaker horn and cable slot",
-        "description": "Phone stand from the phone stand generator: a slot that holds the phone's "
-                       "bottom end (USB-C and speaker), optional speaker horn and USB-C cable "
-                       "channel (both make it two pieces cut side by side, then glued), portrait "
-                       "or landscape, holding tabs. Pick a phone or enter a custom size."}
+        "description": "A phone stand with a slot for the phone's bottom end, and an optional speaker horn and "
+                       "charging-cable slot (with either, it is two pieces cut side by side, then glued). Portrait or "
+                       "landscape. Pick a phone or enter a custom size."}
 
 PHONES = E.meta("phonestand", "phones", ["Custom size"])
 THICKNESS = "tTop"
@@ -10046,7 +10044,7 @@ PARAMS = {
     "spokes": {"type": "int", "label": "Spokes", "default": 8, "min": 1, "max": 360,
                "help": "spider only"},
     "depth": {"type": "length", "label": "Depth", "default": 0.2, "min": 0.001},
-    "stepdown": {"type": "length", "label": "Max stepdown", "default": 0.2, "min": 0.01},
+    "stepdown": {"type": "length", "label": "Depth per pass", "default": 0.2, "min": 0.01},
     "feed": {"type": "feed", "label": "Feed", "default": 1000, "min": 1},
     "plunge": {"type": "feed", "label": "Plunge feed", "default": 200, "min": 1},
 }
@@ -10098,10 +10096,9 @@ from . import _engine as E
 
 META = {"id": "vcarve.design", "name": "V-carve", "category": "Engraving",
         "blurb": "V-carve a drawing or ornament",
-        "description": "V-carves closed shapes along their medial axis (deep in wide parts, rising "
-                       "to a point in corners) and engraves open lines. Shapes come from an SVG or "
-                       "DXF file or from the built-in Victorian ornaments (frames: use Scroll frame). Optional flat-bottom "
-                       "clearing where the bit bottoms out. From V-Carve Studio."}
+        "description": "V-carves shapes from an SVG or DXF file or a built-in ornament: deep in wide parts, sharp in "
+                       "corners. Open lines are engraved. For a border, use Scroll frame. A flat bit can clear the "
+                       "floor where the V-bit would go too deep."}
 
 PATTERNS = E.meta("vcarve", "patterns", [])
 
@@ -10109,8 +10106,8 @@ PARAMS = {
     "source": {"type": "choice", "label": "Shapes", "default": "file", "options": ["file", *PATTERNS],
                "help": "file = the SVG/DXF below, or a built-in ornament"},
     "file": {"type": "file", "label": "SVG / DXF file", "default": "", "accept": ".svg,.dxf"},
-    "cx": {"type": "length", "label": "Centre X", "default": 100},
-    "cy": {"type": "length", "label": "Centre Y", "default": 100},
+    "cx": {"type": "length", "label": "Center X", "default": 100},
+    "cy": {"type": "length", "label": "Center Y", "default": 100},
     "fitWidth": {"type": "length", "label": "Fit width", "default": 0, "min": 0, "help": "0 = file / pattern size"},
     "rotate": {"type": "angle", "label": "Rotate", "default": 0},
     "mirror": {"type": "bool", "label": "Mirror", "default": False},
@@ -10191,17 +10188,16 @@ CLEARING = ["pocket clearing", "plug clearing"]
 
 META = {"id": "vcarve.inlay", "name": "V-carve inlay", "category": "Engraving",
         "blurb": "Matching pocket and plug from one drawing",
-        "description": "Matching pocket and plug from one SVG or DXF drawing or from lettering, cut with the same V-bit. "
-                       "Add a step for each part: the pocket in the base board, the mirrored plug in the "
-                       "inlay wood (glued in face down, then sawn off and planed flush). Optional flat-bit "
-                       "steps clear the wide floors first."}
+        "description": "A matching pocket and plug from one drawing or text, cut with the same V-bit. Add one step for "
+                       "each part: the pocket in the base board, and the mirrored plug in the inlay wood (glue it in "
+                       "face down, then saw it off and plane it flush). Extra flat-bit steps can clear the wide floors first."}
 
 PARAMS = {
     "part": {"type": "choice", "label": "Part", "default": "pocket", "options": PARTS,
              "help": "one step per part, same settings in each; clearing = a flat bit before the V-bit step"},
     "file": {"type": "file", "label": "SVG / DXF file", "default": "", "accept": ".svg,.dxf"},
-    "cx": {"type": "length", "label": "Centre X", "default": 100},
-    "cy": {"type": "length", "label": "Centre Y", "default": 100},
+    "cx": {"type": "length", "label": "Center X", "default": 100},
+    "cy": {"type": "length", "label": "Center Y", "default": 100},
     "fitWidth": {"type": "length", "label": "Fit width", "default": 0, "min": 0, "help": "0 = the file's size"},
     "rotate": {"type": "angle", "label": "Rotate", "default": 0},
     "mirror": {"type": "bool", "label": "Mirror", "default": False,
@@ -10298,7 +10294,7 @@ def generate(p, ctx):
         pts = pts if climb else pts[::-1]
         cut_loop(tp, ctx, pts, data["depth"], p["passDepth"] or data["depth"], p["feed"], p["plunge"], p["ramp_angle"])
     if not tp.moves:
-        raise ParamError("nothing to clear")
+        raise ParamError("Nothing to clear: no floor here is wider than the flat bit")
     return tp
 </script>
 <script type="text/x-python" data-path="cheeseshop/post/__init__.py">
@@ -24015,8 +24011,8 @@ var CSFeeds = (function () {
   };
   var LEVELS = {
     gentle: { label: "Gentle", c: .75, d: .6, help: "first cuts, small bits" },
-    standard: { label: "Standard", c: 1, d: 1, help: "published numbers" },
-    push: { label: "Push", c: 1.2, d: 1.35, help: "a machine you know" }
+    standard: { label: "Standard", c: 1, d: 1, help: "normal speeds" },
+    push: { label: "Push", c: 1.2, d: 1.35, help: "faster, once you trust your machine" }
   };
   // router speed dials (dial number, rpm): Carbide 3D's chart for its Compact Router, Makita RT0701C's
   var DIALS = {
@@ -24098,10 +24094,11 @@ var CSFeeds = (function () {
   // the chip this bit should take (mm per tooth) for a kind of cut, and why
   function chipFor(t, k, x, why) {
     var F = x.F, z = flutesOf(t), r = chipRange(x.fam, t, x.mclass), chip = r[0] * x.lvl.c, m = t.type === "vbit" ? x.cls.v : x.cls.c[F.g];
-    why.push("Chip from the published tables for hobby routers, for " + (t.type === "vbit" ? "a V-bit" : z === 1 && F.o ? "a single-flute bit" : "a bit") + " this size" +
-             (m !== 1 ? ", x" + m + " for a " + x.mclass + " machine" : "") + (x.lvl.c !== 1 ? ", x" + x.lvl.c + " for " + x.lvl.label : "") + ".");
+    var adj = [m !== 1 ? "your " + x.mclass + " machine" : "", x.lvl.c !== 1 ? x.lvl.label + " push" : ""].filter(Boolean);
+    why.push("From hobby-router charts for " + (t.type === "vbit" ? "a V-bit" : z === 1 && F.o ? "a single-flute bit" : "a bit") + " this size" +
+             (adj.length ? ", adjusted for " + adj.join(" and ") : "") + ".");
     if (t.cut === "down" && t.type !== "vbit") chip *= .9;
-    if (t.type === "drill" || k === "drill" && t.type !== "vbit") { chip *= .5; why.push("Drilling: half the side-cutting chip."); }
+    if (t.type === "drill" || k === "drill" && t.type !== "vbit") { chip *= .5; why.push("Drilling: fed at half the side-cut rate."); }
     return { chip: chip, range: r, z: z };
   }
   // spindle and feeds for a bit: {rpm, feed, plunge, dial, chip, range, thin, why}
@@ -24115,11 +24112,11 @@ var CSFeeds = (function () {
       x.dial.forEach(function (d) { if (Math.abs(d[1] - rpm) < Math.abs(best[1] - rpm)) best = d; });
       dial = best[0]; rpm = best[1]; feed = Math.min(x.top, rpm * z * chip);
     }
-    if (feed >= x.top - 1) why.push("Feed held at the machine's top cutting feed.");
+    if (feed >= x.top - 1) why.push("Capped at your machine's top cutting speed.");
     var real = feed / (rpm * z), thin = real < chip * 0.6;
-    if (thin) why.push(F.g === "plastic" ? "The machine can't feed fast enough for a proper chip: plastic may melt. A single-flute bit helps."
-      : F.g === "metal" ? "The machine can't feed fast enough for a proper chip: the bit rubs. A single-flute bit helps."
-      : "The machine can't feed fast enough for a proper chip: wood may burn. A single-flute or smaller bit helps.");
+    if (thin) why.push(F.g === "plastic" ? "Your machine can't move fast enough for this bit, so the plastic may melt. A 1-flute bit helps."
+      : F.g === "metal" ? "Your machine can't move fast enough for this bit, so it rubs instead of cutting. A 1-flute bit helps."
+      : "Your machine can't move fast enough for this bit, so the wood may burn. A 1-flute or smaller bit helps.");
     var drill = t.type === "drill" || k === "drill";
     var plunge = drill ? feed : Math.min(feed * F.sh, x.top / 3);
     if (x.ztop) plunge = Math.min(plunge, x.ztop);
@@ -24172,7 +24169,7 @@ var CSFeeds = (function () {
     if (k === "drill") return t.type === "drill" ? [3, "A true drill: clean, straight holes."] : t.type === "flat" ? [1, "Plunges or spirals each hole; slower than a drill."] : [0, "A ball or V-bit can't drill a proper hole."];
     if (k === "surface") return t.type === "ball" ? [3, "Smooth curved surface."] : [1, "A flat bit leaves steps on curves; finish with a ball nose."];
     if (t.type === "vbit") {
-      if (g === "metal" && flutesOf(t) > 1) return [0, "Two-flute carbide-tipped V-bits aren't for aluminium (Amana): use a single-flute engraver."];
+      if (g === "metal" && flutesOf(t) > 1) return [0, "Two-flute V-bits aren't made for aluminum: use a single-flute engraver."];
       return k === "vcarve" ? [3, "The right bit for V-carving."] : [1, "Works for a light engraving pass."];
     }
     if (t.type === "drill") return [0, "A drill can't cut sideways."];
@@ -24182,8 +24179,8 @@ var CSFeeds = (function () {
       up: { wood: [2, "Clears chips well; the top edge may fuzz."], sheet: k === "profile" ? [1, "Tears the top veneer; compression gives clean faces."] : [2, "Fine for pockets; the top may fuzz."], plastic: [1, "Two flutes can melt plastic: an O-flute bit is better."], metal: [1, "Works with light passes; a single-flute bit clears better."] },
       down: { wood: k === "profile" ? [1, "Packs chips in a deep through cut: an upcut or compression bit clears better."] : [2, "Clean top edge; keep passes shallow."], sheet: k === "pocket" ? [3, "Clean veneer, no lifting."] : [2, "Clean top face."], plastic: [0, "Re-cuts chips and melts plastic: use an O-flute bit."], metal: [0, "Packs chips; aluminium welds to the bit: use a single-flute aluminium bit."] },
       comp: { wood: [2, "Clean top and bottom faces."], sheet: k === "profile" ? [3, "Clean faces on both sides of a through cut."] : [1, "Shallow passes stay in its upcut tip and fuzz the top."], plastic: [0, "Packs chips and melts plastic: use an O-flute bit."], metal: [0, "Packs chips: use a single-flute aluminium bit."] },
-      oflute: { wood: [1, "Works; a slower feed."], sheet: [1, "Works; a slower feed."], plastic: [3, "Polished edge; big chips carry the heat away."], metal: [2, "Good in aluminium too."] },
-      alu: { wood: [1, "Works; a slower feed."], sheet: [1, "Works; a slower feed."], plastic: [2, "Good chip clearing."], metal: [3, "Made for aluminium and brass."] },
+      oflute: { wood: [1, "Works; a slower feed."], sheet: [1, "Works; a slower feed."], plastic: [3, "Polished edge; big chips carry the heat away."], metal: [2, "Good in aluminum too."] },
+      alu: { wood: [1, "Works; a slower feed."], sheet: [1, "Works; a slower feed."], plastic: [2, "Good chip clearing."], metal: [3, "Made for aluminum and brass."] },
       straight: { wood: [1, "Fine for shallow work; chips don't lift out."], sheet: [2, "Clean veneer on shallow cuts."], plastic: [1, "Chips don't lift out: watch for melting."], metal: [0, "Packs chips: use a single-flute aluminium bit."] }
     };
     return (T[cut] || T.up)[g];
@@ -24200,10 +24197,10 @@ var CSFeeds = (function () {
   // notes a material always carries
   function notes(fam) {
     var n = [];
-    if (FAM[fam] && FAM[fam].g === "metal") n.push("Air blast or a drop of WD-40, short stick-out, no AlTiN-coated bits.");
+    if (FAM[fam] && FAM[fam].g === "metal") n.push("Use an air blast or a drop of WD-40, keep the bit short in the collet, and don't use AlTiN-coated bits.");
     if (fam === "pvc") n.push("PVC gives off harmful fumes if it overheats: dust collection on, keep the chip up.");
     if (fam === "acrx") n.push("Extruded acrylic melts more easily than cast: a single O-flute bit is best.");
-    if (FAM[fam] && FAM[fam].inferred) n.push("Starting point: inferred, not straight from a chart. Air-cut first.");
+    if (FAM[fam] && FAM[fam].inferred) n.push("No chart for this material, so these are estimates. Do a test run in the air first.");
     return n;
   }
   return { FAM: FAM, MATERIALS: MATERIALS, BY_NAME: BY_NAME, CLASSES: CLASSES, LEVELS: LEVELS, DIALS: DIALS, CUTS: CUTS, BITS: BITS, KEYS: KEYS, bitByKey: bitByKey,
@@ -24299,22 +24296,22 @@ var GScan = (function () {
     end_low: ["warn", "Program ends with the bit low", "M2/M30 ends the job with the bit near or in the stock.", "Lift to safe Z at the end", true],
     no_end: ["info", "No program end", "The file stops without M2/M30, so the spindle can be left running.", "Add spindle off, lift and M30", true],
     unsupported: ["error", "Codes the controller doesn't know", "Commands this controller rejects (error 20). Some are harmless settings from other machines and can be removed.", "Remove the harmless ones", true],
-    comp: ["error", "Cutter compensation (G41/G42)", "GRBL and FluidNC don't offset the path by the bit radius. Post the file again with compensation done in the computer (CAM).", null, false],
+    comp: ["error", "Cutter compensation (G41/G42)", "GRBL and FluidNC can't offset the path by the bit radius. Export the file again from your CAM program with compensation done there.", null, false],
     words: ["error", "Letters the controller doesn't know", "Words like O (program number), H (length offset) or D (radius offset) that GRBL rejects.", "Remove them", true],
     rotary: ["warn", "Rotary axis words (A/B/C)", "The file moves a 4th axis. A 3-axis machine rejects these.", null, false],
     syntax: ["error", "Lines the controller can't read", "Malformed numbers, a letter twice on one line, two motion commands on one line, or expressions.", null, false],
     comment: ["error", "Broken comments", "Nested or unclosed parentheses: the controller reads the rest of the comment as code.", "Repair them", true],
-    nonascii: ["error", "Non-ASCII characters", "Letters like – ’ ° Ø in comments. GRBL and FluidNC read bytes above 127 as real-time commands (feed and spindle overrides, safety door) when streamed.", "Replace with plain text", true],
+    nonascii: ["error", "Non-ASCII characters", "Symbols like – ’ ° Ø in comments. When the file is streamed, GRBL and FluidNC can read them as pause or speed commands.", "Replace with plain text", true],
     units_missing: ["warn", "No units (G20/G21)", "The file doesn't say mm or inches, so it runs in whatever the last job left set.", "Add G21 (mm) at the top", true],
     dist_missing: ["warn", "No G90 at the start", "The file doesn't set absolute positioning, so a G91 left from before would make every move relative.", "Add G90 at the top", true],
     units_guess: ["warn", "Sizes look like the wrong units", "The numbers fit inches better than mm (or the other way round).", null, false],
     deep: ["warn", "Cuts into the spoilboard", "Cuts go deeper than the stock thickness in the settings.", null, false],
     nocut: ["warn", "Nothing cuts below Z0", "No feed move goes below Z0. If Z0 is the spoilboard, set Z0 to bottom in the settings; otherwise this is an air cut.", null, false],
     g92: ["warn", "G92 offsets", "G92 offsets stay in force after the program ends and shift the next job.", "Clear them at the end (G92.1)", false],
-    g28: ["warn", "G28/G30 with positions", "G28 X.. Y.. Z.. first rapids to that point in work coordinates (often down to Z0), then to the stored position.", null, false],
+    g28: ["warn", "G28/G30 with positions", "G28 with X, Y or Z first moves fast to that point (often down to Z0), and only then to its stored position.", null, false],
     g53: ["info", "Machine-coordinate moves (G53)", "These go to machine positions; they need a homed machine.", null, false],
     wcs: ["info", "Work offsets", "The file changes or sets work offsets (G54-G59, G10); the preview draws everything in one.", null, false],
-    dwell_long: ["warn", "Very long pauses (G4)", "G4 P is in seconds on GRBL, FluidNC and LinuxCNC. Values like P1000 look like milliseconds.", "Read them as milliseconds", false],
+    dwell_long: ["warn", "Very long pauses (G4)", "G4 P is in seconds on GRBL, FluidNC and LinuxCNC. Values like P1000 look like milliseconds.", "Divide them by 1000", false],
   };
   var SEVRANK = { error: 0, warn: 1, info: 2 };
 
@@ -25196,7 +25193,7 @@ var GScan = (function () {
       var notes = [];
       if (rec.capped) notes.push("Your top feed (" + o.max_feed + " mm/min) is the limit for this bit: run the spindle at about " + rec.rpm + " rpm to keep a proper chip.");
       if (rec.doc && docMax > rec.doc * 1.3) notes.push("Passes up to " + num(docMax, 1) + " mm deep. For this bit in " + MATERIALS[o.material][0].toLowerCase() + " keep a full-width pass to about " + num(rec.doc, 1) + " mm.");
-      if (drills) notes.push("This bit only plunges: its chip load is worked out from the plunge feed (half the side-cutting chip suits drilling).");
+      if (drills) notes.push("This bit only drills, so its feed is checked against its plunge speed (drilling suits half the side-cut rate).");
       else if (plunge > rec.plunge * 1.25) notes.push("Plunges at " + num(plunge, 0) + " mm/min; about " + rec.plunge + " suits this bit.");
       if (rpm < o.rpm_min || rpm > o.rpm_max) notes.push("The file runs the spindle at " + rpm + " rpm, outside its " + o.rpm_min + "-" + o.rpm_max + " range.");
       out.push({ key: k, d: t.d, flutes: rec.flutes, type: t.type, angle: t.angle, src: t.src, label: (me.tinfo[k] || {}).label || "",
@@ -25429,7 +25426,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GScan;
     const touch = !!window.matchMedia && matchMedia('(pointer:coarse)').matches;
     if (touch || !window.showDirectoryPicker) {
       download(name, data, mime);
-      return touch ? `${name} is in your downloads` : `${name} went to the browser's download folder (use Edge to save into ${folderHint})`;
+      return touch ? `${name} is in your downloads` : `${name} is in your Downloads folder (Edge can save into ${folderHint} instead)`;
     }
     try {
       const dir = await folder(tool, folderHint);
@@ -25681,8 +25678,8 @@ var CSFeeds = (function () {
   };
   var LEVELS = {
     gentle: { label: "Gentle", c: .75, d: .6, help: "first cuts, small bits" },
-    standard: { label: "Standard", c: 1, d: 1, help: "published numbers" },
-    push: { label: "Push", c: 1.2, d: 1.35, help: "a machine you know" }
+    standard: { label: "Standard", c: 1, d: 1, help: "normal speeds" },
+    push: { label: "Push", c: 1.2, d: 1.35, help: "faster, once you trust your machine" }
   };
   // router speed dials (dial number, rpm): Carbide 3D's chart for its Compact Router, Makita RT0701C's
   var DIALS = {
@@ -25764,10 +25761,11 @@ var CSFeeds = (function () {
   // the chip this bit should take (mm per tooth) for a kind of cut, and why
   function chipFor(t, k, x, why) {
     var F = x.F, z = flutesOf(t), r = chipRange(x.fam, t, x.mclass), chip = r[0] * x.lvl.c, m = t.type === "vbit" ? x.cls.v : x.cls.c[F.g];
-    why.push("Chip from the published tables for hobby routers, for " + (t.type === "vbit" ? "a V-bit" : z === 1 && F.o ? "a single-flute bit" : "a bit") + " this size" +
-             (m !== 1 ? ", x" + m + " for a " + x.mclass + " machine" : "") + (x.lvl.c !== 1 ? ", x" + x.lvl.c + " for " + x.lvl.label : "") + ".");
+    var adj = [m !== 1 ? "your " + x.mclass + " machine" : "", x.lvl.c !== 1 ? x.lvl.label + " push" : ""].filter(Boolean);
+    why.push("From hobby-router charts for " + (t.type === "vbit" ? "a V-bit" : z === 1 && F.o ? "a single-flute bit" : "a bit") + " this size" +
+             (adj.length ? ", adjusted for " + adj.join(" and ") : "") + ".");
     if (t.cut === "down" && t.type !== "vbit") chip *= .9;
-    if (t.type === "drill" || k === "drill" && t.type !== "vbit") { chip *= .5; why.push("Drilling: half the side-cutting chip."); }
+    if (t.type === "drill" || k === "drill" && t.type !== "vbit") { chip *= .5; why.push("Drilling: fed at half the side-cut rate."); }
     return { chip: chip, range: r, z: z };
   }
   // spindle and feeds for a bit: {rpm, feed, plunge, dial, chip, range, thin, why}
@@ -25781,11 +25779,11 @@ var CSFeeds = (function () {
       x.dial.forEach(function (d) { if (Math.abs(d[1] - rpm) < Math.abs(best[1] - rpm)) best = d; });
       dial = best[0]; rpm = best[1]; feed = Math.min(x.top, rpm * z * chip);
     }
-    if (feed >= x.top - 1) why.push("Feed held at the machine's top cutting feed.");
+    if (feed >= x.top - 1) why.push("Capped at your machine's top cutting speed.");
     var real = feed / (rpm * z), thin = real < chip * 0.6;
-    if (thin) why.push(F.g === "plastic" ? "The machine can't feed fast enough for a proper chip: plastic may melt. A single-flute bit helps."
-      : F.g === "metal" ? "The machine can't feed fast enough for a proper chip: the bit rubs. A single-flute bit helps."
-      : "The machine can't feed fast enough for a proper chip: wood may burn. A single-flute or smaller bit helps.");
+    if (thin) why.push(F.g === "plastic" ? "Your machine can't move fast enough for this bit, so the plastic may melt. A 1-flute bit helps."
+      : F.g === "metal" ? "Your machine can't move fast enough for this bit, so it rubs instead of cutting. A 1-flute bit helps."
+      : "Your machine can't move fast enough for this bit, so the wood may burn. A 1-flute or smaller bit helps.");
     var drill = t.type === "drill" || k === "drill";
     var plunge = drill ? feed : Math.min(feed * F.sh, x.top / 3);
     if (x.ztop) plunge = Math.min(plunge, x.ztop);
@@ -25838,7 +25836,7 @@ var CSFeeds = (function () {
     if (k === "drill") return t.type === "drill" ? [3, "A true drill: clean, straight holes."] : t.type === "flat" ? [1, "Plunges or spirals each hole; slower than a drill."] : [0, "A ball or V-bit can't drill a proper hole."];
     if (k === "surface") return t.type === "ball" ? [3, "Smooth curved surface."] : [1, "A flat bit leaves steps on curves; finish with a ball nose."];
     if (t.type === "vbit") {
-      if (g === "metal" && flutesOf(t) > 1) return [0, "Two-flute carbide-tipped V-bits aren't for aluminium (Amana): use a single-flute engraver."];
+      if (g === "metal" && flutesOf(t) > 1) return [0, "Two-flute V-bits aren't made for aluminum: use a single-flute engraver."];
       return k === "vcarve" ? [3, "The right bit for V-carving."] : [1, "Works for a light engraving pass."];
     }
     if (t.type === "drill") return [0, "A drill can't cut sideways."];
@@ -25848,8 +25846,8 @@ var CSFeeds = (function () {
       up: { wood: [2, "Clears chips well; the top edge may fuzz."], sheet: k === "profile" ? [1, "Tears the top veneer; compression gives clean faces."] : [2, "Fine for pockets; the top may fuzz."], plastic: [1, "Two flutes can melt plastic: an O-flute bit is better."], metal: [1, "Works with light passes; a single-flute bit clears better."] },
       down: { wood: k === "profile" ? [1, "Packs chips in a deep through cut: an upcut or compression bit clears better."] : [2, "Clean top edge; keep passes shallow."], sheet: k === "pocket" ? [3, "Clean veneer, no lifting."] : [2, "Clean top face."], plastic: [0, "Re-cuts chips and melts plastic: use an O-flute bit."], metal: [0, "Packs chips; aluminium welds to the bit: use a single-flute aluminium bit."] },
       comp: { wood: [2, "Clean top and bottom faces."], sheet: k === "profile" ? [3, "Clean faces on both sides of a through cut."] : [1, "Shallow passes stay in its upcut tip and fuzz the top."], plastic: [0, "Packs chips and melts plastic: use an O-flute bit."], metal: [0, "Packs chips: use a single-flute aluminium bit."] },
-      oflute: { wood: [1, "Works; a slower feed."], sheet: [1, "Works; a slower feed."], plastic: [3, "Polished edge; big chips carry the heat away."], metal: [2, "Good in aluminium too."] },
-      alu: { wood: [1, "Works; a slower feed."], sheet: [1, "Works; a slower feed."], plastic: [2, "Good chip clearing."], metal: [3, "Made for aluminium and brass."] },
+      oflute: { wood: [1, "Works; a slower feed."], sheet: [1, "Works; a slower feed."], plastic: [3, "Polished edge; big chips carry the heat away."], metal: [2, "Good in aluminum too."] },
+      alu: { wood: [1, "Works; a slower feed."], sheet: [1, "Works; a slower feed."], plastic: [2, "Good chip clearing."], metal: [3, "Made for aluminum and brass."] },
       straight: { wood: [1, "Fine for shallow work; chips don't lift out."], sheet: [2, "Clean veneer on shallow cuts."], plastic: [1, "Chips don't lift out: watch for melting."], metal: [0, "Packs chips: use a single-flute aluminium bit."] }
     };
     return (T[cut] || T.up)[g];
@@ -25866,10 +25864,10 @@ var CSFeeds = (function () {
   // notes a material always carries
   function notes(fam) {
     var n = [];
-    if (FAM[fam] && FAM[fam].g === "metal") n.push("Air blast or a drop of WD-40, short stick-out, no AlTiN-coated bits.");
+    if (FAM[fam] && FAM[fam].g === "metal") n.push("Use an air blast or a drop of WD-40, keep the bit short in the collet, and don't use AlTiN-coated bits.");
     if (fam === "pvc") n.push("PVC gives off harmful fumes if it overheats: dust collection on, keep the chip up.");
     if (fam === "acrx") n.push("Extruded acrylic melts more easily than cast: a single O-flute bit is best.");
-    if (FAM[fam] && FAM[fam].inferred) n.push("Starting point: inferred, not straight from a chart. Air-cut first.");
+    if (FAM[fam] && FAM[fam].inferred) n.push("No chart for this material, so these are estimates. Do a test run in the air first.");
     return n;
   }
   return { FAM: FAM, MATERIALS: MATERIALS, BY_NAME: BY_NAME, CLASSES: CLASSES, LEVELS: LEVELS, DIALS: DIALS, CUTS: CUTS, BITS: BITS, KEYS: KEYS, bitByKey: bitByKey,
@@ -25982,7 +25980,7 @@ let worker = null, runId = 0, busy = false, queued = false, alive = false, runSt
 const pyFiles = () => [...document.querySelectorAll('script[type="text/x-python"]')].map(b => [b.dataset.path, b.textContent.replace(/^\n/, "")]);
 const engineCode = () => [...document.querySelectorAll("script[data-engine]")].map(b => b.textContent).join("\n;\n");
 function bootFailed(msg) {
-  setStatus("error", "Python failed to load");
+  setStatus("error", "Couldn't start");
   $("#pane-job").innerHTML = `<div class="empty" style="color:var(--stop)">${esc(msg)}</div>`;
 }
 function onHost(m) {
@@ -25996,7 +25994,7 @@ function onHost(m) {
     setStatus("ready", "Ready");
     refreshAuto(); renderJob(); run();
   } else if (m.type === "error") {
-    bootFailed(m.error.includes("loadPyodide") ? "Couldn't reach the Pyodide CDN. Connect to the internet once; your browser caches it afterwards." : m.error);
+    bootFailed(m.error.includes("loadPyodide") ? "Couldn't download the cutting engine. Connect to the internet once; after that it works offline." : m.error);
   } else if (m.type === "result") {
     busy = false;
     lastRunMs = m.ms;
@@ -26028,7 +26026,7 @@ function scanInPage() {   // no worker: GScan is a plain script on this page
 async function boot() {
   if (SCAN_ONLY) return bootScanOnly();
   const files = pyFiles();
-  if (!files.length) return bootFailed("No Python bundle found in this page.");
+  if (!files.length) return bootFailed("This page is damaged: download Cheese Shop again.");
   try {   // normal case: the library runs in a worker built from this page's own scripts
     const src = "postMessage({ type: 'alive' });\n" + engineCode() + "\n" + cheeseHost.toString() +
       `\nimportScripts(${JSON.stringify(PYODIDE)});\nconst host = cheeseHost((m, t) => postMessage(m, t || []));\nself.onmessage = e => host(e.data);`;
@@ -26049,7 +26047,7 @@ function bootInPage(files) {   // fallback: same host, on the page (it freezes w
     worker = { postMessage: m => host(m) };
     worker.postMessage({ type: "init", files });
   };
-  s.onerror = () => bootFailed("Couldn't reach the Pyodide CDN. Connect to the internet once; your browser caches it afterwards.");
+  s.onerror = () => bootFailed("Couldn't download the cutting engine. Connect to the internet once; after that it works offline.");
   document.head.appendChild(s);
 }
 
@@ -26343,13 +26341,13 @@ const FontPicker = (() => {
         : `<div class="fp-empty">No family matches. Clear the search or pick another filter.</div>`;
       list.querySelectorAll(".fp-row").forEach(b => io.observe(b));
       $f("#fp-count").textContent = `${rs.length.toLocaleString()} of ${data().length.toLocaleString()}`;
-      $f("#fp-note").textContent = "Google Fonts families (OFL, Apache, UFL). A font's file is fetched the first time a job uses it, then kept in this browser.";
+      $f("#fp-note").textContent = "Free Google fonts. Each one downloads the first time you use it, then stays in this browser.";
     } else if (tab === "single") {
       const lib = fontLib();
       list.innerHTML = lib.SINGLE.map(s => `<button type="button" class="fp-row${cur?.src === "single" && cur.id === s.id ? " cur" : ""}" data-fp="single" data-v="${s.id}"><span class="n">${esc(s.name)}</span><span class="m">${esc(s.kind)} · ${LIC[s.lic === "o" ? "o" : "h"]}${lib.isBuiltin(s.id) ? " · built in" : ""}</span><span class="pv" data-single="${s.id}"></span></button>`).join("");
       lib.SINGLE.forEach(s => singlePreview(s, text));
       $f("#fp-count").textContent = `${lib.SINGLE.length} fonts`;
-      $f("#fp-note").textContent = "Strokes, not outlines: the bit follows each letter's line once. For engraving; they can't be cut out or inlaid.";
+      $f("#fp-note").textContent = "The bit traces each letter once. For engraving only: these can't be cut out or inlaid.";
     } else {
       FontStore.all("own").then(own => {
         if (tab !== "own") return;
@@ -26457,34 +26455,72 @@ function convertJob(j, to) {   // every size, depth and feed of a job into the o
   j.units = to;
 }
 
+// Tap help (1.11.3): a field or an operation with help gets a small "i"; tapping it opens that help in a line under it,
+// and a second tap, or a tap anywhere else, closes it. It works the same with a finger and a mouse (a hover title
+// stays for the mouse). Only one is open at a time, and it stays open when the job is redrawn.
+let helpOpen = "";
+const helpId = s => "help-" + String(s).replace(/[^\w-]/g, "_");
+// a span, not a button: inside a <label> a button would become the label's control in place of the field's box
+const helpBtn = (id, name) => `<span class="hi" role="button" tabindex="0" data-act="help" data-h="${id}" aria-label="${esc(name)}: what it is" aria-expanded="${helpOpen === id}" aria-controls="${id}">i</span>`;
+const helpLine = (id, html) => `<span class="hl" id="${id}"${helpOpen === id ? "" : " hidden"}>${html}</span>`;
+// help for a row of choices that isn't a field(): its name with the "i", and the help line, to go inside its .f
+const fh = (path, name, help) => { const id = helpId(path), cut = name.lastIndexOf(" ") + 1; return [`<span>${esc(name.slice(0, cut))}<span class="nw">${esc(name.slice(cut))}${helpBtn(id, name)}</span></span>`, helpLine(id, esc(help))]; };
+const fw = (path, name, help, inner) => { const [a, b] = fh(path, name, help); return `<div class="f wide" title="${esc(name + ": " + help)}">${a}${inner}${b}</div>`; };
+function setHelp(id) {
+  const was = helpOpen && document.getElementById(helpOpen);
+  if (was) { was.hidden = true; was.parentElement.classList.remove("hopen"); document.querySelectorAll(`[data-h="${helpOpen}"]`).forEach(b => b.setAttribute("aria-expanded", "false")); }
+  helpOpen = id && id !== helpOpen ? id : "";
+  const now = helpOpen && document.getElementById(helpOpen);
+  if (now) { now.hidden = false; now.parentElement.classList.add("hopen"); document.querySelectorAll(`[data-h="${helpOpen}"]`).forEach(b => b.setAttribute("aria-expanded", "true")); }
+  else helpOpen = "";
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest?.('[data-act="help"]');
+  if (b) { e.preventDefault(); setHelp(b.dataset.h); return; }   // preventDefault: a tap on it doesn't focus the field's box
+  if (helpOpen && !e.target.closest?.(".hl")) setHelp("");
+});
+document.addEventListener("keydown", e => {
+  const b = e.target.closest?.('[data-act="help"]');
+  if (b && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setHelp(b.dataset.h); }
+  else if (e.key === "Escape" && helpOpen) setHelp("");
+});
+
+const usSpell = t => t.replace(/centred/g, "centered").replace(/centre/g, "center").replace(/Centre/g, "Center").replace(/anticlockwise/g, "counterclockwise").replace(/luminium/g, "luminum");
 function field(spec, key, value, path) {
   const val = value ?? dflt(spec) ?? "";
-  const lab = `<span>${esc(spec.label || key)}${UNIT(spec.type) ? `&nbsp;<span class="u">${UNIT(spec.type)}</span>` : ""}</span>`;
+  const hid = helpId(path), hb = spec.help ? helpBtn(hid, spec.label || key) : "";
+  // the last word, the unit and the "i" stay together, so the "i" never wraps onto a line of its own
+  const words = String(spec.label || key), cut = words.lastIndexOf(" ") + 1, unit = UNIT(spec.type) ? `&nbsp;<span class="u">${UNIT(spec.type)}</span>` : "";
+  const lab = hb ? `<span>${esc(words.slice(0, cut))}<span class="nw">${esc(words.slice(cut))}${unit}${hb}</span></span>` : `<span>${esc(words)}${unit}</span>`;
+  const hl = spec.help ? helpLine(hid, esc(spec.help)) : "";
   const tip = `title="${esc((spec.label || key) + (spec.help ? ": " + spec.help : ""))}"`;
   const d = `data-path="${path}" data-type="${spec.type}"`;
+  // a choice can show other words than the value it stores (a saved job keeps the value): "labels": {value: words}
+  // (and US spelling for the values that have the other one: "centre" stays "centre" in the job)
+  const optLab = o => spec.labels?.[o] ?? usSpell(String(o));
   switch (spec.type) {
-    case "bool": return `<div class="f wide" ${tip}>${lab}${seg(path, "bool", [[true, "On"], [false, "Off"]], !!val)}</div>`;
+    case "bool": return `<div class="f wide" ${tip}>${lab}${seg(path, "bool", [[true, "On"], [false, "Off"]], !!val)}${hl}</div>`;
     case "choice":
       // a long list (phones, patterns) would be a wall of buttons: a drop-down instead
-      if (spec.options.length > 8) return `<label class="f wide" ${tip}>${lab}<select ${d}>${spec.options.map(o => `<option${String(o) === String(val) ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`;
+      if (spec.options.length > 8) return `<label class="f wide" ${tip}>${lab}<select ${d}>${spec.options.map(o => `<option value="${esc(o)}"${String(o) === String(val) ? " selected" : ""}>${esc(optLab(o))}</option>`).join("")}</select>${hl}</label>`;
       // names too long for a third of the row get all of it; on a phone, so do more than six
-      return `<div class="f wide${spec.options.some(o => String(o).length > 14) ? " full" : spec.options.length > 6 ? " many" : ""}" ${tip}>${lab}${seg(path, "choice", spec.options.map(o => [o, o]), val)}</div>`;
-    case "longtext": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="5" spellcheck="false">${esc(val)}</textarea></label>`;
+      return `<div class="f wide${spec.options.some(o => String(optLab(o)).length > 14) ? " full" : spec.options.length > 6 ? " many" : ""}" ${tip}>${lab}${seg(path, "choice", spec.options.map(o => [o, optLab(o)]), val)}${hl}</div>`;
+    case "longtext": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="5" spellcheck="false">${esc(val)}</textarea>${hl}</label>`;
     case "file": case "image": {
       const has = val && typeof val === "object" && (val.text || val.data);
       const info = !has ? "none loaded" : spec.type === "image" ? `${esc(val.name || "picture")} · ${val.w} × ${val.h} px` : `${esc(val.name || "file")} · ${(val.text.length / 1024).toFixed(1)} KB`;
-      return `<div class="f wide full" ${tip}>${lab}<span class="filebox"><button type="button" class="ib" data-act="loadfile" data-path="${path}" data-type="${spec.type}" data-accept="${esc(spec.accept || (spec.type === "image" ? "image/*" : ""))}">${SVG('<path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/>')}Load</button><span class="fname">${info}</span>${has ? `<button type="button" class="ib del" data-act="clearfile" data-path="${path}" title="Remove" aria-label="Remove">${SVG(IC.del)}</button>` : ""}</span></div>`;
+      return `<div class="f wide full" ${tip}>${lab}<span class="filebox"><button type="button" class="ib" data-act="loadfile" data-path="${path}" data-type="${spec.type}" data-accept="${esc(spec.accept || (spec.type === "image" ? "image/*" : ""))}">${SVG('<path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/>')}Load</button><span class="fname">${info}</span>${has ? `<button type="button" class="ib del" data-act="clearfile" data-path="${path}" title="Remove" aria-label="Remove">${SVG(IC.del)}</button>` : ""}</span>${hl}</div>`;
     }
     case "font": {
       const f = fontValue(val);
-      return `<div class="f wide full" ${tip}>${lab}<span class="filebox"><button type="button" class="ib" data-act="pickfont" data-path="${path}">${SVG('<path d="M3 19L8.5 5h1L15 19M5.2 14h7.6"/><path d="M15.5 12.5c1-1.4 2.4-2 3.7-1.6 1.2.4 1.5 1.6 1.3 3.1L20 19M20.4 15.2c-2.4-.4-4.6.2-4.7 2-.1 1.4 1.4 2.1 2.8 1.6 1.2-.4 1.8-1.4 1.9-2.7"/>')}Choose</button><span class="fname fontname" style="${fontCss(f, fontLabel(f))}">${esc(fontLabel(f))}</span></span></div>`;
+      return `<div class="f wide full" ${tip}>${lab}<span class="filebox"><button type="button" class="ib" data-act="pickfont" data-path="${path}">${SVG('<path d="M3 19L8.5 5h1L15 19M5.2 14h7.6"/><path d="M15.5 12.5c1-1.4 2.4-2 3.7-1.6 1.2.4 1.5 1.6 1.3 3.1L20 19M20.4 15.2c-2.4-.4-4.6.2-4.7 2-.1 1.4 1.4 2.1 2.8 1.6 1.2-.4 1.8-1.4 1.9-2.7"/>')}Choose</button><span class="fname fontname" style="${fontCss(f, fontLabel(f))}">${esc(fontLabel(f))}</span></span>${hl}</div>`;
     }
-    case "points": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="2" placeholder="x,y; x,y">${esc(Array.isArray(val) ? val.map(p => p.join(",")).join("; ") : val)}</textarea></label>`;
-    case "text": return `<label class="f wide" ${tip}>${lab}<input ${d} value="${esc(val)}"></label>`;
+    case "points": return `<label class="f wide" ${tip}>${lab}<textarea ${d} rows="2" placeholder="x,y; x,y">${esc(Array.isArray(val) ? val.map(p => p.join(",")).join("; ") : val)}</textarea>${hl}</label>`;
+    case "text": return `<label class="f wide" ${tip}>${lab}<input ${d} value="${esc(val)}">${hl}</label>`;
     default: {
       const step = spec.type === "int" ? 1 : "any";
       const mm = `${spec.min != null ? `min="${toUnits(spec, spec.min)}"` : ""} ${spec.max != null ? `max="${toUnits(spec, spec.max)}"` : ""}`;
-      return `<label class="f" ${tip}>${lab}<input type="number" inputmode="decimal" step="${step}" ${mm} ${d} value="${esc(val)}"></label>`;
+      return `<label class="f" ${tip}>${lab}<input type="number" inputmode="decimal" step="${step}" ${mm} ${d} value="${esc(val)}">${hl}</label>`;
     }
   }
 }
@@ -26578,7 +26614,7 @@ function machSave() {
   section = machBack && machBack !== "setup" ? machBack : "stock";
 }
 function machInfo(m) {
-  const travel = +m.travel_x > 0 && +m.travel_y > 0 ? `${fmtN(m.travel_x)} × ${fmtN(m.travel_y)}${+m.travel_z > 0 ? " × " + fmtN(m.travel_z) : ""} ${UNIT("length")} travel` : "size not set: travel check off";
+  const travel = +m.travel_x > 0 && +m.travel_y > 0 ? `${fmtN(m.travel_x)} × ${fmtN(m.travel_y)}${+m.travel_z > 0 ? " × " + fmtN(m.travel_z) : ""} ${UNIT("length")} travel` : "work area not set, so the job size isn't checked";
   const spin = +m.spindle_max > 0 ? ` · spindle ${+m.spindle_min > 0 ? (+m.spindle_min).toLocaleString() + " to " : "up to "}${(+m.spindle_max).toLocaleString()} rpm` : "";
   const cls = CSFeeds.CLASSES[m.mclass] ? ` · ${CSFeeds.CLASSES[m.mclass].label.toLowerCase()} machine` : "";
   const top = +m.cut_max > 0 ? `, cuts up to ${(+m.cut_max).toLocaleString()} ${UNIT("feed")}` : "";
@@ -26596,14 +26632,14 @@ function machineBlock() {
   const own = !custom ? "" : `
       <div class="f wide">Controller${seg("mdraft.post", "text", POSTS.map(p => [p.name, POSTSHORT[p.name] || p.label]), d.post)}</div>
       <div class="grid">
-        ${field({ type: "length", label: "Travel X", help: "0 = not set" }, "", d.travel_x ?? 0, "mdraft.travel_x")}
-        ${field({ type: "length", label: "Travel Y", help: "0 = not set" }, "", d.travel_y ?? 0, "mdraft.travel_y")}
-        ${field({ type: "length", label: "Travel Z", help: "0 = not set" }, "", d.travel_z ?? 0, "mdraft.travel_z")}
-        ${field({ type: "rpm", label: "Spindle min", help: "0 = not set" }, "", d.spindle_min ?? 0, "mdraft.spindle_min")}
-        ${field({ type: "rpm", label: "Spindle max", help: "0 = not set" }, "", d.spindle_max ?? 0, "mdraft.spindle_max")}
-        ${field({ type: "feed", label: "Top cutting feed", help: "the fastest Auto feeds will cut; 0 = 3000 mm/min" }, "", d.cut_max ?? 0, "mdraft.cut_max")}
+        ${field({ type: "length", label: "Travel X", help: "0 = not known (not checked)." }, "", d.travel_x ?? 0, "mdraft.travel_x")}
+        ${field({ type: "length", label: "Travel Y", help: "0 = not known (not checked)." }, "", d.travel_y ?? 0, "mdraft.travel_y")}
+        ${field({ type: "length", label: "Travel Z", help: "0 = not known (not checked)." }, "", d.travel_z ?? 0, "mdraft.travel_z")}
+        ${field({ type: "rpm", label: "Spindle min", help: "0 = not known (not checked)." }, "", d.spindle_min ?? 0, "mdraft.spindle_min")}
+        ${field({ type: "rpm", label: "Spindle max", help: "0 = not known (not checked)." }, "", d.spindle_max ?? 0, "mdraft.spindle_max")}
+        ${field({ type: "feed", label: "Top cutting feed", help: "The fastest speed Auto will cut at. 0 = 3000 mm/min." }, "", d.cut_max ?? 0, "mdraft.cut_max")}
       </div>
-      <div class="f wide" title="How hard Auto feeds pushes this machine">Machine build${seg("mdraft.mclass", "text", Object.entries(CSFeeds.CLASSES).map(([k, c]) => [k, c.label]), d.mclass || "hobby")}</div>
+      ${fw("mdraft.mclass", "Machine build", "How hard Auto feeds pushes this machine.", seg("mdraft.mclass", "text", Object.entries(CSFeeds.CLASSES).map(([k, c]) => [k, c.label]), d.mclass || "hobby"))}
       <div class="help">${esc((CSFeeds.CLASSES[d.mclass] || CSFeeds.CLASSES.hobby).help)}</div>`;
   const pick = chosen && !custom ? `<div class="mach-pick"><b>${esc(d.machine_id)}</b> · ${esc(POSTSHORT[d.post] || d.post)}<br>${machInfo(d)}</div>` : "";
   return `<div class="f wide" style="margin-bottom:0">Machine: tap a make, then its model</div>
@@ -26650,20 +26686,20 @@ const OPICON = {
   "frame.scroll": '<rect x="2.5" y="4.5" width="19" height="15" rx="1"/><rect x="6.5" y="8.5" width="11" height="7"/><circle cx="4.5" cy="6.5" r="1"/><circle cx="19.5" cy="6.5" r="1"/><circle cx="4.5" cy="17.5" r="1"/><circle cx="19.5" cy="17.5" r="1"/>',
 };
 const opIcon = id => SVG(OPICON[id] || '<path d="M12 5v14M5 12h14"/>');
-const opBtn = o => `<button class="ib" data-act="add" data-op="${o.id}" title="${esc(o.description || o.name)}">${opIcon(o.id)}${esc(o.name)}</button>`;
+const opBtn = o => `<button class="ib" data-act="add" data-op="${o.id}" title="${esc(o.blurb || firstLine(o) || o.name)}">${opIcon(o.id)}${esc(o.name)}</button>`;
 // ops of these categories sit under one button in the op row that opens to them
 // related ops sit under one button that opens to its parts (his rule, Dec 22: "Organize this way when available");
 // a category with a single op stays a plain button. icon: an svg path, or the id of the op whose icon it borrows
 const GROUPS = {
-  "Engraving": { title: "Engraving: lettering, V-carve, inlay, dial ticks, ruler, scroll frame", icon: "text.lettering" },
-  "Holes": { title: "Holes: drill holes, drill grid, bolt circle, grill / vent holes, counterbore", icon: "drill.points" },
-  "Pockets": { title: "Pockets: rectangular and circular", icon: "pocket.rect" },
-  "Profiles": { title: "Profiles: rectangle profile and shape cutout (SVG / DXF)", icon: "profile.rect" },
-  "Projects": { title: "Projects: boxes, speaker enclosure, guitar, stands", icon: "box.panels" },
-  "Slots": { title: "Slots: straight slot and arc / circle groove", icon: "slot.line" },
-  "Surfacing": { title: "Surfacing: dome / dish and image relief", icon: "surface.dome" },
+  "Engraving": { title: "Engraving: lettering, V-carve, inlay, dial ticks, ruler, scroll frame", what: "Lettering, V-carving, inlays, dial and ruler marks, and a scroll frame.", icon: "text.lettering" },
+  "Holes": { title: "Holes: drill holes, drill grid, bolt circle, grill / vent holes, counterbore", what: "Single holes, a grid of holes, holes on a circle, grill or vent holes, and counterbores.", icon: "drill.points" },
+  "Pockets": { title: "Pockets: rectangular and circular", what: "Rectangular and round pockets.", icon: "pocket.rect" },
+  "Profiles": { title: "Profiles: rectangle profile and shape cutout (SVG / DXF)", what: "Cut out a rectangle, or shapes from an SVG or DXF drawing.", icon: "profile.rect" },
+  "Projects": { title: "Projects: boxes, speaker enclosure, guitar, stands", what: "Boxes, a speaker box, an electric guitar, and phone stands.", icon: "box.panels" },
+  "Slots": { title: "Slots: straight slot and arc / circle groove", what: "A straight slot, and an arc or circle groove.", icon: "slot.line" },
+  "Surfacing": { title: "Surfacing: dome / dish and image relief", what: "A dome or dish, and a carving from a picture.", icon: "surface.dome" },
   "Boat Shop": { title: "Boat Shop: parts for a sailboat (grate, drop boards, ladder, rudder sensor housing)",
-                 icon: '<path d="M12 3v13M12 4l7 11h-7M11 6L5 15h6"/><path d="M3 18h18l-2.5 3h-13z"/>' },
+                 what: "Parts for a sailboat: a grate, drop boards, a ladder, and a rudder sensor housing.", icon: '<path d="M12 3v13M12 4l7 11h-7M11 6L5 15h6"/><path d="M3 18h18l-2.5 3h-13z"/>' },
 };
 const isGroup = c => GROUPS[c] && OPS.filter(o => o.category === c).length > 1;
 const grpIcon = g => GROUPS[g].icon.startsWith("<") ? SVG(GROUPS[g].icon) : opIcon(GROUPS[g].icon);
@@ -26678,6 +26714,19 @@ function opRow() {
   }).join("");
 }
 let opGroup = "";
+// the help an "i" at the end of an op row opens: one line for each of its buttons (an op's first sentence)
+function firstLine(o) { return o.blurb || String(o.description || "").split(/(?<=[.!?])\s+/)[0]; }
+const helpRows = rows => rows.map(([n, t]) => `<span class="hr"><b>${esc(n)}</b>: ${esc(t)}</span>`).join("");
+function opRowHelp(sub) {
+  const id = helpId(sub ? "ops-" + sub : "ops"), rows = [];
+  if (sub) for (const o of OPS.filter(o => o.category === sub)) rows.push([o.name, firstLine(o)]);
+  else { const seen = new Set(), last = o => o.category === "Boat Shop";
+    for (const o of OPS.filter(o => !last(o)).concat(OPS.filter(last))) {
+      if (!isGroup(o.category)) rows.push([o.name, firstLine(o)]);
+      else if (!seen.has(o.category)) { seen.add(o.category); rows.push([o.category, GROUPS[o.category].what]); }
+    } }
+  return [helpBtn(id, sub ? sub + " operations" : "The operations"), `<div class="oph">${helpLine(id, helpRows(rows))}</div>`];
+}
 // ops of other Cheese Shop versions, for a job saved there
 const NOT_HERE = { "profile.cut": "Profile cut", "pocket.shape": "Pocket: any shape", "edge.profile": "Edge: chamfer / round-over",
   "joint.cut": "Joints", "hang.keyhole": "Keyhole hanger", "thread.mill": "Helical bore / thread mill", "project.tray": "Tray / sign blank",
@@ -26746,10 +26795,10 @@ const toolState = (t, k) => !job.feeds ? "" : t.mine?.[k] ? "mine" : "auto";
 const stepState = (s, k, auto) => !job.feeds || !(k in auto) ? "" : s.mine?.[k] ? "mine" : "auto";
 function tagField(html, state, path) {
   if (!state) return html;
-  const i = html.lastIndexOf("</label>");
+  const h = html.lastIndexOf('<span class="hl"'), i = h > 0 ? h : html.lastIndexOf("</label>");   // the mark goes before the help line, which stays last
   if (!html.startsWith('<label class="f"') || i < 0) return html;
-  return html.replace('<label class="f"', `<label class="f ${state}"`).slice(0, i + state.length + 1) +
-    `<span class="amk"><i>auto</i><button type="button" data-act="autoback" data-path="${path}" title="Back to the Auto value">↺ auto</button></span></label>`;
+  return `<label class="f ${state}"` + html.slice('<label class="f"'.length, i) +
+    `<span class="amk"><i>auto</i><button type="button" data-act="autoback" data-path="${path}" title="Back to the Auto value">↺ auto</button></span>` + html.slice(i);
 }
 const AUTO_IC = '<path d="M12 3l1.8 4.7L18.5 9l-4.7 1.8L12 15.5l-1.8-4.7L5.5 9l4.7-1.3zM18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z"/>';
 const BADGE = ["Avoid", "Works", "Good", "Best"];
@@ -26762,7 +26811,7 @@ function autoPanel() {
     const t = job.tools[n], tm = toolMm(t), ops = usersOf(n), isOpen = autoTool === n;
     const r = c ? CSFeeds.tool(tm, c) : null;
     const cutName = t.type === "flat" || t.type === "ball" ? (CSFeeds.CUTS.find(x => x[0] === (t.cut || "up")) || [0, "Upcut"])[1] + " · " : "";
-    const head = `<button class="ib wide-btn bitrow ${isOpen ? "on" : ""}" data-act="autotool" data-n="${n}" aria-expanded="${isOpen}"><span class="tn">T${n}</span><span class="mn">${esc(t.name)}</span><span class="mp">${cutName}${CSFeeds.flutesOf(tm)} fl</span>${r ? `<span class="mc">${r.rpm.toLocaleString()}${r.dial ? ` · dial ${r.dial}` : ""}</span>` : ""}</button>`;
+    const head = `<button class="ib wide-btn bitrow ${isOpen ? "on" : ""}" data-act="autotool" data-n="${n}" aria-expanded="${isOpen}"><span class="tn">T${n}</span><span class="mn">${esc(t.name)}</span><span class="mp">${cutName}${CSFeeds.flutesOf(tm)} flute${CSFeeds.flutesOf(tm) > 1 ? "s" : ""}</span>${r ? `<span class="mc">${r.rpm.toLocaleString()}${r.dial ? ` · dial ${r.dial}` : ""}</span>` : ""}</button>`;
     const fits = F ? [...new Set(ops)].map(o => CSFeeds.fit(tm, CSFeeds.famOf(mat), o)).filter(f => f && f[0] < 2) : [];
     const warn = [...new Set(fits.map(f => `<div class="help ${f[0] ? "fitw" : "fitb"}">${esc(f[1])}</div>`))].join("") + (r?.thin ? `<div class="help fitw">${esc(r.why.at(-1))}</div>` : "");
     if (!isOpen) return head + warn;
@@ -26771,8 +26820,8 @@ function autoPanel() {
     return head + `<div class="opbar sub bitsub">
       ${cuts}<div class="f wide">Flutes${seg(`tools.${n}.flutes`, "int", [[1, "1"], [2, "2"], [3, "3"], [4, "4"]], CSFeeds.flutesOf(tm))}</div>
       ${warn}${r ? `<div class="help">${r.why.map(esc).join(" ")}</div>` : ""}
-      ${t.mine && Object.values(t.mine).some(Boolean) ? `<button class="ib wide-btn" data-act="autotoolback" data-n="${n}">↺ T${n} feeds back to Auto</button>` : ""}
-      <div class="f wide" style="margin-top:6px">Swap for${F ? ", best first for " + esc(mat.toLowerCase()) + (ops.length ? " and its steps" : "") : ""}</div>
+      ${t.mine && Object.values(t.mine).some(Boolean) ? `<button class="ib wide-btn" data-act="autotoolback" data-n="${n}">↺ Reset T${n} to Auto</button>` : ""}
+      <div class="f wide" style="margin-top:6px">${F ? "Better bits for " + esc(mat.toLowerCase()) + (ops.length ? " and these steps" : "") + ", best first" : "Other bits"}</div>
       <div class="bitlist">${rank.map(x => `<button class="ib bitpick" data-act="autobit" data-n="${n}" data-v="${CSFeeds.BITS.indexOf(x.bit)}">${x.score >= 0 ? `<span class="bdg b${x.score}">${BADGE[x.score]}</span>` : ""}<span class="bn">${esc(x.bit.name)}</span>${x.why ? `<span class="bw">${esc(x.why)}</span>` : ""}</button>`).join("")}</div></div>`;
   }).join("");
   const notes = F ? CSFeeds.notes(CSFeeds.famOf(mat)).map(n => `<div class="help fitw">${esc(n)}</div>`).join("") : "";
@@ -26781,14 +26830,14 @@ function autoPanel() {
       : "Pick a material and every bit and step gets its rpm, feeds, depth per pass and stepover for your machine."}</div>
     <div class="f wide">Material</div>
     <div class="opbar mach">${CSFeeds.MATERIALS.map(([g]) => `<button class="ib grp ${grp === g ? "on" : ""}" data-act="autogrp" data-v="${esc(g)}" aria-expanded="${grp === g}">${esc(g)}</button>`).join("")}</div>
-    ${grp ? `<div class="opbar sub mach">${CSFeeds.MATERIALS.find(m => m[0] === grp)[1].map(m => `<button class="ib ${mat === m[0] ? "on" : ""}" data-act="automat" data-v="${esc(m[0])}">${esc(m[0])}${m[2] ? `<span class="ms">${m[2]} Janka</span>` : ""}</button>`).join("")}</div>` : ""}
+    ${grp ? `<div class="opbar sub mach">${CSFeeds.MATERIALS.find(m => m[0] === grp)[1].map(m => `<button class="ib ${mat === m[0] ? "on" : ""}" data-act="automat" data-v="${esc(m[0])}">${esc(m[0])}${m[2] ? `<span class="ms">hardness ${m[2]}</span>` : ""}</button>`).join("")}</div>` : ""}
     <div class="f wide">How hard to push</div>
     <div class="opbar mach">${Object.entries(CSFeeds.LEVELS).map(([k, l]) => `<button class="ib ${lvl === k ? "on" : ""}" data-act="autolevel" data-v="${k}">${l.label}<span class="ms">${esc(l.help)}</span></button>`).join("")}</div>
     <div class="help">${esc((CSFeeds.CLASSES[job.mclass] || CSFeeds.CLASSES.hobby).label)} machine${job.machine_id && !isCustom(job) ? ` (${esc(job.machine_id)})` : ""}, cuts up to ${(+job.cut_max || fromMm(3000, 0)).toLocaleString()} ${UNIT("feed")}. <button class="ib inl" data-act="sec" data-v="setup">Machine</button></div>
     ${notes}
     <div class="f wide" style="margin-top:8px">Bits</div>
     ${bits}
-    <div class="mach-acts"><button class="ib solid" data-act="autodone">${SVG('<path d="M5 12l5 5 9-10"/>')}Done</button>${anyMine ? `<button class="ib" data-act="autoall">All back to Auto</button>` : ""}${F ? `<button class="ib" data-act="autooff" title="Stop setting numbers; the ones there now stay">Turn off</button>` : ""}</div>
+    <div class="mach-acts"><button class="ib solid" data-act="autodone">${SVG('<path d="M5 12l5 5 9-10"/>')}Done</button>${anyMine ? `<button class="ib" data-act="autoall">All back to Auto</button>` : ""}${F ? `<button class="ib" data-act="autooff" title="Stop Auto. The numbers now in place stay.">Turn off</button>` : ""}</div>
   </div>`;
 }
 
@@ -26871,26 +26920,25 @@ function renderScan() {
   $("#pane-job").innerHTML = `
     <div class="scanhead">${SCAN_ONLY ? "" : `<button class="ib" data-act="scanback" title="Back to the job">${SVG('<path d="M15 6l-6 6 6 6"/>')}Job</button>`}
       <span class="h" style="margin:0">Scan G-code</span></div>
-    <div class="desc help scanintro">Load a G-code file from any CAM program. The scanner finds what breaks bits or stops the
-      controller: rapids through the stock, missing Z lifts, the spindle off, codes GRBL or FluidNC reject, arcs they refuse,
-      bad feeds. It fixes what it can in a copy and checks each bit's feeds and speeds. Your file isn't changed.</div>
+    <div class="desc help scanintro">Load any G-code file. The scanner finds mistakes that break bits or stop the machine, fixes what
+      it can in a copy, and checks the feeds and speeds. Your own file isn't changed.</div>
     <div class="filebox scanfile"><button class="ib solid" data-act="scanload">${SVG('<path d="M4 15v5h16v-5M12 4v11M7 9l5-5 5 5"/>')}Load G-code</button>
       <span class="fname">${scanFile ? `${esc(scanFile.name)} · ${scanFile.lines.toLocaleString()} lines` : "no file loaded"}</span>
       ${scanFile ? `<button class="ib del" data-act="scanclear" title="Clear: unload this file" aria-label="Clear the file">${SVG(IC.del)}</button>`
         : `<button class="ib" data-act="scansample" title="Load an example file with the usual mistakes, to see what the scanner does">Example</button>`}</div>
     <div id="scanres"></div>
     <details class="scanset" ${scanSetOpen ? "open" : ""}><summary>Machine and stock</summary>
-      <div class="f wide" title="The controller that will run the file: what it accepts decides what is an error">Controller${seg("scan.post", "text", SCAN_POSTS, o.post)}</div>
-      <div class="f wide" title="Where Z0 was set: the checks measure everything from the stock top">Z0 is on the${seg("scan.z0", "text", [["top", "Stock top"], ["bottom", "Spoilboard"]], o.z0)}</div>
-      <div class="f wide" title="By hand: a router switched on by hand (no spindle checks)">Spindle${seg("scan.spindle", "text", [["gcode", "Run by the G-code (M3/S)"], ["manual", "Switched by hand"]], o.spindle)}</div>
+      ${fw("scan.post", "Controller", "The controller that will run the file. What it accepts decides what counts as an error.", seg("scan.post", "text", SCAN_POSTS, o.post))}
+      ${fw("scan.z0", "Z0 is on the", "Where Z0 was set on the machine. The checks measure from the board top.", seg("scan.z0", "text", [["top", "Stock top"], ["bottom", "Spoilboard"]], o.z0))}
+      ${fw("scan.spindle", "Spindle", "Switched by hand: a router you turn on yourself, so there are no spindle checks.", seg("scan.spindle", "text", [["gcode", "Run by the G-code (M3/S)"], ["manual", "Switched by hand"]], o.spindle))}
       <div class="grid">
-        ${num("Stock thickness", "stock_t", "mmv", "for the spoilboard check, and needed when Z0 is on the spoilboard; 0 = not set")}
-        ${num("Safe Z", "safe_z", "mmv", "the height the fixes lift to")}
-        ${num("Clearance", "clear", "mmv", "above the stock top, where fixes start a plunge")}
-        ${num("Top feed", "max_feed", "mmf", "the fastest your machine moves; caps the suggested feeds")}
-        ${num("Spindle min", "rpm_min", "rpm", "lowest rpm the spindle runs")}
-        ${num("Spindle max", "rpm_max", "rpm", "highest rpm the spindle runs")}
-        ${num("Spin-up", "dwell", "time", "pause after M3 before cutting")}
+        ${num("Stock thickness", "stock_t", "mmv", "Used to catch cuts into the spoilboard, and needed when Z0 is on the spoilboard. 0 = not known.")}
+        ${num("Safe Z", "safe_z", "mmv", "The height the fixes lift the bit to.")}
+        ${num("Clearance", "clear", "mmv", "Height above the board top where a fix starts the bit down.")}
+        ${num("Top feed", "max_feed", "mmf", "The fastest your machine moves. The suggested feeds stay under it.")}
+        ${num("Spindle min", "rpm_min", "rpm", "The lowest rpm your spindle runs.")}
+        ${num("Spindle max", "rpm_max", "rpm", "The highest rpm your spindle runs.")}
+        ${num("Spin-up", "dwell", "time", "Seconds to let the spindle get up to speed before cutting.")}
       </div>
     </details>`;
   renderScanRes();
@@ -26925,15 +26973,15 @@ function renderScanRes() {
     return `<div class="fs">
       <div class="fs-h"><span class="tn">${t.key === "0" ? "Bit" : "T" + esc(t.key)}</span>
         <label title="Diameter">Ø<input type="number" step="any" min="0.1" inputmode="decimal" data-path="${p}.d" data-type="number" value="${+t.d.toFixed(3)}" aria-label="diameter mm">mm</label>
-        <label title="Flutes (cutting edges)">fl<input type="number" step="1" min="1" max="8" inputmode="numeric" data-path="${p}.flutes" data-type="int" value="${t.flutes}" aria-label="flutes"></label>
+        <label title="Flutes (cutting edges)">flutes<input type="number" step="1" min="1" max="8" inputmode="numeric" data-path="${p}.flutes" data-type="int" value="${t.flutes}" aria-label="flutes"></label>
         ${seg(`${p}.type`, "text", [["flat", "Flat"], ["ball", "Ball"], ["vbit", "V"], ["drill", "Drill"]], t.type)}
-        ${t.type === "vbit" ? `<label title="Included angle">∠<input type="number" step="any" min="1" max="179" data-path="${p}.angle" data-type="number" value="${t.angle}" aria-label="V angle"></label>` : ""}</div>
+        ${t.type === "vbit" ? `<label title="V-bit tip angle, e.g. 60 or 90">∠<input type="number" step="any" min="1" max="179" data-path="${p}.angle" data-type="number" value="${t.angle}" aria-label="V angle"></label>` : ""}</div>
       <div class="fs-src">Size ${src}${t.label ? `: <span title="${esc(t.label)}">${esc(t.label.slice(0, 60))}</span>` : ""}</div>
-      <div class="fstw"><table class="fst"><tr><th></th><th>rpm</th><th>feed</th><th>plunge</th><th>chip mm/tooth</th></tr>
+      <div class="fstw"><table class="fst"><tr><th></th><th>rpm</th><th>feed</th><th>plunge</th><th>bite per tooth (mm)</th></tr>
         <tr><td>File</td><td>${Math.round(t.rpm)}${t.rpmSrc === "file" ? "" : "*"}</td><td>${t.cut ? Math.round(t.cut) : "–"}${t.cutMax > t.cut * 1.05 ? `<small> to ${Math.round(t.cutMax)}</small>` : ""}</td><td>${t.plunge ? Math.round(t.plunge) : "–"}</td><td class="${t.verdict[0]}">${t.chip ? t.chip.toFixed(3) : "–"}</td></tr>
         <tr><td>Suggested</td><td>${r.rpm}</td><td>${r.feed}</td><td>${r.plunge}</td><td>${r.chip[0].toFixed(3)} to ${r.chip[1].toFixed(3)}</td></tr></table></div>
       <div class="verdict ${t.verdict[0]}">Chip load ${esc(t.verdict[1])}.</div>
-      ${t.rpmSrc !== "file" ? `<div class="help">* no S in the file: ${t.rpmSrc === "dial" ? "the router's dial setting" : "the rpm below"} is assumed. ${SCAN_ONLY ? "" : ""}</div>` : ""}
+      ${t.rpmSrc !== "file" ? `<div class="help">* The file sets no spindle speed, so ${t.rpmSrc === "dial" ? "the router's dial setting" : "the speed below"} is used.</div>` : ""}
       ${r.doc ? `<div class="help">Depth per pass: ${t.docMax ? `up to ${t.docMax.toFixed(1)} mm in the file` : "no side cuts measured"}; about ${r.doc.toFixed(1)} mm for a full-width pass in ${esc(SCAN_MATERIALS.find(m => m[0] === scanOpts.material)?.[1].toLowerCase() || "")}.</div>` : ""}
       ${t.notes.map(n => `<div class="help">${esc(n)}</div>`).join("")}
       ${t.cut > 0 ? `<button class="ib wide-btn ${t.apply ? "on" : ""}" data-act="scanfs" data-k="${esc(t.key)}" aria-pressed="${t.apply}">${t.apply ? "Applied to the fixed file (click to undo)" : `Apply ${scanOpts.spindle === "gcode" ? r.rpm + " rpm and " : ""}these feeds to the fixed file`}</button>` : ""}
@@ -26941,10 +26989,10 @@ function renderScanRes() {
   }).join("");
   el.innerHTML = sum + `<div class="h">Problems</div>` + (iss || `<div class="help">None found.</div>`) +
     `<div class="h">Feeds and speeds</div>
-     <div class="f wide" title="The material the file cuts: sets the chip load and depth advice">Material${seg("scan.material", "text", SCAN_MATERIALS, scanOpts.material)}</div>
-     <div class="f wide" title="How hard a machine of this build can cut: light, hobby or rigid (the same scale as Auto feeds)">Machine build${seg("scan.mclass", "text", Object.entries(CSFeeds.CLASSES).map(([k, c]) => [k, c.label]), scanOpts.mclass || (SCAN_ONLY ? "hobby" : job.mclass || "hobby"))}</div>
+     ${fw("scan.material", "Material", "What the file cuts. It sets the suggested feeds and depths.", seg("scan.material", "text", SCAN_MATERIALS, scanOpts.material))}
+     ${fw("scan.mclass", "Machine build", "How hard a machine like yours can cut: light, hobby or rigid (the same as Auto feeds).", seg("scan.mclass", "text", Object.entries(CSFeeds.CLASSES).map(([k, c]) => [k, c.label]), scanOpts.mclass || (SCAN_ONLY ? "hobby" : job.mclass || "hobby")))}
      ${tools || `<div class="help">No cutting moves found.</div>`}
-     <div class="help">Chip loads are the figures published for hobby routers, scaled to this machine's build; the advice aims at the low end and stays under your top feed. Air-cut a new file first.</div>`;
+     <div class="help">Suggestions come from hobby-router charts, scaled to this machine's build, on the safe side and under your top feed. Run a new file in the air first.</div>`;
 }
 
 // jump to a line of the corrected file in the G-code pane
@@ -26971,12 +27019,12 @@ function renderJob() {
     const fields = Object.entries(op.params).filter(([, spec]) => shown(spec, s.params, op.params))
       .map(([k, spec]) => [k, labelFor(spec, s.params, op.params)])
       .map(([k, spec]) => spec.stock && +job.stock_t > 0
-        ? field(Object.assign({}, spec, { label: spec.label + " (Stock)", help: "the job's stock thickness, shared with the Stock step and every operation that uses one" }), k, job.stock_t, "stock_t")
+        ? field(Object.assign({}, spec, { label: spec.label + " (Stock)", help: "Set on the Stock tab, and shared with every step that uses it." }), k, job.stock_t, "stock_t")
         : tagField(field(spec, k, s.params[k], `steps.${i}.params.${k}`), stepState(s, k, auto), `steps.${i}.params.${k}`)).join("");
     const said = stepMsgs(s);
     return `<div class="step ${isOpen ? "open" : ""} ${s.enabled ? "" : "off"} ${said.bad ? "bad" : ""}" data-id="${s.id}">
       <div class="step-h" data-act="toggle" data-i="${i}" title="${esc(op.description || "")}">
-        <span class="n">${i + 1}</span><span class="si">${opIcon(s.op)}</span><span class="name">${esc(op.name)}</span>
+        <span class="n">${i + 1}</span><span class="si">${opIcon(s.op)}</span><span class="name">${esc(op.name)}${op.description ? helpBtn(helpId("step-" + s.id), op.name) : ""}</span>
         ${toolSeg(i, s.tool)}
         <span class="acts">
           ${ib("en", i, s.enabled ? "eye" : "eyeoff", s.enabled ? "Skip this step" : "Include this step", s.enabled ? "" : "on")}
@@ -26985,6 +27033,7 @@ function renderJob() {
           ${ib("del", i, "del", "Delete", "del")}
         </span>
       </div>
+      ${op.description ? helpLine(helpId("step-" + s.id), esc(op.description)) : ""}
       <div class="step-m">${said.html}</div>
       <div class="step-b"><div class="tool-bit">${bitPick(`data-bit-step="${i}"`, s.tool)}</div><div class="grid">${fields}</div></div></div>`;
   }).join("").replace(/data-act="up" data-i="0"/, '$& disabled').replace(new RegExp(`data-act="down" data-i="${last}"`), '$& disabled');
@@ -26995,14 +27044,14 @@ function renderJob() {
       <input class="t-name" data-path="tools.${n}.name" data-type="text" value="${esc(t.name)}" aria-label="T${n} name">
       <label class="tf t-d"><span class="m">Ø ${UNIT("length")}</span><input type="number" step="any" min="0.01" inputmode="decimal" data-path="tools.${n}.diameter" data-type="number" value="${t.diameter}" aria-label="T${n} diameter" title="Diameter"></label>
       <label class="tf t-rpm"><span class="m">rpm</span><input type="number" step="100" min="0" inputmode="numeric" class="${toolState(t, "rpm")}" data-path="tools.${n}.rpm" data-type="number" value="${t.rpm}" aria-label="T${n} rpm" title="Spindle rpm${job.feeds ? (t.mine?.rpm ? " (yours)" : " (Auto)") : ""}"></label>
-      <button class="ib t-cc ${t.center_cut !== false ? "on" : ""}" data-act="pick" data-path="tools.${n}.center_cut" data-type="bool" data-v="${t.center_cut === false}" title="${t.center_cut !== false ? "Center-cutting: can plunge straight down. Click if it can't." : "Not center-cutting: operations on auto will ramp or helix in. Click if it can plunge."}" aria-label="T${n} can plunge">${SVG('<path d="M12 3v14M7 12l5 5 5-5M5 21h14"/>')}<span class="m">Plunges</span></button>
+      <button class="ib t-cc ${t.center_cut !== false ? "on" : ""}" data-act="pick" data-path="tools.${n}.center_cut" data-type="bool" data-v="${t.center_cut === false}" title="${t.center_cut !== false ? "This bit can go straight down into the wood. Tap if it can't." : "This bit can't go straight down, so cuts ramp or spiral in. Tap if it can."}" aria-label="T${n} drills down">${SVG('<path d="M12 3v14M7 12l5 5 5-5M5 21h14"/>')}<span class="m">Drills down</span></button>
       <button class="ib del t-del" data-act="deltool" data-n="${n}" title="Delete T${n}${stepsUsing(n).length ? ` (${stepList(stepsUsing(n))} move to another tool)` : ""}" aria-label="Delete T${n}">${SVG(IC.del)}</button></div>
       <div class="tool-used">${stepsUsing(n).length ? "used by " + stepList(stepsUsing(n)) : "not used yet"}</div>
       <div class="tool-bit">${bitPick(`data-bit-tool="${n}"`)}</div>
       <div class="tool2"><span></span>${seg(`tools.${n}.type`, "text", [["flat", "Flat"], ["ball", "Ball"], ["vbit", "V-bit"], ["drill", "Drill"]], t.type || "flat")}
-      ${(t.type || "flat") === "vbit" ? `<label class="t-ang" title="Included angle"><span class="d">∠</span><span class="m">Angle °</span><input type="number" step="any" min="1" max="179" data-path="tools.${n}.angle" data-type="number" value="${t.angle || ""}" placeholder="60" aria-label="T${n} angle"></label>` : "<span></span>"}
-      <label class="t-f" title="Feed, used by operations whose feed is 0${job.feeds ? (t.mine?.feed ? " (yours)" : " (Auto)") : ""}"><span class="d">F</span><span class="m">Feed</span><input type="number" step="any" min="1" class="${toolState(t, "feed")}" data-path="tools.${n}.feed" data-type="number" value="${t.feed ?? 1000}" aria-label="T${n} feed"></label>
-      <label class="t-fz" title="Plunge feed, used by operations whose plunge is 0${job.feeds ? (t.mine?.plunge ? " (yours)" : " (Auto)") : ""}"><span class="d">Fz</span><span class="m">Plunge</span><input type="number" step="any" min="1" class="${toolState(t, "plunge")}" data-path="tools.${n}.plunge" data-type="number" value="${t.plunge ?? 300}" aria-label="T${n} plunge"></label></div></div>`;
+      ${(t.type || "flat") === "vbit" ? `<label class="t-ang" title="V-bit tip angle, e.g. 60 or 90"><span class="d">∠</span><span class="m">Angle °</span><input type="number" step="any" min="1" max="179" data-path="tools.${n}.angle" data-type="number" value="${t.angle || ""}" placeholder="60" aria-label="T${n} angle"></label>` : "<span></span>"}
+      <label class="t-f" title="Cutting speed for this bit. Steps use it unless they set their own${job.feeds ? (t.mine?.feed ? " (yours)" : " (Auto)") : ""}"><span class="d">F</span><span class="m">Feed</span><input type="number" step="any" min="1" class="${toolState(t, "feed")}" data-path="tools.${n}.feed" data-type="number" value="${t.feed ?? 1000}" aria-label="T${n} feed"></label>
+      <label class="t-fz" title="Speed going down into the wood. Steps use it unless they set their own${job.feeds ? (t.mine?.plunge ? " (yours)" : " (Auto)") : ""}"><span class="d">Fz</span><span class="m">Down feed</span><input type="number" step="any" min="1" class="${toolState(t, "plunge")}" data-path="tools.${n}.plunge" data-type="number" value="${t.plunge ?? 300}" aria-label="T${n} plunge"></label></div></div>`;
   }).join("");
 
   const stockSet = +job.stock_w > 0 && +job.stock_d > 0;
@@ -27013,43 +27062,42 @@ function renderJob() {
   const next = (k, lab) => `<button class="ib solid wide-btn" data-act="sec" data-v="${k}">${lab} →</button>`;
   const body = {
     stock: `
-      <div class="desc help" style="margin:0 0 8px">The block you are cutting. Its size places the work zero, draws the
-        stock in the preview and warns when a cut runs off it; its thickness fills every operation that asks for one.</div>
+      <div class="desc help" style="margin:0 0 8px">The size of your board, so the preview can draw it and warn you when a cut goes off the edge.</div>
       <label class="f wide">Job name<input data-path="name" data-type="text" value="${esc(job.name || "")}"></label>
       <div class="grid" style="margin-top:6px">
-        ${field({ type: "length", label: "Width (X)", help: "0 = not set" }, "", job.stock_w ?? 0, "stock_w")}
-        ${field({ type: "length", label: "Depth (Y)", help: "0 = not set" }, "", job.stock_d ?? 0, "stock_d")}
-        ${field({ type: "length", label: "Thickness", help: "used by every operation that asks for one; 0 = each sets its own" }, "", job.stock_t ?? 0, "stock_t")}
+        ${field({ type: "length", label: "Width (X)", help: "Leave 0 if you don't know it yet." }, "", job.stock_w ?? 0, "stock_w")}
+        ${field({ type: "length", label: "Depth (Y)", help: "Leave 0 if you don't know it yet." }, "", job.stock_d ?? 0, "stock_d")}
+        ${field({ type: "length", label: "Thickness", help: "Steps that cut through, or need the board thickness, use this. 0 = set it in each step." }, "", job.stock_t ?? 0, "stock_t")}
       </div>
-      <div class="f wide" title="Where the machine's X0 Y0 is on the stock. Anything but front-left needs the width and depth.">Work zero${seg("zero", "text", [["front-left", "Front-left"], ["centre", "Centre"], ["back-left", "Back-left"], ["front-right", "Front-right"], ["back-right", "Back-right"]], job.zero || "front-left")}</div>
-      <div class="help">Z0 = the top of the stock.</div>
+      ${fw("zero", "Work zero", "The spot on the board where you set X0 Y0 on the machine. Anything but Front-left needs Width and Depth.", seg("zero", "text", [["front-left", "Front-left"], ["centre", "Center"], ["back-left", "Back-left"], ["front-right", "Front-right"], ["back-right", "Back-right"]], job.zero || "front-left"))}
+      <div class="help">Set Z0 on the top of the board.</div>
       ${next("tools", "Next: tools")}`,
     setup: `
-      ${machinePicked ? "" : `<div class="help need-h">Pick your machine, then Save. Until you do, the G-code is made for GRBL.</div>`}
+      ${machinePicked ? "" : `<div class="help need-h">Pick your machine, then Save. Until then the G-code suits most hobby machines (GRBL).</div>`}
       ${machineBlock()}${machOpen ? "" : `
-      <div class="f wide" title="Switching converts every size, depth and feed of the job">Units${seg("units", "text", [["mm", "Millimeters"], ["in", "Inches"]], job.units === "in" ? "in" : "mm")}</div>
-      <div class="f wide" title="Default for every operation set to auto. Climb: better finish, needs a rigid machine with no backlash. Conventional: safer on belt-driven or loose machines.">Cut direction${seg("direction", "text", [["climb", "Climb"], ["conventional", "Conventional"]], job.direction || "climb")}</div>
+      ${fw("units", "Units", "Switching converts every size, depth and feed in the job.", seg("units", "text", [["mm", "Millimeters"], ["in", "Inches"]], job.units === "in" ? "in" : "mm"))}
+      ${fw("direction", "Cut direction", "For every step left on auto. Climb gives a cleaner edge but needs a stiff machine. Conventional is safer on belt-driven machines.", seg("direction", "text", [["climb", "Climb"], ["conventional", "Conventional"]], job.direction || "climb"))}
       <div class="grid" style="margin-top:6px">
-        ${field({ type: "length", label: "Safe Z" }, "", job.safe_z, "safe_z")}
-        ${field({ type: "length", label: "Clearance", help: "above stock top" }, "", job.clearance, "clearance")}
-        ${field({ type: "feed", label: "Rapid", help: "for time estimates" }, "", job.rapid_rate, "rapid_rate")}
-        ${field({ type: "percent", label: "Full-width feed", help: "where the bit cuts its full width (slotting, a pocket's first ring) the feed eases to this % of the step's; 100 = off", min: 20, max: 100 }, "", job.slot_feed ?? 100, "slot_feed")}
+        ${field({ type: "length", label: "Safe Z", help: "Height above the board top the bit moves at between cuts. Keep it above your clamps." }, "", job.safe_z, "safe_z")}
+        ${field({ type: "length", label: "Clearance", help: "Height above the board top where the bit stops moving fast and starts down at the plunge feed." }, "", job.clearance, "clearance")}
+        ${field({ type: "feed", label: "Rapid", help: "Your machine's fast-move speed. Only used to estimate the run time." }, "", job.rapid_rate, "rapid_rate")}
+        ${field({ type: "percent", label: "Slot feed", help: "Where the bit cuts its full width (a slot, a pocket's first ring), the feed slows to this % of the step's. 100 = no slow-down.", min: 20, max: 100 }, "", job.slot_feed ?? 100, "slot_feed")}
       </div>
-      <div class="f wide" title="Arcs: runs of short straight moves that follow a curve are written as G2 / G3 arcs (within 0.01 mm): much smaller files and smoother motion. Lines only: every move a straight line.">Curves as${seg("arc_fit", "bool", [[true, "Arcs (G2 / G3)"], [false, "Lines only"]], !!job.arc_fit)}</div>`}`,
+      ${fw("arc_fit", "Curves as", "Arcs: smaller files and smoother curves. Lines only: for a controller that has trouble with arcs.", seg("arc_fit", "bool", [[true, "Arcs (G2 / G3)"], [false, "Lines only"]], !!job.arc_fit))}`}`,
     tools: `
-      <div class="tool-head"><span></span><span>Name</span><span>Ø ${UNIT("length")}</span><span>rpm</span><span title="Center-cutting (can plunge)">Plunge</span><span></span></div>
+      <div class="tool-head"><span></span><span>Name</span><span>Ø ${UNIT("length")}</span><span>rpm</span><span title="Can the bit go straight down into the wood?">Drills down</span><span></span></div>
       <div class="tools">${tools}</div>
       <button class="ib wide-btn" data-act="addtool">${SVG(IC.plus)}Add tool</button>
       ${next("ops", "Next: operations")}`,
     ops: `
-      <div class="opbar">${opRow()}</div>
-      ${opGroup && isGroup(opGroup) ? `<div class="opbar sub">${OPS.filter(o => o.category === opGroup).map(opBtn).join("")}</div>` : ""}
-      ${stockSet ? "" : `<div class="help" style="display:flex;align-items:center;gap:8px;margin-bottom:6px">No stock size yet: set it to see the block in the preview and catch cuts that run off it. <button class="ib" data-act="sec" data-v="stock">Stock</button></div>`}
+      ${(([b, l]) => `<div class="opbar">${opRow()}${b}</div>${l}`)(opRowHelp(""))}
+      ${opGroup && isGroup(opGroup) ? (([b, l]) => `<div class="opbar sub">${OPS.filter(o => o.category === opGroup).map(opBtn).join("")}${b}</div>${l}`)(opRowHelp(opGroup)) : ""}
+      ${stockSet ? "" : `<div class="help" style="display:flex;align-items:center;gap:8px;margin-bottom:6px">Set the board size so the preview can show it and warn about cuts off the edge. <button class="ib" data-act="sec" data-v="stock">Stock</button></div>`}
       <div class="job-m">${jobMsgs()}</div>
       <div class="steps">${steps || `<div class="empty">Tap an operation above.</div>`}</div>`,
   };
   $("#pane-job").innerHTML = `
-    <div class="menu">${tabs.map(([k, lab, ic]) => `<button class="ib ${section === k ? "on" : ""}${k === "setup" && !machinePicked ? " need" : ""}" data-act="sec" data-v="${k}" title="${k === "setup" ? (machinePicked ? "Machine: post-processor, units, cut direction, heights" : "Pick your machine: the G-code is made for GRBL until you do") : lab}">${SVG(ic)}${k === "setup" ? "" : lab}</button>` +
+    <div class="menu">${tabs.map(([k, lab, ic]) => `<button class="ib ${section === k ? "on" : ""}${k === "setup" && !machinePicked ? " need" : ""}" data-act="sec" data-v="${k}" title="${k === "setup" ? (machinePicked ? "Machine, units, cut direction and safe heights" : "Pick your machine. Until then the G-code suits most hobby machines (GRBL)") : lab}">${SVG(ic)}${k === "setup" ? "" : lab}</button>` +
       (k === "tools" ? `<button class="ib autob ${autoOpen ? "on" : ""} ${job.feeds ? "set" : ""}" data-act="autofeeds" aria-expanded="${autoOpen}" title="${job.feeds ? `Auto feeds: ${esc(job.feeds.mat)}, ${CSFeeds.LEVELS[job.feeds.level].label}` : "Auto feeds: pick the material, bits and how hard to push"}">${SVG(AUTO_IC)}Auto</button>` : "")).join("")}</div>
     ${autoOpen ? autoPanel() : ""}
     ${body[section]}`;
@@ -27057,7 +27105,7 @@ function renderJob() {
 
 // Change bit: swap the bit of a tool, or of one step, without starting over. A step that shares its
 // tool gets a new tool of its own, so the other steps keep theirs.
-const bitPick = (attrs, n) => `<select class="bitpick" ${attrs} aria-label="Change bit" title="Change bit: sets the name, size, type, cut and flutes"><option value="">${job.tools[n] ? `T${n}: ${esc(job.tools[n].name || "bit")} (change…)` : "Change bit…"}</option>${CSFeeds.BITS.map((b, i) => `<option value="${i}">${esc(b.name)}</option>`).join("")}</select>`;
+const bitPick = (attrs, n) => `<select class="bitpick" ${attrs} aria-label="Change bit" title="Pick a bit from the list"><option value="">${job.tools[n] ? `T${n}: ${esc(job.tools[n].name || "bit")} (change…)` : "Change bit…"}</option>${CSFeeds.BITS.map((b, i) => `<option value="${i}">${esc(b.name)}</option>`).join("")}</select>`;
 function setBit(t, b) {
   Object.assign(t, { name: b.name, diameter: fromMm(b.d, 4), type: b.type, angle: b.angle || 0, cut: b.cut || "up", flutes: b.flutes, center_cut: !/^Surfacing/.test(b.name) });
   if (t.mine) t.mine = {};
@@ -27310,7 +27358,7 @@ function fixLabel(s, fix) {
   if (fix.shrink) return "Fit it to the stock";
   if (fix.rpm) return `Set T${fix.rpm.tool} to ${fix.rpm.to.toLocaleString()} rpm`;
   if (fix.angle) return `Set T${fix.angle.tool} to ${fix.angle.to}°`;
-  if (fix.clear) return fix.clear.includes("tc_at") ? "Change bits where it stops" : "Don't use a touch plate";
+  if (fix.clear) return fix.clear.includes("tc_at") ? "Change bits wherever the machine stops" : "Don't use a touch plate";
   if (fix.set) return "Set " + Object.entries(fix.set).map(([k, v]) => sayValue(s, k, v)).join(", ");
   const b = bitFix(s, fix);
   return `Use ${b.tool ? `T${b.tool}: ${job.tools[b.tool]?.name || "bit"}` : b.bit.name}`;
@@ -27373,7 +27421,7 @@ function toJob() {
 function runMsgs() {
   const R = result || {}, out = [], ids = R.ids || [];
   const add = (cls, text, step, fix) => { const id = ids[step - 1] || ""; if (!R.settled?.has(id + JSON.stringify(fix))) out.push({ cls: fix?.load ? "todo" : cls, text, fix, id }); };
-  for (const e of R.step_errors || []) add("err", e.error + (R.ok && !e.fix?.load ? ": left out" : ""), e.step, e.fix);
+  for (const e of R.step_errors || []) add("err", e.error + (R.ok && !e.fix?.load ? ". This step is left out of the G-code." : ""), e.step, e.fix);
   if (!R.ok && R.error && !out.length) add("err", R.error, R.step, R.fix);
   if (R.ok) for (const w of R.warnings || []) add("warn", w, R.warning_fixes?.[w]?.step, R.warning_fixes?.[w]?.fix);
   return out;
@@ -27460,6 +27508,7 @@ function onAct(e) {
   const t = e.target.closest("[data-act]");
   if (!t || t.disabled || e.target.matches("select,input,textarea")) return;
   const i = +t.dataset.i, a = t.dataset.act, S = job.steps;
+  if (a === "help") return;   // tap help opens and closes on its own (setHelp)
   if (a === "toggle") { const id = S[i].id; open.has(id) ? open.delete(id) : open.add(id); t.parentElement.classList.toggle("open"); return; }
   if (a === "sec") {
     if (t.dataset.v === "setup" && section !== "setup") { machBack = section; if (!machinePicked && !machOpen) machStart(); }
@@ -27643,7 +27692,7 @@ $("#proj").addEventListener("click", onAct);
 // without folder access download instead.
 function download(name, text, type) {
   return OutputFolder.saveAndTell("cheeseshop",
-    "a folder for Cheese Shop's files (Documents\\Projects\\Cheese Shop\\output on this PC)", name, text, type);
+    "a folder you pick for Cheese Shop files", name, text, type);
 }
 const slug = () => (job.name || "job").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "job";
 function exportJob() { const { ...j } = job; download(slug() + ".json", JSON.stringify({ ...j, steps: j.steps.map(({ id, put, ...s }) => s) }, null, 2), "application/json"); }
@@ -27741,7 +27790,7 @@ function renderOutput() {
 }
 function renderOutput0() {
   const m = $("#msgs"), st = $("#stats"), g = $("#gcode");
-  const full = saveFailed ? `<div class="warn">This job is too big for the browser to keep (or storage is off) - use Export to save it.</div>` : "";
+  const full = saveFailed ? `<div class="warn">This job is too big to keep in the browser (or its storage is off). Save it to a file with Export.</div>` : "";
   $("#dl").disabled = $("#copy").disabled = !result.ok;
   $("#resume").disabled = !result.ok && !(scanOn && scanFile);
   const cut = job.steps.filter(s => s.enabled).map(s => s.id).join();
@@ -27758,12 +27807,12 @@ function renderOutput0() {
   $("#cv").style.opacity = 1;
   const left = (result.step_errors || []).length, rows = scanOn ? [] : runMsgs();
   m.innerHTML = full +
-    (left ? `<div class="err">INCOMPLETE: ${left} step${left > 1 ? "s" : ""} left out of the G-code</div>` : "") +
+    (left ? `<div class="err">INCOMPLETE: ${left} step${left > 1 ? "s are" : " is"} missing from the G-code. See the red messages.</div>` : "") +
     rows.filter(r => r.cls !== "warn").map(msgRow).join("") +
     (result.notes || []).map(n => `<div class="note">${esc(n)}</div>`).join("") +
     (scanOn ? result.warnings.map(w => `<div class="warn">${esc(w)}</div>`) : rows.filter(r => r.cls === "warn").map(msgRow)).join("");
   const b = result.cut_bounds || result.bounds;
-  st.innerHTML = [["Lines", result.lines], ["Cycle time", "~" + fmtTime(result.time_s)], ["X cut", rng(b, 0)], ["Y cut", rng(b, 1)], ["Z cut", rng(b, 2)]]
+  st.innerHTML = [["Lines", result.lines], ["Cycle time", "~" + fmtTime(result.time_s)], ["X range", rng(b, 0)], ["Y range", rng(b, 1)], ["Z range", rng(b, 2)]]
     .map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${k}</span></div>`).join("");
   showCode(result.gcode.split("\n"));
   if (!view.userMoved) fit();
@@ -27819,7 +27868,7 @@ async function resumeJob() {
   const text = result?.ok && result.gcode ? result.gcode : scanOn ? scanFile?.text || "" : "";
   if (!text) return OutputFolder.toast("Nothing to resume: make the G-code first");
   if (!scanOn && !(await exportOk("Make the resume file"))) return;
-  const spec = prompt("Resume from where it stopped:\n  a line number (1234)\n  a step (s3)\n  or FluidNC's progress (47.5%: from its screen or web page, backed up 20 lines)", "");
+  const spec = prompt("Start again from where it stopped. Type one of these:\n  a line number (1234)\n  a step (s3)\n  or the % done from FluidNC (47.5%; it starts 20 lines earlier to be safe)", "");
   if (spec == null || !spec.trim()) return;
   const w = Resume.where(text, spec);
   if (w.error) return OutputFolder.toast(w.error);

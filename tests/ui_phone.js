@@ -2,7 +2,7 @@
 // every op group and operation, the machine picker, and the other panels. Nothing may run off the screen, be cut off,
 // sit on top of something else or be too small for a finger, and everything has to work by tapping.
 //   node tests/ui_phone.js out/cheeseshop.html [part ...] [width=384] [height=832] [shots=folder] [fonts] [desk]
-// parts: ops1 ops2 ops3 machine tabs views (all of them side by side). fonts: with the web fonts (else as offline).
+// parts: ops1 ops2 ops3 machine tabs views help (all of them side by side). fonts: with the web fonts (else as offline).
 // desk: the same screens with a mouse, 1400 px wide unless told otherwise (sizes for a finger aren't asked for).
 // Needs playwright-core (PLAYWRIGHT=path/to/it, or in out/node_modules) and Edge or Chrome on this computer.
 const fs = require("fs"), path = require("path"), { spawn, execFileSync } = require("child_process");
@@ -226,6 +226,40 @@ async function tabs(P) {   // the job's own tabs, with a job of a few steps
   P.ok(n === 2 && await p.evaluate(() => !/G38|Y-80/.test(result.gcode)), "an older job's touch plate and bit-change place go with a tap each");
 }
 
+async function help(P) {   // tap help (1.11.3): an "i" opens its line under the field or op, a second tap or a tap elsewhere closes it
+  const { p } = P;
+  const openLine = () => p.evaluate(() => { const h = [...document.querySelectorAll(".hl")].filter(e => !e.hidden); return h.length === 1 ? h[0].textContent.trim() : h.length ? h.length + " open" : ""; });
+  // a finger's 36 px round the "i" lands on it, without making its row taller
+  const reach = sel => p.evaluate(s => { const b = document.querySelector(s), r = b.getBoundingClientRect(), x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2, d = matchMedia("(pointer:coarse)").matches ? 17 : 13;
+    const miss = [[x - d, y], [x + d, y], [x, y - d], [x, y + d]].map(([a, c]) => document.elementFromPoint(a, c)).filter(e => e?.closest(".hi") !== b);
+    return miss.length ? "covered by " + miss.map(e => e ? e.tagName.toLowerCase() + (e.className ? "." + e.className : "") : "nothing").join(", ") : ""; }, sel);
+  await P.fresh(); await P.tab("stock");
+  P.ok(await P.count("#pane-job .hi") >= 4, `the Stock tab has an "i" on each field with help (${await P.count("#pane-job .hi")})`);
+  const r1 = await reach('#pane-job .hi[data-h="help-stock_w"]'); P.ok(!r1, "the Width (X) \"i\" is big enough for a finger " + r1);
+  await P.tap('.hi[data-h="help-stock_w"]');
+  P.ok(/Leave 0/.test(await openLine()), "a tap opens its help: " + await openLine());
+  P.ok(await p.evaluate(() => !document.activeElement?.matches("input,select,textarea")), "and doesn't open the keyboard on the field's box");
+  await P.look("stock tab, help open");
+  await P.tap('.hi[data-h="help-stock_w"]'); P.ok(await openLine() === "", "a second tap closes it");
+  await P.tap('.hi[data-h="help-stock_t"]'); P.ok(/thickness/.test(await openLine()), "another field's help opens");
+  await P.tap('.hi[data-h="help-zero"]'); P.ok(/X0 Y0/.test(await openLine()), "and moves to the one tapped last: " + await openLine());
+  await P.tap('[data-path="name"]'); P.ok(await openLine() === "", "a tap anywhere else closes it");
+  await P.tab("ops");
+  await P.tap('.opbar > .hi'); const rows = await p.locator(".oph .hl:visible .hr").count();
+  P.ok(rows >= 8, `the op row's "i" lists its buttons (${rows} lines)`); await P.look("op row help");
+  await P.tap('.opbar [data-act=grp][data-v="Holes"]'); await P.tap('.opbar.sub > .hi');
+  P.ok(/Bolt circle/.test(await openLine()), "a group's \"i\" lists its operations"); await P.look("Holes help");
+  await P.tap('[data-act=add][data-op="drill.boltcircle"]'); await P.idle();
+  const was = await p.evaluate(() => open.has(job.steps[0].id));
+  await P.tap(".step .step-h .hi"); P.ok(/circle/.test(await openLine()) && await p.evaluate(() => open.has(job.steps[0].id)) === was, "a step's \"i\" shows what it does, and doesn't fold the step");
+  await P.look("step help open");
+  await p.evaluate(() => { open.add(job.steps[0].id); renderJob(); });
+  const fh = await p.evaluate(() => document.querySelector(".step .grid .hi")?.dataset.h);
+  await P.tap(`.step .grid .hi[data-h="${fh}"]`); P.ok(!!await openLine(), "a step's field help opens: " + await openLine());
+  await P.idle(); P.ok(!!await openLine(), "and stays open when the job is worked out again"); await P.look("step field help open");
+  await P.tab("setup"); await P.tap('.hi[data-h="help-safe_z"]'); P.ok(/clamps/.test(await openLine()), "the Machine tab's fields have help too"); await P.look("machine help");
+}
+
 const meets = (a, b) => a && b && Math.min(a.right, b.right) > Math.max(a.left, b.left) && Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top);
 async function views(P) {   // the preview, the G-code, the font list and the scanner
   const { p } = P;
@@ -280,7 +314,7 @@ async function views(P) {   // the preview, the G-code, the font list and the sc
   if (!browser) { console.log("neither Edge nor Chrome is on this computer"); process.exit(1); }
   if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
   { const p = await browser.newPage(); PNG = Buffer.from(await p.evaluate(() => { const c = document.createElement("canvas"); c.width = 160; c.height = 120; const g = c.getContext("2d"), f = g.createRadialGradient(80, 60, 5, 80, 60, 70); f.addColorStop(0, "#fff"); f.addColorStop(1, "#000"); g.fillStyle = f; g.fillRect(0, 0, 160, 120); return c.toDataURL("image/png").split(",")[1]; }), "base64"); await p.close(); }
-  const third = Math.ceil(OPS.length / 3), PARTS = { ops1: P => ops(P, OPS.slice(0, third)), ops2: P => ops(P, OPS.slice(third, 2 * third)), ops3: P => ops(P, OPS.slice(2 * third)), machine, tabs, views };
+  const third = Math.ceil(OPS.length / 3), PARTS = { ops1: P => ops(P, OPS.slice(0, third)), ops2: P => ops(P, OPS.slice(third, 2 * third)), ops3: P => ops(P, OPS.slice(2 * third)), machine, tabs, views, help };
   const want = args.filter(a => PARTS[a]), logs = await Promise.all((want.length ? want : Object.keys(PARTS)).map(async part => {
     const P = await phone(browser, part);
     try { await PARTS[part](P); } catch (e) { P.ok(false, "stopped: " + String(e.stack || e).slice(0, 700)); if (SHOTS) await P.p.screenshot({ path: path.join(SHOTS, `${part}-stopped.png`) }); }
