@@ -23,8 +23,8 @@ META = {"id": "profile.shape", "name": "Shape cutout (SVG / DXF)", "category": "
 
 PARAMS = {
     "file": {"type": "file", "label": "SVG / DXF file", "default": "", "accept": ".svg,.dxf"},
-    "cx": {"type": "length", "label": "Centre X", "default": 100},
-    "cy": {"type": "length", "label": "Centre Y", "default": 100},
+    "cx": {"type": "length", "label": "Center X", "default": 100},
+    "cy": {"type": "length", "label": "Center Y", "default": 100},
     "fitWidth": {"type": "length", "label": "Fit width", "default": 0, "min": 0,
                  "help": "0 = the file's size; with Fit height too, fits inside both"},
     "fitHeight": {"type": "length", "label": "Fit height", "default": 0, "min": 0, "help": "0 = the file's size"},
@@ -43,7 +43,7 @@ PARAMS = {
     "tabs": {"type": "int", "label": "Tabs per shape", "default": 4, "min": 0, "max": 40,
              "help": "0 = no tabs"},
     "tab_spacing": {"type": "length", "label": "Tab spacing", "default": 0, "min": 0,
-                    "help": "0 = Tabs per shape; otherwise one tab about every this far round each outline"},
+                    "help": "0 = use Tabs per shape. Otherwise one tab about every this far around each outline."},
     "tab_width": {"type": "length", "label": "Tab width", "default": 8, "min": 0.1},
     "tab_height": {"type": "length", "label": "Tab height", "default": 2, "min": 0.1},
     "tab_holes": {"type": "bool", "label": "Tabs on holes", "default": True,
@@ -110,7 +110,7 @@ def generate(p, ctx):
         if [(s["side"], len(s["loops"])) for s in rr] == [(s["side"], len(s["loops"])) for s in shapes]:
             rough = [[[tuple(v) for v in lp] for lp in s["loops"]] for s in rr]
         else:
-            ctx.warn("the finish allowance changes which shapes the tool fits in; finish pass left out")
+            ctx.warn("Finish pass left out: with the finish allowance, the bit no longer fits some shapes")
         if any(s["side"] == "on" for s in shapes):
             ctx.note("shapes cut on the line get no finish pass")
 
@@ -161,5 +161,5 @@ def generate(p, ctx):
         ctx.note(f"{no_room} {'outline is' if no_room == 1 else 'outlines are'} too short for the tabs asked for; "
                  "fewer tabs there (narrower tabs fit more)")
     if not tp.moves:
-        raise ParamError("nothing to cut")
+        raise ParamError("Nothing to cut: the shapes are smaller than the bit, or none are loaded")
     return tp

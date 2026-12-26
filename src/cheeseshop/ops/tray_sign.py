@@ -18,13 +18,13 @@ THICKNESS = "thickness"
 TRAY = {"kind": ["tray"]}
 PARAMS = {
     "kind": {"type": "choice", "label": "Make", "default": "tray", "options": ["tray", "sign blank"]},
-    "cx": {"type": "length", "label": "Centre X", "default": 120},
-    "cy": {"type": "length", "label": "Centre Y", "default": 80},
+    "cx": {"type": "length", "label": "Center X", "default": 120},
+    "cy": {"type": "length", "label": "Center Y", "default": 80},
     "width": {"type": "length", "label": "Width (X)", "default": 200, "min": 5},
     "height": {"type": "length", "label": "Height (Y)", "default": 120, "min": 5},
     "corner_r": {"type": "length", "label": "Corner radius", "default": 12, "min": 0},
     "thickness": {"type": "length", "label": "Board thickness", "default": 19, "min": 1,
-                  "help": "the stock thickness (Stock step) when it is set"},
+                  "help": "the Stock tab thickness, when it is set"},
     "rows": {"type": "int", "label": "Rows", "default": 2, "min": 1, "max": 20, "when": TRAY},
     "cols": {"type": "int", "label": "Columns", "default": 3, "min": 1, "max": 20, "when": TRAY},
     "wall": {"type": "length", "label": "Walls between", "default": 8, "min": 1, "when": TRAY},

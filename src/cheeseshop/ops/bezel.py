@@ -6,8 +6,8 @@ from .ruler import check_marks
 
 META = {"id": "engrave.bezel", "name": "Dial / bezel ticks", "category": "Engraving",
         "blurb": "Tick marks around a circle",
-        "description": "Radial graduation marks around a center, with long ticks every Nth "
-                       "mark. Tool center runs on the lines; use a V-bit or small end mill."}
+        "description": "Tick marks around a circle, with a long tick every few. The bit's center runs on the lines: "
+                       "use a V-bit or a small end mill."}
 
 PARAMS = {
     "cx": {"type": "length", "label": "Center X", "default": 50},
@@ -22,7 +22,7 @@ PARAMS = {
     "major_len": {"type": "length", "label": "Long tick", "default": 6, "min": 0.01},
     "outward": {"type": "bool", "label": "Ticks point outward", "default": True},
     "depth": {"type": "length", "label": "Depth", "default": 0.3, "min": 0.001},
-    "stepdown": {"type": "length", "label": "Max stepdown", "default": 0.3, "min": 0.01},
+    "stepdown": {"type": "length", "label": "Depth per pass", "default": 0.3, "min": 0.01},
     "feed": {"type": "feed", "label": "Feed", "default": 600, "min": 1},
     "plunge": {"type": "feed", "label": "Plunge feed", "default": 150, "min": 1},
 }

@@ -48,6 +48,22 @@ label.f.wide,.f.full{grid-column:1/-1}
   .grid>.f>:nth-child(2){align-self:start}
 }
 label.f .u{color:var(--gold-lo)}
+/* tap help (1.11.3): the "i" beside a name, and the line it opens under the field (a field in a row of three gets the whole row while open) */
+.hi{position:relative;display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;margin:0 0 0 5px;border:1px solid var(--gold-lo);border-radius:50%;color:var(--gold);font:italic 700 10px/1 Georgia,"Times New Roman",serif;letter-spacing:0;text-transform:none;vertical-align:1px;cursor:pointer;flex:none;user-select:none;-webkit-tap-highlight-color:transparent}
+.hi::before{content:"";position:absolute;inset:-7px}
+.hi:hover,.hi:focus-visible{color:var(--gold-hi);border-color:var(--gold)}
+.hi[aria-expanded=true]{background:var(--gold);border-color:var(--gold);color:#050505}
+.hl{display:block;margin:4px 0 2px;padding:5px 8px;border-left:2px solid var(--gold);border-radius:0 4px 4px 0;background:rgba(214,170,74,.08);color:var(--text);font:400 12.5px/1.4 var(--ui);letter-spacing:0;text-transform:none;white-space:normal;cursor:auto}
+.hl[hidden]{display:none}
+.nw{white-space:nowrap}
+.hl b{color:var(--gold-hi);font-weight:600}
+.hl .hr{display:block}
+.hl .hr+.hr{margin-top:3px}
+.grid>.f.hopen{grid-column:1/-1}
+.step>.hl{margin:0 8px 6px}
+.opbar>.hi{place-self:center;margin:0}
+.oph>.hl{margin:-2px 0 8px}
+@supports (grid-template-rows:subgrid){ .grid>.f.hopen{grid-row:span 4} }
 input,select,textarea{background:var(--field);border:1px solid #222;border-radius:4px;padding:4px 6px;width:100%;min-width:0;font-size:13.5px}
 .ib{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:28px;height:28px;padding:0 6px;background:none;border:1px solid #222;border-radius:4px;color:var(--muted);cursor:pointer;font:600 12.5px var(--label);letter-spacing:.03em;flex:none}
 .ib:hover:not(:disabled){color:var(--gold-hi);border-color:var(--line-strong);background:rgba(214,170,74,.08)}
@@ -316,6 +332,9 @@ label.f.auto .amk button,label.f.mine .amk i{display:none}
   input:not([type=checkbox]),select{min-height:36px;font-size:16px}
   .ib,.opbar.mach .ib,.btn,.seg button,.fixit,.lnk,#undo button,.amk button{min-height:36px}
   .ib,.lnk{min-width:36px}
+  .hi{width:18px;height:18px;margin-left:6px;font-size:12px;vertical-align:-1px}
+  .hi::before{inset:-10px}   /* 36 px for a finger, without making the row taller */
+  .hl{font-size:14px}
   .seg.pick button{flex:1 1 auto;padding:5px 6px;font-size:14px;line-height:1.2;white-space:normal}
   label.f,.fs-h label{font-size:12px}
   .help,.opbar .ib{font-size:12.5px}

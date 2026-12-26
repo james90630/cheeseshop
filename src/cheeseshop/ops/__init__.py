@@ -9,9 +9,12 @@ _REGISTRY = {}
 ANCHORS = ["as set", "centre", "bottom-left", "bottom-right", "top-left", "top-right",
            "bottom-centre", "top-centre", "left-centre", "right-centre"]
 PLACED = {"when": {"place": ANCHORS[1:]}}
+# the words the page shows for them (the values above stay, so saved jobs keep working)
+LABELS = {"as set": "fields below", "centre": "center", "bottom-centre": "bottom-center", "top-centre": "top-center",
+          "left-centre": "left-center", "right-centre": "right-center"}
 PLACE = {
-    "place": {"type": "choice", "label": "Origin", "default": "as set", "options": ANCHORS,
-              "help": "as set = where the fields below put it; otherwise that point of the cut's outline goes to Place X/Y"},
+    "place": {"type": "choice", "label": "Place by", "default": "as set", "options": ANCHORS, "labels": LABELS,
+              "help": "fields below: the cut goes where its own fields put it. Any other: that point of the cut goes to Place X / Y."},
     "place_x": {"type": "length", "label": "Place X", "default": 0, **PLACED},
     "place_y": {"type": "length", "label": "Place Y", "default": 0, **PLACED},
 }
@@ -31,9 +34,9 @@ COPIES = {
                  "help": "the step repeated side by side"},
     "copies_y": {"type": "int", "label": "Copies up (Y)", "default": 1, "min": 1, "max": 100},
     "copy_gap": {"type": "length", "label": "Gap between copies", "default": 5, "min": 0,
-                 "help": "between the cuts of neighbouring copies (bit width included)"},
+                 "help": "between the cuts of neighboring copies (bit width included)"},
     "fill": {"type": "bool", "label": "Fill the stock", "default": False,
-             "help": "as many copies as fit on the stock (Stock step) from where this one is; put it in a corner with Origin"},
+             "help": "as many copies as fit on the stock (Stock tab) from where this one is; put it in a corner with Place by"},
     "fill_mode": {"type": "choice", "label": "Fill with", "default": "boxes", "when": {"fill": [True]},
                   "options": ["boxes", "tight", "tight, may turn 90°"],
                   "help": "boxes: a plain grid. tight: rows slide into each other's gaps, every other row may turn 180° "
@@ -112,7 +115,9 @@ def tool_feed(key, spec):
     """'feed' / 'plunge' fields may be left at 0 to use the step tool's feeds (Tools)."""
     if spec.get("type") == "feed" and key in ("feed", "plunge"):
         spec = {**spec, "default": 0, "min": 0, "tool_feed": True,
-                "help": ((spec.get("help") + "; ") if spec.get("help") else "") + "0 = the tool's"}
+                "help": ((spec.get("help") + "; ") if spec.get("help") else "") +
+                        ("0 = use the bit's plunge feed from the Tools tab." if "plunge" in spec.get("label", "").lower()
+                         else "0 = use the bit's feed from the Tools tab.")}
     return spec
 
 

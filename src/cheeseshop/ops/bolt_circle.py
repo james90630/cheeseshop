@@ -4,13 +4,13 @@ from ..core.schema import ParamError
 
 META = {"id": "drill.boltcircle", "name": "Bolt circle", "category": "Holes",
         "blurb": "Evenly spaced holes on a circle",
-        "description": "Evenly spaced holes on a circle. First hole at the start angle "
-                       "(0 = +X, counterclockwise)."}
+        "description": "Evenly spaced holes on a circle. The first hole is at the start angle: 0° is to the right, "
+                       "and angles go counterclockwise."}
 
 PARAMS = {
     "cx": {"type": "length", "label": "Center X", "default": 50},
     "cy": {"type": "length", "label": "Center Y", "default": 50},
-    "circle": {"type": "length", "label": "Circle dia", "default": 60, "min": 0.01},
+    "circle": {"type": "length", "label": "Circle Ø", "default": 60, "min": 0.01},
     "count": {"type": "int", "label": "Holes", "default": 6, "min": 1, "max": 360},
     "start": {"type": "angle", "label": "Start angle", "default": 0},
     "span": {"type": "angle", "label": "Span", "default": 360, "min": 0.01, "max": 360,

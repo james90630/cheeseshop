@@ -20,7 +20,7 @@ PARAMS = {
     "shape": {"type": "choice", "label": "Shape", "default": "dome", "options": ["dome", "dish"]},
     "tip": {"type": "choice", "label": "Bit end", "default": "flat", "options": ["flat", "ball"],
             "help": "ball gives a smoother surface with fewer steps"},
-    "stepdown": {"type": "length", "label": "Max stepdown", "default": 1.5, "min": 0.01},
+    "stepdown": {"type": "length", "label": "Depth per pass", "default": 1.5, "min": 0.01},
     "stepover": {"type": "percent", "label": "Rough stepover", "default": 40, "min": 5, "max": 90,
                  "help": "% of tool diameter"},
     "finish_stepover": {"type": "percent", "label": "Finish stepover", "default": 8, "min": 1,
@@ -104,7 +104,7 @@ def generate(p, ctx):
         raise ParamError(f"area is smaller than the {ctx.tool.diameter:g} tool", fix={"bit_under": p["diameter"]})
     if p["tip"] == "ball" and getattr(ctx.tool, "kind", "flat") != "ball":
         # computed for a ball, cut with a flat end mill, the bit's corners would dig in: plan for a flat
-        ctx.warn(f"Bit end is ball but T{ctx.tool.number} is a {getattr(ctx.tool, 'kind', 'flat')} bit: computed as flat",
+        ctx.warn(f"Bit end is ball but T{ctx.tool.number} is a {getattr(ctx.tool, 'kind', 'flat')} bit: cut as for a flat bit",
                  {"set": {"tip": "flat"}})
         p = {**p, "tip": "flat"}
     elif p["tip"] == "flat" and getattr(ctx.tool, "kind", "flat") == "ball":
@@ -116,7 +116,7 @@ def generate(p, ctx):
     cw = not c.climb(p, ctx)
     outward = p["shape"] == "dome"  # start where the surface is highest: no plunge needed
     if not outward and not ctx.tool.center_cut:
-        ctx.warn("dish ends at the center; the last turns cut with the bit's center")
+        ctx.warn("The dish comes to a point in the middle, so the last turns cut with the bit's center")
 
     deepest = min(tip(0.0), tip(R))
     top = ctx.top

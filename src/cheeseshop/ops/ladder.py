@@ -12,10 +12,9 @@ from . import _pocket as PK
 
 META = {"id": "marine.ladder", "name": "Companionway ladder", "category": "Boat Shop",
         "blurb": "Stringers with housed dadoes, treads with grip grooves",
-        "description": "A companionway ladder from one sheet: two stringers (mirror images) with stopped, housed dadoes "
-                       "for level treads at the ladder's angle, ends cut level to sit on the sole and meet the top, "
-                       "and the treads (the clear width between the stringers plus both dado depths) with grip "
-                       "grooves. Rise is cabin sole to the top of the stringers; the treads split it into equal steps."}
+        "description": "A companionway ladder from one sheet: two stringers with dadoes for level treads, and the treads "
+                       "with grip grooves. Rise is from the cabin sole to the top of the stringers; the treads split it "
+                       "into equal steps."}
 
 THICKNESS = "thickness"
 PARAMS = {
@@ -26,12 +25,12 @@ PARAMS = {
     "angle": {"type": "angle", "label": "Ladder angle", "default": 70, "min": 45, "max": 85,
               "help": "from the sole; 65 to 75 is usual on a sailboat"},
     "steps": {"type": "int", "label": "Treads", "default": 5, "min": 1, "max": 15,
-              "help": "equal rises: the top of the stringers is one more step up"},
+              "help": "How many treads. They are spaced evenly, and the top of the stringers is one more step up."},
     "width": {"type": "length", "label": "Clear width", "default": 400, "min": 150,
               "help": "between the stringers"},
     "stringer_w": {"type": "length", "label": "Stringer width", "default": 150, "min": 50},
     "thickness": {"type": "length", "label": "Stock thickness", "default": 28, "min": 10,
-                  "help": "stringers and treads; the Stock step's thickness when it is set"},
+                  "help": "stringers and treads; the Stock tab thickness, when it is set"},
     "tread_d": {"type": "length", "label": "Tread depth", "default": 125, "min": 40},
     "dado_d": {"type": "length", "label": "Dado depth", "default": 8, "min": 2,
                "help": "into the stringer; under half its thickness"},
@@ -45,7 +44,7 @@ PARAMS = {
     "part_gap": {"type": "length", "label": "Gap between parts", "default": 20, "min": 3},
     "tabs": {"type": "int", "label": "Tabs per part", "default": 4, "min": 0, "max": 20},
     "breakthrough": {"type": "length", "label": "Breakthrough", "default": 0.5, "min": 0},
-    "stepdown": {"type": "length", "label": "Max stepdown", "default": 4, "min": 0.01},
+    "stepdown": {"type": "length", "label": "Depth per pass", "default": 4, "min": 0.01},
     **PK.PATTERN,
     **c.stepover(45, 90),
     **c.feeds(1000, 300),

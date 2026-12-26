@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.11.3 (2026-12-25)
+
+**Plain words, and help you can tap.** James's correction 1 to 1.11.2: the text review (145 items) found wording that
+read like a programmer's notes, and every field's help and every operation's description sat in a hover tooltip, which a
+phone never shows. No operation's G-code changed (all 352 sample files are the same, bar the box generators' save time).
+
+- **Tap help:** a small gold "i" sits beside every field and choice that has help, beside each step's name, and at the end
+  of the op row and of an open group. A tap opens that help in a line under it (a field in a row of three takes the whole
+  row while it is open); a second tap, a tap anywhere else or Esc closes it. Only one is open at a time, and it stays
+  open while the job is worked out again. The "i" is 36 px to a finger without making its row taller, it doesn't open the
+  keyboard on the field's box, and the hover title stays for a mouse. The op row's "i" lists each button in one line,
+  a group's lists its operations, a step's shows what the operation does. `tests/ui_phone.js help` taps through it.
+- **Wording:** the Stock, Tools, Operations and Machine tabs, the Auto feeds panel, the messages and warnings, the
+  scanner, the font picker, the top bar and the landing page say what a thing is for in plain words. Operation
+  descriptions open with one plain line and keep only the steps you need (drop boards, grate, inlay, guitar); the
+  generator credits are gone. "Stock tab" (not "Stock step") and "Depth per pass" (not stepdown) everywhere, Ø for
+  diameters, US spelling in what the page shows.
+- **Names that changed on screen:** Origin is Place by ("as set" shows as "fields below"), Full-width feed is Slot feed,
+  Plunges is Drills down (the tool's plunge feed is Down feed), Path resolution and Resolution are Path detail, Tip flat Ø
+  is V-bit tip width, Centre Y is reads Text sits on, More OpenType features is Font feature codes (advanced), Gamma is
+  Mid-tones (gamma), X / Y / Z cut are X / Y / Z range. Saved jobs are untouched: a choice can show other words than the
+  value it keeps (`labels` on a field; centre and anticlockwise values show as center and counterclockwise).
+- Image relief's Tone, Detail, Relief, Tool smooth and Gamma have help for the first time; so do Safe Z and the Machine
+  tab's other fields.
+
 ## 1.11.2 (2026-12-23)
 
 **The page fits a phone.** Every op group, all 31 operations, the machine picker and every other panel were tapped

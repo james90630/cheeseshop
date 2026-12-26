@@ -49,12 +49,12 @@ def parse_points(v):
                 continue
             parts = [s for s in chunk.replace(" ", ",").split(",") if s]
             if len(parts) != 2:
-                raise ParamError(f"bad point '{chunk}' (use x,y; x,y)")
+                raise ParamError(f"Can't read '{chunk}': type points as x,y; x,y")
             pts.append((float(parts[0]), float(parts[1])))
     if not pts:
         raise ParamError("at least one point is required")
     if not all(math.isfinite(c) for p in pts for c in p):
-        raise ParamError("a point is not a finite number (NaN and infinity are not allowed)")
+        raise ParamError("a point isn't a number")
     return pts
 
 
@@ -92,18 +92,18 @@ def _coerce(name, spec, v):
         if t in NUMERIC:
             v = float(v)
             if not math.isfinite(v):
-                raise ParamError(f"{label}: '{v}' is not a finite number (NaN and infinity are not allowed)")
+                raise ParamError(f"{label}: '{v}' isn't a number")
         elif t == "int":
             f = float(v)
             if not math.isfinite(f):
-                raise ParamError(f"{label}: '{v}' is not a finite number (NaN and infinity are not allowed)")
+                raise ParamError(f"{label}: '{v}' isn't a number")
             v = int(f)
         elif t == "bool":
             v = v in (True, 1, "1", "true", "True", "on", "yes")
         elif t == "choice":
             v = str(v)
             if v not in spec["options"]:
-                raise ParamError(f"{label}: '{v}' is not one of {spec['options']}")
+                raise ParamError(f"{label}: '{v}' isn't one of the choices ({', '.join(map(str, spec['options']))})")
         elif t == "points":
             v = parse_points(v)
         elif t in ("text", "longtext"):

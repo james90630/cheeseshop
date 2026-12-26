@@ -85,22 +85,22 @@ var GScan = (function () {
     end_low: ["warn", "Program ends with the bit low", "M2/M30 ends the job with the bit near or in the stock.", "Lift to safe Z at the end", true],
     no_end: ["info", "No program end", "The file stops without M2/M30, so the spindle can be left running.", "Add spindle off, lift and M30", true],
     unsupported: ["error", "Codes the controller doesn't know", "Commands this controller rejects (error 20). Some are harmless settings from other machines and can be removed.", "Remove the harmless ones", true],
-    comp: ["error", "Cutter compensation (G41/G42)", "GRBL and FluidNC don't offset the path by the bit radius. Post the file again with compensation done in the computer (CAM).", null, false],
+    comp: ["error", "Cutter compensation (G41/G42)", "GRBL and FluidNC can't offset the path by the bit radius. Export the file again from your CAM program with compensation done there.", null, false],
     words: ["error", "Letters the controller doesn't know", "Words like O (program number), H (length offset) or D (radius offset) that GRBL rejects.", "Remove them", true],
     rotary: ["warn", "Rotary axis words (A/B/C)", "The file moves a 4th axis. A 3-axis machine rejects these.", null, false],
     syntax: ["error", "Lines the controller can't read", "Malformed numbers, a letter twice on one line, two motion commands on one line, or expressions.", null, false],
     comment: ["error", "Broken comments", "Nested or unclosed parentheses: the controller reads the rest of the comment as code.", "Repair them", true],
-    nonascii: ["error", "Non-ASCII characters", "Letters like – ’ ° Ø in comments. GRBL and FluidNC read bytes above 127 as real-time commands (feed and spindle overrides, safety door) when streamed.", "Replace with plain text", true],
+    nonascii: ["error", "Non-ASCII characters", "Symbols like – ’ ° Ø in comments. When the file is streamed, GRBL and FluidNC can read them as pause or speed commands.", "Replace with plain text", true],
     units_missing: ["warn", "No units (G20/G21)", "The file doesn't say mm or inches, so it runs in whatever the last job left set.", "Add G21 (mm) at the top", true],
     dist_missing: ["warn", "No G90 at the start", "The file doesn't set absolute positioning, so a G91 left from before would make every move relative.", "Add G90 at the top", true],
     units_guess: ["warn", "Sizes look like the wrong units", "The numbers fit inches better than mm (or the other way round).", null, false],
     deep: ["warn", "Cuts into the spoilboard", "Cuts go deeper than the stock thickness in the settings.", null, false],
     nocut: ["warn", "Nothing cuts below Z0", "No feed move goes below Z0. If Z0 is the spoilboard, set Z0 to bottom in the settings; otherwise this is an air cut.", null, false],
     g92: ["warn", "G92 offsets", "G92 offsets stay in force after the program ends and shift the next job.", "Clear them at the end (G92.1)", false],
-    g28: ["warn", "G28/G30 with positions", "G28 X.. Y.. Z.. first rapids to that point in work coordinates (often down to Z0), then to the stored position.", null, false],
+    g28: ["warn", "G28/G30 with positions", "G28 with X, Y or Z first moves fast to that point (often down to Z0), and only then to its stored position.", null, false],
     g53: ["info", "Machine-coordinate moves (G53)", "These go to machine positions; they need a homed machine.", null, false],
     wcs: ["info", "Work offsets", "The file changes or sets work offsets (G54-G59, G10); the preview draws everything in one.", null, false],
-    dwell_long: ["warn", "Very long pauses (G4)", "G4 P is in seconds on GRBL, FluidNC and LinuxCNC. Values like P1000 look like milliseconds.", "Read them as milliseconds", false],
+    dwell_long: ["warn", "Very long pauses (G4)", "G4 P is in seconds on GRBL, FluidNC and LinuxCNC. Values like P1000 look like milliseconds.", "Divide them by 1000", false],
   };
   var SEVRANK = { error: 0, warn: 1, info: 2 };
 
@@ -982,7 +982,7 @@ var GScan = (function () {
       var notes = [];
       if (rec.capped) notes.push("Your top feed (" + o.max_feed + " mm/min) is the limit for this bit: run the spindle at about " + rec.rpm + " rpm to keep a proper chip.");
       if (rec.doc && docMax > rec.doc * 1.3) notes.push("Passes up to " + num(docMax, 1) + " mm deep. For this bit in " + MATERIALS[o.material][0].toLowerCase() + " keep a full-width pass to about " + num(rec.doc, 1) + " mm.");
-      if (drills) notes.push("This bit only plunges: its chip load is worked out from the plunge feed (half the side-cutting chip suits drilling).");
+      if (drills) notes.push("This bit only drills, so its feed is checked against its plunge speed (drilling suits half the side-cut rate).");
       else if (plunge > rec.plunge * 1.25) notes.push("Plunges at " + num(plunge, 0) + " mm/min; about " + rec.plunge + " suits this bit.");
       if (rpm < o.rpm_min || rpm > o.rpm_max) notes.push("The file runs the spindle at " + rpm + " rpm, outside its " + o.rpm_min + "-" + o.rpm_max + " range.");
       out.push({ key: k, d: t.d, flutes: rec.flutes, type: t.type, angle: t.angle, src: t.src, label: (me.tinfo[k] || {}).label || "",

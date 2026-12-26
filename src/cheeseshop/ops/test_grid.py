@@ -18,7 +18,7 @@ PARAMS = {
     "spokes": {"type": "int", "label": "Spokes", "default": 8, "min": 1, "max": 360,
                "help": "spider only"},
     "depth": {"type": "length", "label": "Depth", "default": 0.2, "min": 0.001},
-    "stepdown": {"type": "length", "label": "Max stepdown", "default": 0.2, "min": 0.01},
+    "stepdown": {"type": "length", "label": "Depth per pass", "default": 0.2, "min": 0.01},
     "feed": {"type": "feed", "label": "Feed", "default": 1000, "min": 1},
     "plunge": {"type": "feed", "label": "Plunge feed", "default": 200, "min": 1},
 }

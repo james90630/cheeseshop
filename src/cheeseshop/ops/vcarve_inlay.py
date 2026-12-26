@@ -23,17 +23,16 @@ CLEARING = ["pocket clearing", "plug clearing"]
 
 META = {"id": "vcarve.inlay", "name": "V-carve inlay", "category": "Engraving",
         "blurb": "Matching pocket and plug from one drawing",
-        "description": "Matching pocket and plug from one SVG or DXF drawing or from lettering, cut with the same V-bit. "
-                       "Add a step for each part: the pocket in the base board, the mirrored plug in the "
-                       "inlay wood (glued in face down, then sawn off and planed flush). Optional flat-bit "
-                       "steps clear the wide floors first."}
+        "description": "A matching pocket and plug from one drawing or text, cut with the same V-bit. Add one step for "
+                       "each part: the pocket in the base board, and the mirrored plug in the inlay wood (glue it in "
+                       "face down, then saw it off and plane it flush). Extra flat-bit steps can clear the wide floors first."}
 
 PARAMS = {
     "part": {"type": "choice", "label": "Part", "default": "pocket", "options": PARTS,
              "help": "one step per part, same settings in each; clearing = a flat bit before the V-bit step"},
     "file": {"type": "file", "label": "SVG / DXF file", "default": "", "accept": ".svg,.dxf"},
-    "cx": {"type": "length", "label": "Centre X", "default": 100},
-    "cy": {"type": "length", "label": "Centre Y", "default": 100},
+    "cx": {"type": "length", "label": "Center X", "default": 100},
+    "cy": {"type": "length", "label": "Center Y", "default": 100},
     "fitWidth": {"type": "length", "label": "Fit width", "default": 0, "min": 0, "help": "0 = the file's size"},
     "rotate": {"type": "angle", "label": "Rotate", "default": 0},
     "mirror": {"type": "bool", "label": "Mirror", "default": False,
@@ -130,5 +129,5 @@ def generate(p, ctx):
         pts = pts if climb else pts[::-1]
         cut_loop(tp, ctx, pts, data["depth"], p["passDepth"] or data["depth"], p["feed"], p["plunge"], p["ramp_angle"])
     if not tp.moves:
-        raise ParamError("nothing to clear")
+        raise ParamError("Nothing to clear: no floor here is wider than the flat bit")
     return tp

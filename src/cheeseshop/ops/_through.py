@@ -5,7 +5,7 @@ OFF = {"when": {"through": [False]}}
 
 FIELDS = {
     "through": {"type": "bool", "label": "Through stock", "default": False,
-                "help": "depth = the stock thickness (Stock step) + breakthrough"},
+                "help": "Cut all the way through the board: the depth is the Stock tab thickness plus Breakthrough."},
     "breakthrough": {"type": "length", "label": "Breakthrough", "default": 0.5, "min": 0, **ON,
                      "help": "how far past the stock bottom (into the spoilboard)"},
 }

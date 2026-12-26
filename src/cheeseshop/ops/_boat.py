@@ -12,8 +12,8 @@ WASTE = 1.3                # lumber bought per lumber used, for the board-feet n
 
 PINS = {
     "pins": {"type": "bool", "label": "Flip pins", "default": True,
-             "help": "two dowel holes outside the part, through into the spoilboard; flip the stock left to right onto "
-                     "dowels in them for the second side"},
+             "help": "Two dowel holes outside the part, into the spoilboard, so you can flip the board left to right "
+                     "onto dowels and line it up for side 2."},
     "pin_d": {"type": "length", "label": "Flip pin Ø", "default": 8, "min": 3, "when": {"pins": [True]}},
     "pin_off": {"type": "length", "label": "Pins out from the part", "default": 15, "min": 5, "when": {"pins": [True]},
                 "help": "from the part's side to the pin's edge"},

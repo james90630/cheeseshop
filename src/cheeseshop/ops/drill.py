@@ -3,8 +3,7 @@ from . import _through
 
 META = {"id": "drill.points", "name": "Drill holes", "category": "Holes",
         "blurb": "Drill at a list of points",
-        "description": "Straight or peck drilling at a list of points. "
-                       "Cycles are expanded into G0/G1, so it runs on GRBL too."}
+        "description": "Drill holes at the points you list, straight down or in pecks. Works on every controller, GRBL too."}
 
 PARAMS = {
     "points": {"type": "points", "label": "Hole locations", "default": "10,10; 50,10; 90,10",

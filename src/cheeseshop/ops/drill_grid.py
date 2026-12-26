@@ -3,9 +3,8 @@ from .drill import PARAMS as DRILL, drill_at, shortest
 
 META = {"id": "drill.grid", "name": "Drill grid", "category": "Holes",
         "blurb": "Holes in rows and columns",
-        "description": "Holes on a rectangular grid inside an area, drilled row by row (or column by "
-                       "column) in a serpentine so the tool never travels back across the work. Same "
-                       "drilling as Drill holes: optional pecking and dwell."}
+        "description": "Holes in rows and columns inside an area. The bit goes back and forth so it never travels "
+                       "back across the work. Drills like Drill holes, with pecking and a pause if you want them."}
 
 ROUTES = ["rows", "columns", "shortest path"]
 
@@ -17,13 +16,13 @@ PARAMS = {
     "spacing_x": {"type": "length", "label": "Spacing X", "default": 20, "min": 0.01},
     "spacing_y": {"type": "length", "label": "Spacing Y", "default": 20, "min": 0.01},
     "margin": {"type": "length", "label": "Edge margin", "default": 10, "min": 0,
-               "help": "no hole centre closer than this to the area edge"},
+               "help": "no hole center closer than this to the area edge"},
     "align": {"type": "choice", "label": "Grid", "default": "centred", "options": ["centred", "from corner"],
-              "help": "centred spreads the leftover evenly on both sides"},
+              "help": "centered spreads the leftover evenly on both sides"},
     **{k: v for k, v in DRILL.items() if k not in ("points", "order")},
     # its own key, not Drill holes' "order": a remembered "as listed" from before can't break a job
     "route": {"type": "choice", "label": "Drill order", "default": "rows", "options": ROUTES,
-              "help": "rows / columns = serpentine along X / along Y"},
+              "help": "rows: back and forth along X. columns: back and forth along Y."},
 }
 
 

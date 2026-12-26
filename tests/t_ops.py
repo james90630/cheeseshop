@@ -153,7 +153,7 @@ check(rt["ok"] and min(zs) == -12.5 and zs.count(-12.5) == 15 and any("12.5 deep
       f"drill grid through 12 mm stock + 0.5: bottom {min(zs)}, notes {rt.get('notes')}")
 jt["stock_t"] = 0
 rt0 = api.run_job(jt)
-check(not rt0["ok"] and "stock thickness" in rt0.get("error", ""), f"through with no stock thickness: {rt0.get('error')}")
+check(not rt0["ok"] and "board thickness" in rt0.get("error", ""), f"through with no stock thickness: {rt0.get('error')}")
 jp = job("profile.rect", {"x": 0, "y": 0, "width": 40, "length": 30, "through": True, "breakthrough": 0.3, "stepdown": 3})
 jp["stock_t"] = 9
 rp = api.run_job(jp)
@@ -362,7 +362,7 @@ j = job("pocket.rect", {"x": 0, "y": 0, "width": 60, "length": 40})
 j["steps"].append({"op": "drill.grid", "tool": 1, "params": {"x": 0, "y": 0, "width": 60, "length": 40, "spacing_x": 10, "spacing_y": 10}})
 j["steps"].append({"op": "profile.rect", "tool": 1, "params": {"x": 200, "y": 0}})
 r = api.run_job(j)
-ov = [w for w in r["warnings"] if "already cut" in w]
+ov = [w for w in r["warnings"] if "cuts over" in w]
 check(len(ov) == 1 and "step 2" in ov[0], f"overlap check: drilling inside the pocket is flagged once, the far profile isn't ({len(ov)})")
 r = api.run_job(two(("pocket.rect", {"x": 20, "y": 30, "width": 120, "length": 70, "depth": 2}), {"margin": 5, "band": 20}))
 check(r["ok"] and not any("already cut" in w for w in r["warnings"]), "overlap check: a frame round its carving is not flagged")
@@ -585,11 +585,11 @@ ji["tools"]["1"]["diameter"] = 0.25
 r = api.run_job(ji)
 check(r["ok"] and not any("inch job" in w for w in r["warnings"]), "inch job: the defaults are in inches now, so no 'defaults are mm' warning")
 r = api.run_job(job("surface.dome", {"tip": "ball"}))
-check(r["ok"] and any("computed as flat" in w for w in r["warnings"]), "dome: ball tip with a flat tool is computed as flat, with a warning")
+check(r["ok"] and any("cut as for a flat bit" in w for w in r["warnings"]), "dome: ball tip with a flat tool is computed as flat, with a warning")
 jb = job("surface.dome", {"tip": "ball"})
 jb["tools"]["1"]["type"] = "ball"
 r = api.run_job(jb)
-check(r["ok"] and not any("computed as flat" in w for w in r["warnings"]), "dome: ball tip with a ball tool is left alone")
+check(r["ok"] and not any("cut as for a flat bit" in w for w in r["warnings"]), "dome: ball tip with a ball tool is left alone")
 
 # ---- shape cutout (SVG / DXF) ----
 def dxf_of(*ents):
@@ -730,7 +730,7 @@ if "profile.cut" not in getattr(ops, "OFF", ()):
     r = api.run_job(job("profile.cut", {"shape": "rounded rectangle", "corner_r": 40}))
     check(not r["ok"] and r.get("fix") == {"set": {"corner_r": 25.0}}, f"a corner radius too big offers half the side ({r.get('fix')})")
 r = api.run_job(job("profile.rect", {"through": True}))
-check(not r["ok"] and r.get("fix") == {"goto": "stock"} and "Stock step" in r["error"], "Through without a stock thickness points to the Stock step")
+check(not r["ok"] and r.get("fix") == {"goto": "stock"} and "Stock tab" in r["error"], "Through without a stock thickness points to the Stock tab")
 ji = job("pocket.rect", {})
 ji["units"] = "in"
 ji["tools"]["1"]["diameter"] = 0.25

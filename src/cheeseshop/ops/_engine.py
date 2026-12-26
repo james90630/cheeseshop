@@ -116,7 +116,7 @@ def pick(r, key=None):
     files = r["files"]
     if key is None:
         if len(files) != 1:
-            raise ParamError(f"expected one file, the generator made {len(files)}")
+            raise ParamError(f"Something went wrong making this step. Please report it, with this: expected one file, the generator made {len(files)}")
         return files[0]
     for f in files:
         if key in f["name"]:
@@ -165,7 +165,7 @@ def _parse(text, ctx, dx, dy, safe_above):
             if gv in (0, 1, 2, 3):
                 g = int(gv)
             elif gv == 20:
-                raise ParamError("the generator wrote inches (G20); Cheese Shop expects mm from it")
+                raise ParamError("Something went wrong making this step. Please report it, with this: the generator wrote inches (G20)")
         if "F" in w:
             f = w["F"]
         if not any(k in w for k in "XYZ"):
@@ -181,7 +181,7 @@ def _parse(text, ctx, dx, dy, safe_above):
             tp.feed(nx, ny, nz, f=f or 100.0)
         else:
             if "I" not in w and "J" not in w:
-                raise ParamError("arc without I/J in generated G-code")
+                raise ParamError("Something went wrong making this step. Please report it, with this: an arc without I/J")
             tp.arc(nx, ny, w.get("I", 0.0), w.get("J", 0.0), g == 2, f or 100.0, z=nz)
         x, y, z = nx, ny, nz
     tp.rapid(z=ctx.safe_z)

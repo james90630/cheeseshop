@@ -9,12 +9,10 @@ from . import pocket_circle, pocket_rect
 
 META = {"id": "marine.rudder_sensor", "name": "Rudder sensor housing", "category": "Boat Shop",
         "blurb": "Housing for an AS5600 rudder angle sensor",
-        "description": "Housing for an AS5600 magnetic angle module, from one sheet of HDPE or acetal: "
-                       "a base with the board pocket (potted in epoxy), cable channel, mounting flange "
-                       "and screw pilots; a bearing cap (fit it upside down) with the magnet chamber and "
-                       "the shaft bore; the input arm for a ball-joint link rod; and a jig that centres "
-                       "the magnet on the bolt head. The shaft is a 316 stainless hex bolt with the "
-                       "magnet glued to its head. Every part is cut from the top; tabs hold them."}
+        "description": "Housing, cap, arm and magnet jig for an AS5600 rudder angle sensor, from one HDPE or acetal sheet. "
+                       "The board is potted in epoxy in the base; the cap fits upside down over the magnet; the arm "
+                       "takes a ball-joint link rod. The shaft is a 316 stainless hex bolt with the magnet glued to "
+                       "its head. Every part is cut from the top and held by tabs."}
 
 THICKNESS = "stockT"
 SCREWS = ((19.05, '3/4"'), (25.4, '1"'), (31.75, '1-1/4"'), (38.1, '1-1/2"'), (44.45, '1-3/4"'), (50.8, '2"'))
@@ -28,7 +26,7 @@ PARAMS = {
     "boardL": {"type": "length", "label": "Board length", "default": 23, "min": 5},
     "fit": {"type": "length", "label": "Board fit", "default": 0.15, "min": 0, "max": 1, "help": "gap each side"},
     "chipDX": {"type": "length", "label": "Chip offset X", "default": 0,
-               "help": "chip centre from board centre (most modules: 0)"},
+               "help": "chip center from board center (most modules: 0)"},
     "chipDY": {"type": "length", "label": "Chip offset Y", "default": 0},
     "pcbT": {"type": "length", "label": "Board thickness", "default": 1.6, "min": 0.4},
     "chipH": {"type": "length", "label": "Chip height", "default": 1.5, "min": 0.5, "help": "SOIC-8 is 1.75 max"},

@@ -22,11 +22,9 @@ from .speaker_box import nest, travel_order
 
 META = {"id": "stand.landscape", "name": "Landscape speaker stand", "category": "Projects",
         "blurb": "Sideways phone stand with speaker horn",
-        "description": "Landscape phone stand, volume buttons on top: a small two-layer block holds the "
-                       "phone's speaker end (its long edge stands on the table, buttons free), hides at "
-                       "most 3 mm of the screen, and plays the bottom speaker through a horn sized by an "
-                       "acoustic model for the upper bass. With or without a case. Two steps: 'cut + rough' "
-                       "with a flat end mill, then 'horn finish' with a ball nose."}
+        "description": "A sideways phone stand with a horn that boosts the speaker, volume buttons on top. It hides "
+                       "at most 3 mm of the screen and works with or without a case. Two steps: 'cut + rough' with a "
+                       "flat end mill, then 'horn finish' with a ball nose."}
 
 PHONES = E.meta("phonestand", "phones", ["Custom size"])
 DIMS = E.meta("phonestand", "dims", {})
@@ -62,8 +60,8 @@ PARAMS = {
               "help": "how far the wall in front of the screen reaches past the phone's end (at most 3 mm)"},
     "t": {"type": "length", "label": "Stock thickness", "default": 19, "min": 12, "stock": True, "help": "both layers"},
     "size": {"type": "choice", "label": "Block size", "default": SIZES[0], "options": SIZES,
-             "help": "auto: tries sizes and keeps the smallest within 1 dB of the best upper bass; smallest: just "
-                     "fits the phone; custom: set it below"},
+             "help": "auto: the smallest block that sounds about as good as the best. smallest: just fits the phone. "
+                     "custom: set it below."},
     "depthD": {"type": "length", "label": "Block depth", "default": 80, "min": 20, "help": "front to back"},
     "heightH": {"type": "length", "label": "Block height", "default": 95, "min": 20},
     "route": {"type": "choice", "label": "Horn route", "default": "auto (best)",
@@ -89,7 +87,7 @@ PARAMS = {
     "plunge": {"type": "feed", "label": "Plunge feed", "default": 300, "min": 1},
     "res": {"type": "length", "label": "Horn resolution", "default": 0.2, "min": 0.05, "help": "grid for the 3D horn"},
     "rStep": {"type": "percent", "label": "Rough stepover", "default": 40, "min": 5, "max": 90},
-    "rDown": {"type": "length", "label": "Rough stepdown", "default": 2, "min": 0.1},
+    "rDown": {"type": "length", "label": "Rough depth per pass", "default": 2, "min": 0.1},
     "rAllow": {"type": "length", "label": "Rough allowance", "default": 0.3, "min": 0},
     "fStep": {"type": "percent", "label": "Finish stepover", "default": 10, "min": 2, "max": 60},
     "fDir": {"type": "choice", "label": "Finish raster", "default": "x", "options": ["x", "y", "xy"]},
@@ -160,7 +158,7 @@ def generate(p, ctx):
     for w in G["warnings"]:
         ctx.warn(w)
     if rough and ctx.tool.kind not in ("flat", "drill"):
-        ctx.warn("'cut + rough' is planned for a flat end mill", {"bit": "flat-1/8"})
+        ctx.warn("'cut + rough' needs a flat end mill", {"bit": "flat-1/8"})
     if rough and 2 * r > L.PORT_W + 0.05:
         raise ParamError(f"the speaker port is {L.PORT_W:g} mm wide: cut it with a {L.PORT_W:g} mm (1/8\") or smaller end mill",
                          fix={"bit": "flat-1/8"})

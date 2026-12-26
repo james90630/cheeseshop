@@ -13,12 +13,11 @@ from . import _pocket as PK
 
 META = {"id": "marine.dropboards", "name": "Drop-board set (companionway)", "category": "Boat Shop",
         "blurb": "Companionway washboards: tapered, ship-lap joints, vents",
-        "description": "A set of companionway drop boards (washboards) sized from the opening: top and bottom width, "
-                       "height and how many boards, with a clearance each side. Ship-lap joints (two sides): side 1, "
-                       "front up, rabbets the top edges, cuts the vent slots in the top board and drills flip pins; "
-                       "flip left to right onto the pins; side 2, back up, rabbets the bottom edges and cuts the "
-                       "boards out. Square edges: one side. The boards are laid out one above the other in the order "
-                       "they go in, bottom board nearest you."}
+        "description": "Companionway drop boards sized to your opening, with ship-lap or square joints and vent slots. "
+                       "Ship-lap is cut from two sides: side 1 front up (top edges, vent slots, flip pins), then flip the "
+                       "board left to right onto the pins for side 2 (bottom edges, then the boards are cut out). "
+                       "Square edges are cut from one side. The boards are laid out in the order they go in, "
+                       "bottom board nearest you."}
 
 THICKNESS = "thickness"
 LAP = "ship-lap"
@@ -39,7 +38,7 @@ PARAMS = {
                "help": "sill to the top of the opening (under the hatch)"},
     "boards": {"type": "int", "label": "Boards", "default": 3, "min": 1, "max": 8},
     "thickness": {"type": "length", "label": "Board thickness", "default": 22, "min": 6,
-                  "help": "the slides' groove width less a little; the Stock step's thickness when it is set"},
+                  "help": "A little less than the groove the boards slide in. The Stock tab thickness, when it is set."},
     "clearance": {"type": "length", "label": "Side clearance", "default": 1.5, "min": 0,
                   "help": "taken off each side so the boards slide in when wet"},
     "lap": {"type": "length", "label": "Lap height", "default": 12, "min": 0.5, "when": SHIPLAP,
@@ -52,7 +51,7 @@ PARAMS = {
     **B.pin_fields({"joint": [LAP], "side": [FRONT]}),
     "tabs": {"type": "int", "label": "Tabs per board", "default": 4, "min": 0, "max": 20},
     "breakthrough": {"type": "length", "label": "Breakthrough", "default": 0.5, "min": 0},
-    "stepdown": {"type": "length", "label": "Max stepdown", "default": 4, "min": 0.01},
+    "stepdown": {"type": "length", "label": "Depth per pass", "default": 4, "min": 0.01},
     **PK.PATTERN,
     **c.stepover(45, 90),
     **c.feeds(1000, 300),

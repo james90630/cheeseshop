@@ -3,10 +3,9 @@ from . import _engine as E
 
 META = {"id": "vcarve.design", "name": "V-carve", "category": "Engraving",
         "blurb": "V-carve a drawing or ornament",
-        "description": "V-carves closed shapes along their medial axis (deep in wide parts, rising "
-                       "to a point in corners) and engraves open lines. Shapes come from an SVG or "
-                       "DXF file or from the built-in Victorian ornaments (frames: use Scroll frame). Optional flat-bottom "
-                       "clearing where the bit bottoms out. From V-Carve Studio."}
+        "description": "V-carves shapes from an SVG or DXF file or a built-in ornament: deep in wide parts, sharp in "
+                       "corners. Open lines are engraved. For a border, use Scroll frame. A flat bit can clear the "
+                       "floor where the V-bit would go too deep."}
 
 PATTERNS = E.meta("vcarve", "patterns", [])
 
@@ -14,8 +13,8 @@ PARAMS = {
     "source": {"type": "choice", "label": "Shapes", "default": "file", "options": ["file", *PATTERNS],
                "help": "file = the SVG/DXF below, or a built-in ornament"},
     "file": {"type": "file", "label": "SVG / DXF file", "default": "", "accept": ".svg,.dxf"},
-    "cx": {"type": "length", "label": "Centre X", "default": 100},
-    "cy": {"type": "length", "label": "Centre Y", "default": 100},
+    "cx": {"type": "length", "label": "Center X", "default": 100},
+    "cy": {"type": "length", "label": "Center Y", "default": 100},
     "fitWidth": {"type": "length", "label": "Fit width", "default": 0, "min": 0, "help": "0 = file / pattern size"},
     "rotate": {"type": "angle", "label": "Rotate", "default": 0},
     "mirror": {"type": "bool", "label": "Mirror", "default": False},

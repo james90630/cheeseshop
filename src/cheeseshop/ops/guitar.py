@@ -28,18 +28,11 @@ from . import _guitarshapes as GS
 
 META = {"id": "guitar.electric", "name": "Electric guitar (body, neck, fretboard)", "category": "Projects",
         "blurb": "Body, neck and fretboard for a bolt-on guitar",
-        "description": "A solid electric guitar body for a bolt-on neck, the neck and its fretboard, each on its "
-                       "own blank. Work picks what this step cuts: body top (neck pocket, neck screw holes, "
-                       "humbucker routes), body back (control cavity, pot and switch holes, cover recess), the "
-                       "back and top carves (round-overs, belly cut, arm bevel, carved arch; rough with a flat "
-                       "bit, finish with a ball nose), a relief carved into the face from a picture or STL, body "
-                       "outline (one of the built-in shapes: single-cut, double-cut, offset, slab, angular, V; or your own "
-                       "SVG / DXF); neck front (truss rod channel, tuner holes), neck back carve (rough with a "
-                       "flat bit, finish with a ball nose), neck outline; fretboard radius, fret slots, dots, "
-                       "outline. Make one step, duplicate it and change Work so every size stays the same. "
-                       "Sizes follow the standard bolt-on fit (25-1/2\" scale, 56 x 76 x 16 mm pocket); the "
-                       "body shapes are generic and the headstock is original. Flip a blank over its long centreline for the "
-                       "back: the pin holes (cut with the top) line it up."}
+        "description": "Body, neck and fretboard for a bolt-on guitar, each on its own blank. Work picks what each "
+                       "step cuts: make one step, duplicate it and change Work, so every size stays the same. Carves "
+                       "are roughed with a flat bit and finished with a ball nose. Sizes follow the standard bolt-on "
+                       "fit (25-1/2\" scale, 56 x 76 x 16 mm pocket). For the back, flip the blank over its long "
+                       "center line: the pin holes cut with the top line it up."}
 
 THICKNESS = "stockT"
 
@@ -92,14 +85,14 @@ PARAMS = {
     "bodyLen": {"type": "length", "label": "Body length", "default": 0, "min": 0,
                 "help": "0 = the drawing's own size; else scaled to this length along the neck line"},
     "bodyJoint": {"type": "length", "label": "Neck joint inset", "default": 0,
-                  "help": "how far inside the drawing's neck end (on the centreline) the neck leaves the body"},
-    "bodyV": {"type": "length", "label": "Centreline shift", "default": 0,
-              "help": "the centreline is the drawing's middle; + moves the outline toward the bass side"},
+                  "help": "how far inside the drawing's neck end (on the center line) the neck leaves the body"},
+    "bodyV": {"type": "length", "label": "Center line shift", "default": 0,
+              "help": "the center line is the drawing's middle; + moves the outline toward the bass side"},
     "bodyMirror": {"type": "bool", "label": "Mirror drawing", "default": False, "help": "flip bass and treble"},
     "pickups": {"type": "choice", "label": "Pickups", "default": "HH", "options": ["HH", "H (bridge)", "none"],
                 "help": "humbuckers on mounting rings"},
     "bridgePU": {"type": "length", "label": "Bridge pickup from saddles", "default": 41, "min": 20,
-                 "help": "saddle line to the pickup's centre"},
+                 "help": "saddle line to the pickup's center"},
     "neckPU": {"type": "length", "label": "Neck pickup from saddles", "default": 150, "min": 60},
     "routeL": {"type": "length", "label": "Pickup route length", "default": 71, "min": 40, "help": "across the strings"},
     "routeW": {"type": "length", "label": "Pickup route width", "default": 40, "min": 15},
@@ -109,17 +102,16 @@ PARAMS = {
     "screwD": {"type": "length", "label": "Neck screw hole Ø", "default": 4.75, "min": 3,
                "help": "3/16\" through the body; 1-1/2\" x 2\" plate pattern"},
     "marks": {"type": "bool", "label": "Bridge marks", "default": False,
-              "help": "shallow ticks at the saddle line and the centreline, outside the bridge"},
+              "help": "shallow ticks at the saddle line and the center line, outside the bridge"},
     "spots": {"type": "choice", "label": "Cavity and contours", "default": "placed for the shape",
               "options": ["placed for the shape", "set by hand"],
-              "help": "placed: the control cavity goes in the shape's usual spot, moved and turned as little as "
-                      "needed to fit with wood round it, clear of the pickups and bridge; the arm bevel and belly "
-                      "cut go where the shape has them (none on shapes without them). By hand: the fields below"},
+              "help": "placed: the control cavity, arm bevel and belly cut go where this body shape usually has them, "
+                      "clear of the pickups and bridge. by hand: set them in the fields below."},
     "cavL": {"type": "length", "label": "Control cavity length", "default": 140, "min": 60},
     "cavW": {"type": "length", "label": "Control cavity width", "default": 70, "min": 30},
     "cavU": {"type": "length", "label": "Cavity from saddle line", "default": 40,
-             "help": "control cavity centre, + toward the tail"},
-    "cavV": {"type": "length", "label": "Cavity off centre", "default": -95, "help": "+ = bass side, - = treble"},
+             "help": "control cavity center, + toward the tail"},
+    "cavV": {"type": "length", "label": "Cavity off center", "default": -95, "help": "+ = bass side, - = treble"},
     "coverL": {"type": "length", "label": "Cover length", "default": 156, "min": 0, "help": "8 mm lip round the cavity; 0 = no cover recess"},
     "coverW": {"type": "length", "label": "Cover width", "default": 86, "min": 0},
     "coverD": {"type": "length", "label": "Cover recess depth", "default": 2.5, "min": 0.5, "help": "the cover plate's thickness"},
@@ -151,8 +143,8 @@ PARAMS = {
     "bellyLen": {"type": "length", "label": "Belly cut length", "default": 180, "min": 40},
     "relief": {"type": "image", "label": "Face relief (picture or STL)", "default": "", "accept": "image/*,.stl",
                "help": "carved into the top: light = the top's surface, dark = deep; an STL is read from above"},
-    "reliefU": {"type": "length", "label": "Relief from saddle line", "default": 135, "help": "its centre, + toward the tail"},
-    "reliefV": {"type": "length", "label": "Relief off centre", "default": 0, "help": "+ = bass side"},
+    "reliefU": {"type": "length", "label": "Relief from saddle line", "default": 135, "help": "its center, + toward the tail"},
+    "reliefV": {"type": "length", "label": "Relief off center", "default": 0, "help": "+ = bass side"},
     "reliefW": {"type": "length", "label": "Relief width", "default": 100, "min": 0,
                 "help": "across the picture; its height follows; 0 = an STL's own size"},
     "reliefD": {"type": "length", "label": "Relief depth", "default": 4, "min": 0, "help": "black's depth; 0 = an STL's own height"},
@@ -198,7 +190,7 @@ PARAMS = {
     "dotDepth": {"type": "length", "label": "Dot depth", "default": 3.0, "min": 0.5},
     # ---- cutting ----
     "pinD": {"type": "length", "label": "Flip pin Ø", "default": 6.35, "min": 3,
-             "help": "dowel pins on the centreline outside the part, through the blank into the spoilboard"},
+             "help": "dowel pins on the center line outside the part, through the blank into the spoilboard"},
     "pinSpoil": {"type": "length", "label": "Pins into spoilboard", "default": 6, "min": 0},
     "tabsOn": {"type": "bool", "label": "Holding tabs", "default": True},
     "tabs": {"type": "int", "label": "Tabs", "default": 8, "min": 2, "max": 20},
@@ -1039,7 +1031,7 @@ def generate(p, ctx):
         raise ParamError(f"the {T:g} mm blank is too thin: this part is made for {own:g} mm and is cut {deepest:g} mm deep",
                          fix={"goto": "stock"})
     if ctx.tool.radius < 0.05 and work not in ("board slots",):
-        raise ParamError("bit too small")
+        raise ParamError("The bit is too small for this part: use a bigger bit")
     if work in BODY:
         body(p, ctx, tp, sp, work, T)
     elif work in NECK:

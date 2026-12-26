@@ -22,23 +22,22 @@ from ._contour import Loop
 ADAPTIVE = "adaptive (light, deep)"
 TROCHOIDAL = "trochoidal (loops, deep)"
 PATTERN = {"pattern": {"type": "choice", "label": "Pattern", "default": "offset", "options": ["offset", ADAPTIVE, TROCHOIDAL],
-                       "help": "offset = rings at the stepover, the usual stepdown; adaptive = a narrow middle first, then thin "
-                               "rings at a deep stepdown; trochoidal = small loops that creep along at a deep stepdown, the "
-                               "bit never buried (least load on the bit, best in hard wood, aluminium and plastics)"},
+                       "help": "offset: rings at the stepover, normal depth per pass. adaptive and trochoidal: thin cuts "
+                               "taken deep, easiest on the bit; best in hardwood, aluminum and plastic."},
            "adaptive_stepover": {"type": "percent", "label": "Adaptive stepover", "default": 15, "min": 3, "max": 40,
-                                 "when": {"pattern": [ADAPTIVE]}, "adv": True, "help": "% of the tool diameter per ring"},
+                                 "when": {"pattern": [ADAPTIVE]}, "adv": True, "help": "% of the bit width per ring"},
            "troch_loop": {"type": "percent", "label": "Loop width", "default": 60, "min": 10, "max": 100,
                           "when": {"pattern": [TROCHOIDAL]}, "adv": True,
-                          "help": "% of the tool diameter: how wide each loop is (the slot it cuts is the bit plus this)"},
+                          "help": "How wide each loop is, as % of the bit width (the slot is the bit plus this)."},
            "troch_step": {"type": "percent", "label": "Step per loop", "default": 10, "min": 2, "max": 40,
                           "when": {"pattern": [TROCHOIDAL]}, "adv": True,
-                          "help": "% of the tool diameter the loop moves on at each turn: the most new wood the bit takes"},
-           "adaptive_stepdown": {"type": "length", "label": "Deep stepdown", "default": 12, "min": 0.1,
+                          "help": "How far each loop moves on, as % of the bit width: the most new wood the bit takes."},
+           "adaptive_stepdown": {"type": "length", "label": "Deep depth per pass", "default": 12, "min": 0.1,
                                  "when": {"pattern": [ADAPTIVE, TROCHOIDAL]}, "adv": True,
                                  "help": "how deep the thin rings or loops go at once; keep it under the bit's cutting length"}}
 DOGBONE = {"dogbone": {"type": "choice", "label": "Corners", "default": "round", "options": ["round", "dogbone", "T-bone"],
-                       "help": "round = the bit's radius stays in inside corners; dogbone / T-bone = the bit runs into "
-                               "each corner so a square part fits (T-bone: along the longer side, less visible)"}}
+                       "help": "round: inside corners keep the bit's curve. dogbone / T-bone: the bit cuts into each corner "
+                               "so a square part fits (T-bone cuts along the longer side, less visible)."}}
 REST = {"rest": {"type": "length", "label": "Rest: bigger bit Ø", "default": 0, "min": 0,
                  "help": "0 = clear it all; else only what a bit this size (an earlier step) couldn't reach"},
         "rest_prev": {"type": "bool", "label": "Rest: only what earlier steps left", "default": False,
@@ -286,7 +285,7 @@ def run(tp, ctx, q, p, depth, *, finish=0.0, dogbone="round", rest=0.0, dogbone_
             ctx.warn("no earlier step reaches this depth here: the whole pocket is cleared")
     data = call(q, ctx, p, finish, dogbone, rest, adaptive, dogbone_in, trochoid)
     if not data["comps"]:
-        raise ParamError("nothing to pocket")
+        raise ParamError("Nothing to pocket: the shape is smaller than the bit")
     if data.get("region"):
         ctx.targets.append({"polys": data["region"], "z": ctx.top - depth})
     cut(tp, ctx, data, p, depth, p["stepdown"], p["feed"], p["plunge"], p.get("ramp_angle", 3), adaptive,

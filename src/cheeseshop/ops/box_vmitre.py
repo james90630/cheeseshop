@@ -2,10 +2,8 @@ from . import _engine as E
 
 META = {"id": "box.vmitre", "name": "V-bit mitre box", "category": "Projects",
         "blurb": "Box panels with mitred edges, cut by V-bit",
-        "description": "Box panels with a 45° mitre on every edge, cut round each panel with a 90° "
-                       "V-bit from the sheet's top (inside) face. A bit smaller than the groove steps "
-                       "the waste out in loops. Onion skin or holding tabs. From the V-bit mitre box "
-                       "generator."}
+        "description": "Box panels with 45° mitred edges, cut around each panel with a 90° V-bit from the sheet's top "
+                       "(inside) face. The panels are held by a thin skin or by tabs."}
 
 PANELS = ("top", "bottom", "front", "back", "left", "right")
 SAFE = 5  # the engine's own retract height
@@ -32,7 +30,7 @@ PARAMS = {
     "tabHeight": {"type": "length", "label": "Tab height", "default": 1, "min": 0.1},
     "cutThrough": {"type": "length", "label": "Cut-through", "default": 0.2, "min": 0, "max": 2},
     "tipFlat": {"type": "length", "label": "Bit tip flat", "default": 0, "min": 0},
-    "stepDown": {"type": "length", "label": "Step-down", "default": 1, "min": 0.05},
+    "stepDown": {"type": "length", "label": "Depth per pass", "default": 1, "min": 0.05},
     "springOn": {"type": "bool", "label": "Spring pass", "default": True, "help": "repeats the last depth once"},
     "feed": {"type": "feed", "label": "Feed", "default": 800, "min": 1},
     "plunge": {"type": "feed", "label": "Plunge feed", "default": 200, "min": 1},

@@ -68,7 +68,7 @@ def generate(p, ctx):
     tab_z = bottom + p["tab_height"]
     tabs = p["tabs_per_side"]
     if tabs and p["tab_height"] >= p["depth"]:
-        ctx.warn("tab height is not less than depth; tabs ignored")
+        ctx.warn("Tabs left out: Tab height must be less than the depth")
         tabs = 0
     half = p["tab_width"] / 2 + r
     levels = z_levels(ctx.top, p["depth"], p["stepdown"])

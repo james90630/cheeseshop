@@ -148,7 +148,7 @@ async function flows() {
   P.run('convertJob(job, "in"); renderJob()'); await P.idle();
   P.ok(/G38\.2 Z-0\.9843 F3\.937\n/.test(P.res("gcode")) && /G10 L20 P0 Z0\.5906\n/.test(P.res("gcode")) && /G0 X0 Y-3\.1496\n/.test(P.res("gcode")), "in inches it is the same plate, probe feed and place");
   P.ok(await tap(/Don't use a touch plate/) && older() === 1 && !/G38|G10/.test(P.res("gcode")), "a tap takes the plate out: " + said());
-  P.ok(await tap(/Change bits where it stops/) && older() === 0 && !/Y-3\.1496/.test(P.res("gcode")) && !("tc_at" in P.job()), "and one the place: " + said());
+  P.ok(await tap(/Change bits wherever the machine stops/) && older() === 0 && !/Y-3\.1496/.test(P.res("gcode")) && !("tc_at" in P.job()), "and one the place: " + said());
   q("#undo button").click(); await P.idle(); P.ok(older() === 1 && P.job().tc_at === true, "and Undo brings it back");
   // sheets follow the stock
   await P.fresh({ stock_w: 300, stock_d: 300, stock_t: 12 }); await P.add("box.panels"); set("boxL", 300); await P.idle();
