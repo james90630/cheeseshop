@@ -1,6 +1,6 @@
 # Status
 
-_Last updated 2026-12-25. Read this first in any session (laptop, phone or cloud), and update it when the state changes._
+_Last updated 2026-12-31. Read this first in any session (laptop, phone or cloud), and update it when the state changes._
 
 **Shipping Jan 1, 2027.** Three pieces, each pushed to main when it passes:
 1. Every operation makes sense (tap it: a good cut, or one plain sentence with a button that fixes it): **done, 1.11.0**.
@@ -19,6 +19,11 @@ Left for James at the machine: a real cut. **Send to FluidNC and the touch-plate
 **Blocked on:** nothing.
 
 **Rules:** edit the sources and run `build.py`. Never hand-edit the built `cheeseshop.html`. Commit and push to github.com/james90630/cheeseshop. This is the only Cheese Shop repo: cheese-for-all (the `PROMPT.md` rebuild spec) was retired on 2026-12-23, so don't update it.
+
+## Prismfall (browser game)
+- `prismfall/` is the original and stays as it is. `prismfall-web/` is the **web version** (2026-12-31): the same game, drawn once per screen refresh. Live at https://james90630.github.io/cheeseshop/prismfall-web/. Both keep their saves in the same place, so progress carries over.
+- Why: the original's main loop runs on `setTimeout(0)`, so it draws the scene about 7 times for every frame shown, and its own frame counter read 85 while the screen got 10. Measured in Edge, fullscreen 1920x1080, Intel UHD 620, first battle: 10 fps original, 60 web version. With a true count, the automatic scene resolution also starts working.
+- The web version is a patch to the built page (`_emscripten_set_main_loop_timing` in `prismfall-web/index.html`), because the game's source is not in this repo. To rebuild it from source, make the loop run on requestAnimationFrame there (look for a swap interval of 0). Don't overwrite `prismfall-web/` with a build that lacks this.
 
 ## Hand-off notes (2026-12-23)
 - Laptop and phone are in step: `laptop-sync` (1.10.2, 1.10.3) and the phone's 1.10.4 are on main.
