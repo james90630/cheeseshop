@@ -1,0 +1,10 @@
+Prismfall (browser version), built from the private prismfall repository.
+
+It contains:
+- SDL 3.4 (zlib licence, https://www.libsdl.org)
+- Emscripten runtime (MIT, https://emscripten.org)
+- Barlow Semi Condensed, Copyright 2017 The Barlow Project Authors, SIL Open Font License 1.1
+- Cormorant Upright, Copyright (c) 2015 Christian Thalmann and the Cormorant Project Authors, SIL Open Font License 1.1
+- a few arrows from DejaVu Sans (Bitstream Vera licence)
+
+SIL Open Font License: https://openfontlicense.org
