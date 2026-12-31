@@ -23,7 +23,7 @@ Left for James at the machine: a real cut. **Send to FluidNC and the touch-plate
 ## Prismfall (browser game)
 - `prismfall/` is the original and stays as it is. `prismfall-web/` is the **web version** (2026-12-31): the same game, drawn once per screen refresh. Live at https://james90630.github.io/cheeseshop/prismfall-web/. Both keep their saves in the same place, so progress carries over.
 - Why: the original's main loop runs on `setTimeout(0)`, so it draws the scene about 7 times for every frame shown, and its own frame counter read 85 while the screen got 10. Measured in Edge, fullscreen 1920x1080, Intel UHD 620, first battle: 10 fps original, 60 web version. With a true count, the automatic scene resolution also starts working.
-- The web version is a patch to the built page (`_emscripten_set_main_loop_timing` in `prismfall-web/index.html`), because the game's source is not in this repo. To rebuild it from source, make the loop run on requestAnimationFrame there (look for a swap interval of 0). Don't overwrite `prismfall-web/` with a build that lacks this.
+- Since the afternoon of 2026-12-31 the web version is a full build from the game's source (not a patch), with the loop fix in the source: no `SDL_GL_SetSwapInterval(0)` in a browser, and `emscripten_set_main_loop_timing(EM_TIMING_RAF, 1)` on the first frame (`src/engine/app.cpp`). It adds a choice of music (`src/engine/music.cpp`), a Menu button in battle, and Esc opening the pause menu (it used to close at once). Don't overwrite `prismfall-web/` with a build that lacks the loop fix.
 
 ## Hand-off notes (2026-12-23)
 - Laptop and phone are in step: `laptop-sync` (1.10.2, 1.10.3) and the phone's 1.10.4 are on main.
